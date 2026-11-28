@@ -66,7 +66,6 @@ The documents state the bank's whole policy. Some of it is enforced only once a 
 
 | Sections | Put into effect by | Until then |
 |---|---|---|
-| AAP-5.2, RAP-5.1, RAP-5.2 | US-02b (Sprint 2) | A refund into another customer's account is already blocked under RAP-2.2 |
 | AAP-6.1, AAP-6.2, RAP-6.1, RAP-6.2 | US-04 (Sprint 2) | Actions and sequences are not yet scored |
 | IRS-5.3 | US-06a (Sprint 2) | No explanations are written yet |
 | RAP-3.3, RAP-4.1, RAP-4.2, RAP-4.3, IRS-4.2 | US-03 (Sprint 3) | A refund above 200.00 USD is blocked instead of held |
