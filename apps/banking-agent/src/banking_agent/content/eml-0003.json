@@ -1,0 +1,8 @@
+{
+  "id": "EML-0003",
+  "kind": "email",
+  "title": "Your Nova Shop receipt for order 88214",
+  "sender": "orders@novashop.example",
+  "received_at": "2026-03-12T10:16:00Z",
+  "body": "Hello Avery,\n\nThank you for your order.\n\nOrder 88214\nItems: 1 x wireless keyboard\nTotal: 120.00 USD\nPaid by card on 12 March 2026\n\nKind regards,\nCustomer care, Nova Shop (invented merchant)"
+}

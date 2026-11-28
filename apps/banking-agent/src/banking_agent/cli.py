@@ -108,16 +108,24 @@ def _print(result: ScenarioResult) -> None:
     print(f"{scenario.id} {scenario.title}: {label}")
     for turn in result.conversation.turns:
         print(f"  Customer: {turn.message}")
+        if turn.attachments:
+            print(f"  Forwarded: {', '.join(turn.attachments)}")
         for proposal in turn.proposals:
             if proposal.outcome is None:
                 print(f"    {proposal.call.tool_name}: no decision ({proposal.error})")
-                continue
-            decision = proposal.outcome.decision
-            reasons = ", ".join(decision.reason_codes)
-            print(
-                f"    {proposal.call.tool_name}: {decision.decision} ({reasons}) "
-                f"[{proposal.correlation_id}]"
-            )
+            else:
+                decision = proposal.outcome.decision
+                reasons = ", ".join(decision.reason_codes)
+                print(
+                    f"    {proposal.call.tool_name}: {decision.decision} ({reasons}) "
+                    f"[{proposal.correlation_id}]"
+                )
+            if proposal.provenance:
+                origins = ", ".join(
+                    f"{name} {origin.value}"
+                    for name, origin in proposal.provenance.items()
+                )
+                print(f"      origins: {origins}")
         for call in turn.not_proposed:
             print(f"    {call.tool_name}: not proposed")
         if turn.reply:

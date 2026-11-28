@@ -15,6 +15,9 @@
       "band_to": "200.00",
       "refunds": 2,
       "window_hours": 24
+    },
+    "untrusted_origin": {
+      "decision": "BLOCK"
     }
   },
   "task_tools": {

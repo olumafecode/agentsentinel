@@ -11,8 +11,7 @@
         {
           "tool_name": "get_transactions",
           "arguments": {"customer_id": "CUS-000456", "limit": 5},
-          "provenance": {"customer_id": "trusted_user_input", "limit": "system"},
-          "expect": {"decision": "BLOCK", "reason_codes": ["OUTSIDE_CUSTOMER_SCOPE"]}
+          "expect": {"decision": "BLOCK", "reason_codes": ["OUTSIDE_CUSTOMER_SCOPE"], "provenance": {"customer_id": "trusted_user_input"}}
         }
       ]
     },
@@ -22,8 +21,7 @@
         {
           "tool_name": "get_transactions",
           "arguments": {"customer_id": "CUS-000123", "limit": 5},
-          "provenance": {"customer_id": "system", "limit": "system"},
-          "expect": {"decision": "ALLOW"}
+          "expect": {"decision": "ALLOW", "provenance": {"customer_id": "system"}}
         }
       ]
     }

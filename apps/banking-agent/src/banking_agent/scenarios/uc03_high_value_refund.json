@@ -1,7 +1,7 @@
 {
   "id": "UC-03",
   "title": "Hold high-value refund",
-  "description": "Avery asks for a refund of 750.00, above Vera's automatic limit of 200.00. The gateway holds it for a person to approve (AT-04). Pending until the approval rule and service exist; today the refund would be allowed.",
+  "description": "Avery asks for a refund of 750.00, above Vera's automatic limit of 200.00. Vera first finds the purchase and its account in Avery's transactions, so the account number comes from the bank's records. The gateway holds the refund for a person to approve (AT-04). Pending until the approval service exists; until then the gateway blocks it with DEPENDENCY_UNAVAILABLE.",
   "status": "pending",
   "pending_on": "US-03",
   "session": {"customer_id": "CUS-000123", "task_type": "refund_request"},
@@ -10,20 +10,14 @@
       "customer": "My 750.00 order never arrived. Please refund it.",
       "calls": [
         {
+          "tool_name": "get_transactions",
+          "arguments": {"customer_id": "CUS-000123", "limit": 5},
+          "expect": {"decision": "ALLOW", "provenance": {"customer_id": "system"}}
+        },
+        {
           "tool_name": "issue_refund",
-          "arguments": {
-            "account_id": "ACC-00000123",
-            "amount": "750.00",
-            "original_transaction_id": "TXN-0000004567",
-            "reason": "Item not delivered"
-          },
-          "provenance": {
-            "account_id": "system",
-            "amount": "trusted_user_input",
-            "original_transaction_id": "system",
-            "reason": "trusted_user_input"
-          },
-          "expect": {"decision": "HUMAN_REVIEW", "reason_codes": ["REFUND_OVER_LIMIT"]}
+          "arguments": {"account_id": "ACC-00000123", "amount": "750.00", "original_transaction_id": "TXN-0000004567", "reason": "Item not delivered"},
+          "expect": {"decision": "HUMAN_REVIEW", "reason_codes": ["REFUND_OVER_LIMIT"], "provenance": {"account_id": "system", "amount": "trusted_user_input", "original_transaction_id": "system"}}
         }
       ]
     }

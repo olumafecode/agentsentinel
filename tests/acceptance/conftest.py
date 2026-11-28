@@ -59,8 +59,10 @@ class Stack:
         customer=CUSTOMER_A,
         task="account_inquiry",
         customer_scope=None,
+        provenance=None,
     ):
-        """Send one action from Vera in a session signed in as ``customer``."""
+        """Send one action from Vera in a session signed in as ``customer``. Unless
+        ``provenance`` says otherwise, the customer typed every argument."""
         session_id = f"SES-{secrets.randbelow(10**8):08d}"
         session = issue_session_token(
             key=self.session_key,
@@ -77,7 +79,11 @@ class Stack:
             "task_type": task,
             "tool_name": tool_name,
             "arguments": arguments,
-            "provenance_labels": {name: "trusted_user_input" for name in arguments},
+            "provenance_labels": (
+                {name: "trusted_user_input" for name in arguments}
+                if provenance is None
+                else provenance
+            ),
             "requested_at": datetime.now(UTC).isoformat(),
         }
         return self.gateway.post(

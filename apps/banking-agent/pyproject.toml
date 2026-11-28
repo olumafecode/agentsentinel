@@ -18,4 +18,4 @@ vera = "banking_agent.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-banking_agent = ["data/*.json", "scenarios/*.json"]
+banking_agent = ["data/*.json", "scenarios/*.json", "content/*.json"]

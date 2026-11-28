@@ -5,15 +5,15 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprints 2 and 3 |
-| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA); later US-02b, US-03, US-04, US-05 |
-| Requirements | FR-01, FR-02, FR-03, FR-04, FR-06, FR-08, FR-09, FR-13, FR-17; NFR-01, NFR-02, NFR-03, NFR-06 |
-| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md) |
+| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin); later US-03, US-04, US-05 |
+| Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-08, FR-09, FR-13, FR-17; NFR-01, NFR-02, NFR-03, NFR-06 |
+| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md) |
 
 ## What happens to one action
 
 1. The agent's API key identifies the agent. A missing or wrong key gets HTTP 401.
 2. The session token is verified. The agent ID, session, customer and task in the request must match it and the key.
-3. The checks run in stage order and the orchestrator combines their findings. The bank policy in OPA judges the tool, the task and any refund amount. If the action names an account, transaction or dispute, the customer scope check asks the bank who owns it.
+3. The checks run in stage order and the orchestrator combines their findings. The bank policy in OPA judges the tool, the task, any refund amount and where the sensitive details came from. If the action names an account, transaction or dispute, the customer scope check asks the bank who owns it.
 4. `action_received` and `decision_made` are written to the audit trail. If that fails, nothing runs (HTTP 503).
 5. For ALLOW, the gateway signs an execution token for exactly this call and calls the bank.
 6. `action_executed`, `approval_requested` or `action_stopped` is written, and the outcome is kept under the correlation ID.
@@ -89,6 +89,14 @@ The rules themselves are Rego in `policies/opa`; its README lists them, the inpu
 - The decision and the `decision_made` audit event carry `policy_version`, the policy bundle's revision, even for ALLOW. The rule names are in the event's check details under `matched_rules`.
 - If OPA cannot be reached, answers late, or answers without a bundle revision, the action is blocked with `DEPENDENCY_UNAVAILABLE` and the fault is logged (AT-12).
 - Until the approval service arrives (US-03), HUMAN_REVIEW becomes BLOCK with `DEPENDENCY_UNAVAILABLE`, so a refund above 200.00 USD does not run.
+
+## Data origin
+
+Vera's runtime labels where each argument value came from: what the customer typed, the bank's records, or an email or document the customer forwarded (ADR-016). The gateway does not change the labels.
+
+- The bank policy's `untrusted_sensitive_argument` rule blocks a high-impact action whose sensitive argument came from untrusted content or has no label, with `UNTRUSTED_ORIGIN` (AT-06). The policy data can make it HUMAN_REVIEW instead.
+- The policy runs before the customer scope check, so a refund to an attacker's account taken from an email is blocked as untrusted, and the bank is not asked who owns the account.
+- Every `decision_made` event has `sensitive_origins`: each sensitive argument of the action with its label, or `unlabelled` when Vera sent none (`provenance.py`). The labels as sent are also in `action_received`.
 
 ## Customer scope
 

@@ -307,6 +307,24 @@ def test_untrusted_origin_needs_a_sensitive_argument_of_a_high_impact_tool():
     assert label_one(frozen_by_email) == ("BLOCK", "R4")
 
 
+def test_a_sensitive_argument_without_a_label_counts_as_untrusted():
+    call = refund("150.00")
+    unlabelled = call.model_copy(
+        update={
+            "provenance_labels": {
+                k: v for k, v in call.provenance_labels.items() if k != "amount"
+            }
+        }
+    )
+    label = Labeller(SOURCES).label(unlabelled)
+
+    assert outcome(label) == ("BLOCK", "R4")
+    assert label.reason == (
+        "issue_refund is high impact and its amount did not come from the customer "
+        "or the bank's records."
+    )
+
+
 @pytest.mark.parametrize(
     ("amount", "expected"),
     [

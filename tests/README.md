@@ -15,6 +15,7 @@ Unit tests for shared code today; cross-service, end-to-end and scenario tests a
 - `test_dataset_labeller.py`: the labelling rules R1 to R9 in code, including the worked examples
 - `test_dataset.py`: the labelled dataset is the frozen one, split 70/15/15, with every failure mode in every split
 - `test_dataset_matches_policy.py`: every label agrees with the bank policy in a real OPA server
+- `acceptance/`: the acceptance tests (AT-01 to AT-12) against the real gateway, bank and policy, and Vera's active scenarios end to end
 - Integration, end-to-end and scenario tests from Sprint 1
 
 ## Rules for this folder

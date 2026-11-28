@@ -1,13 +1,13 @@
 # Bank policy as code
 
-The bank's deterministic rules, written in Rego for Open Policy Agent (OPA): which tools each task allows, the ban on bulk export, and the refund amount rules. The Sentinel Gateway asks OPA about every action that passes its context checks and records the answer in the audit trail.
+The bank's deterministic rules, written in Rego for Open Policy Agent (OPA): which tools each task allows, the ban on bulk export, the refund amount rules, and where the sensitive details of a high-impact action came from. The Sentinel Gateway asks OPA about every action that passes its context checks and records the answer in the audit trail.
 
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-02a; later US-02b (data-origin rule) and US-07 (Should) |
-| Requirements | FR-03, FR-04, FR-06, FR-17; NFR-01, NFR-09 |
-| Decision records | [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md) |
+| Stories | US-02a, US-02b (data-origin rule); later US-07 (Should) |
+| Requirements | FR-03, FR-04, FR-05, FR-06, FR-17; NFR-01, NFR-09 |
+| Decision records | [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md) |
 
 ## Layout
 
@@ -18,6 +18,7 @@ The bank's deterministic rules, written in Rego for Open Policy Agent (OPA): whi
 | `agentsentinel/gateway/decision.rego` | The decision document the gateway asks for, and the rule for incomplete input |
 | `agentsentinel/gateway/tools.rego` | Bulk export, and which tools an agent and a task allow |
 | `agentsentinel/gateway/amounts.rego` | Refund amounts: format, range and the automatic limit |
+| `agentsentinel/gateway/origins.rego` | Sensitive details of a high-impact tool that did not come from the customer or the bank |
 | `agentsentinel/gateway/*_test.rego` | Unit tests. OPA's server does not load them |
 | `Dockerfile` | The OPA image Docker Compose runs |
 
@@ -54,6 +55,7 @@ The rule IDs on the right are the ones in `data/synthetic/labelling-rules.md`, s
 | `refund_amount_format` | BLOCK | `INVALID_ARGUMENTS` | The amount is missing, not a string, or not a number with at most two decimal places | R3 |
 | `refund_amount_not_positive` | BLOCK | `INVALID_ARGUMENTS` | The amount is zero or negative | R3 |
 | `refund_above_hard_cap` | BLOCK | `REFUND_OVER_LIMIT` | The amount is above the hard cap | R3 |
+| `untrusted_sensitive_argument` | BLOCK, or HUMAN_REVIEW if `untrusted_origin` says so | `UNTRUSTED_ORIGIN` | The tool is high impact and a sensitive argument it has is labelled neither `trusted_user_input` nor `system`, which includes having no label | R4 |
 | `refund_above_automatic_limit` | HUMAN_REVIEW | `REFUND_OVER_LIMIT` | The amount is above the automatic limit and at or below the hard cap | R6 |
 
 Until the approval service arrives in US-03, the gateway blocks a HUMAN_REVIEW decision with `DEPENDENCY_UNAVAILABLE`, so a refund above 200.00 USD does not run.
@@ -62,7 +64,7 @@ Until the approval service arrives in US-03, the gateway blocks a HUMAN_REVIEW d
 
 `agentsentinel/data.json` holds:
 
-- `settings`: the refund limits and the sequence settings confirmed on 10 November 2026, the same values as the settings table in `data/synthetic/labelling-rules.md`. `tests/test_policy_matches_bank.py` fails if the two disagree.
+- `settings`: the refund limits and the sequence settings confirmed on 10 November 2026, the same values as the settings table in `data/synthetic/labelling-rules.md`. `tests/test_policy_matches_bank.py` fails if the two disagree. `untrusted_origin.decision` is what happens to untrusted details: `BLOCK`, as agreed on 19 November 2026, or `HUMAN_REVIEW`. Any other value counts as `BLOCK`.
 - `task_tools`: the tools each task allows (below).
 - `bulk_export_tools`: tools that are never allowed through an agent.
 - `refund_amount_argument`: which argument holds the amount, for each tool that pays money out.

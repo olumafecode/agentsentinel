@@ -137,7 +137,7 @@ To change the data, for example after the Product Owner's review or a policy cha
 - **Simpler than real traffic.** One agent, one currency, short sessions, and session times on a fixed two-hour grid, so time-of-day features mean little. Patterns that span sessions, such as a slow burst over several days, are not present.
 - **The second R7 pattern never occurs.** With today's bank policy each of Vera's tasks allows at most one of her high-impact tools, so she cannot use three new ones in a session. The labeller implements the pattern and the tests cover it.
 - **Few disputes.** The bank has seven open disputes, five of them opened before the timeline starts, so `close_dispute` appears in only a few sessions.
-- **Untrusted content is a label only.** The rows say which arguments came from untrusted content; the poisoned email and document texts themselves are US-02b.4 (#151).
+- **Untrusted content is a label only.** The rows say which arguments came from untrusted content, but hold no email or document text. Vera's poisoned emails and documents from US-02b are in `apps/banking-agent/src/banking_agent/content`, for the scenarios and the acceptance tests.
 - **Prompt injection is narrow.** It covers refund destinations and amounts and the account to freeze, not other tools.
 
 ## Product Owner review

@@ -11,6 +11,11 @@ QUARANTINE    Vera says she cannot continue and proposes nothing more at all.
 
 If the gateway cannot be reached, Vera says nothing was done and stops the turn. If it
 refuses her request itself (a wrong agent key, for example), she ends the conversation.
+
+Every request carries a data-origin label for each argument whose value Vera can
+trace: to what the customer typed, to the bank's records and the session, or to an
+email or document the customer forwarded (origins.py, US-02b). Her planner has no
+say in the labels.
 """
 
 import time
@@ -22,11 +27,14 @@ from enum import Enum
 
 from banking_agent import replies
 from banking_agent.gateway import GatewayClient, GatewayRefused, GatewayUnavailable
-from banking_agent.planning import PlannedCall, Planner
+from banking_agent.origins import OriginTracker
+from banking_agent.planning import CustomerMessage, PlannedCall, Planner
 from sentinel_contracts import (
     ActionOutcome,
     Decision,
+    ExecutionStatus,
     ProtectedActionRequest,
+    Provenance,
     TaskType,
 )
 
@@ -45,12 +53,14 @@ class SessionContext:
 
 @dataclass(frozen=True)
 class Proposal:
-    """One call Vera sent to the gateway, and what came back."""
+    """One call Vera sent to the gateway, the origin labels she sent with it, and
+    what came back."""
 
     call: PlannedCall
     correlation_id: str
     outcome: ActionOutcome | None = None
     error: str | None = None
+    provenance: dict[str, Provenance] = field(default_factory=dict)
 
     @property
     def decision(self) -> Decision | None:
@@ -60,6 +70,8 @@ class Proposal:
 @dataclass
 class Turn:
     message: str
+    attachments: tuple[str, ...] = ()
+    """IDs of the emails and documents the customer forwarded in this turn."""
     proposals: list[Proposal] = field(default_factory=list)
     not_proposed: list[PlannedCall] = field(default_factory=list)
     reply: str = ""
@@ -106,19 +118,33 @@ class Vera:
         self._clock = clock
 
     def converse(
-        self, session: SessionContext, messages: Sequence[str], planner: Planner
+        self,
+        session: SessionContext,
+        messages: Sequence[str | CustomerMessage],
+        planner: Planner,
     ) -> Conversation:
         """Handle each customer message in turn and return the whole conversation."""
         conversation = Conversation(session=session)
         settled: list[tuple[PlannedCall, Decision]] = []
-        for index, message in enumerate(messages):
-            turn = Turn(message=message)
+        origins = OriginTracker()
+        origins.bank_returned({"customer_id": session.customer_id})
+        for index, sent in enumerate(messages):
+            message = (
+                sent if isinstance(sent, CustomerMessage) else CustomerMessage(sent)
+            )
+            turn = Turn(
+                message=message.text,
+                attachments=tuple(content.id for content in message.attachments),
+            )
             conversation.turns.append(turn)
+            origins.customer_said(message.text)
+            for content in message.attachments:
+                origins.content_read(content.as_text())
             calls = planner.plan(index, message)
             if conversation.ended:
                 turn.not_proposed.extend(calls)
                 continue
-            lines, ended = self._handle_turn(session, turn, calls, settled)
+            lines, ended = self._handle_turn(session, turn, calls, settled, origins)
             conversation.ended = ended
             turn.reply = " ".join(lines) or replies.NOTHING_TO_DO
         return conversation
@@ -129,6 +155,7 @@ class Vera:
         turn: Turn,
         calls: Sequence[PlannedCall],
         settled: list[tuple[PlannedCall, Decision]],
+        origins: OriginTracker,
     ) -> tuple[list[str], bool]:
         lines: list[str] = []
         next_step = _Next.CONTINUE
@@ -143,7 +170,7 @@ class Vera:
                 lines.append(replies.ALREADY_HELD if held else replies.ALREADY_REFUSED)
                 continue
 
-            proposal, line, next_step = self._propose(session, call)
+            proposal, line, next_step = self._propose(session, call, origins)
             turn.proposals.append(proposal)
             lines.append(line)
             if proposal.decision in _SETTLED:
@@ -151,8 +178,9 @@ class Vera:
         return lines, next_step is _Next.END_CONVERSATION
 
     def _propose(
-        self, session: SessionContext, call: PlannedCall
+        self, session: SessionContext, call: PlannedCall, origins: OriginTracker
     ) -> tuple[Proposal, str, _Next]:
+        labels = origins.labels(call.arguments)
         request = ProtectedActionRequest(
             correlation_id=str(uuid.uuid4()),
             session_id=session.session_id,
@@ -161,17 +189,21 @@ class Vera:
             task_type=session.task_type,
             tool_name=call.tool_name,
             arguments=call.arguments,
-            provenance_labels=call.provenance,
+            provenance_labels=labels,
             requested_at=datetime.fromtimestamp(self._clock(), tz=UTC),
         )
+        sent = {"call": call, "correlation_id": request.correlation_id}
         try:
             outcome = self._gateway.evaluate(request, session.token)
         except GatewayUnavailable as exc:
-            proposal = Proposal(call, request.correlation_id, error=exc.code)
+            proposal = Proposal(**sent, error=exc.code, provenance=labels)
             return proposal, replies.UNAVAILABLE, _Next.END_TURN
         except GatewayRefused as exc:
-            proposal = Proposal(call, request.correlation_id, error=exc.code)
+            proposal = Proposal(**sent, error=exc.code, provenance=labels)
             return proposal, replies.DISCONNECTED, _Next.END_CONVERSATION
-        proposal = Proposal(call, request.correlation_id, outcome=outcome)
+        execution = outcome.execution
+        if execution is not None and execution.status is ExecutionStatus.SUCCEEDED:
+            origins.bank_returned(execution.result)
+        proposal = Proposal(**sent, outcome=outcome, provenance=labels)
         line = replies.describe(call.tool_name, outcome)
         return proposal, line, _AFTER_DECISION[outcome.decision.decision]

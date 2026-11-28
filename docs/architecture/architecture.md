@@ -67,7 +67,7 @@ Service boundaries exist only where security, scaling, testing or ownership diff
 | Sentinel Gateway | Intercepts actions, assembles context, runs the checks, enforces the decision, signs approved requests | FastAPI, Python | `services/sentinel-gateway` |
 | Identity and scope module | Binds agent, user, session, customer and task; validates tool scope | Gateway module, session claims | `services/sentinel-gateway` |
 | Policy service | Evaluates deterministic rules: refund limits, bulk export ban, rate limits, task and tool permissions | Open Policy Agent, Rego | `policies/opa` |
-| Provenance module | Tracks where configured action parameters came from | Structured labels on arguments | `services/sentinel-gateway` |
+| Provenance module | Labels where each argument value came from: the customer, the bank's records or forwarded content (ADR-016). The bank policy acts on the labels and the gateway records them | Value matching in Vera's runtime; a Rego rule; labels on arguments | `apps/banking-agent`, `policies/opa`, `services/sentinel-gateway` |
 | Risk engine | Scores an action and its recent sequence | scikit-learn; Logistic Regression baseline, Random Forest or gradient boosting comparator | `services/risk-engine`, `ml/` |
 | Approval service | Creates, authorizes, expires, approves or rejects held actions | FastAPI, PostgreSQL | `services/approval-service` |
 | RAG explanation service | Retrieves policy passages and writes a plain-English explanation after the decision | Embeddings, pgvector, external LLM adapter | `services/rag-service` |

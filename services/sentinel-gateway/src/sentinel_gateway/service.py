@@ -46,6 +46,7 @@ from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
 from sentinel_gateway.decisions import DecisionStore
 from sentinel_gateway.orchestrator import Orchestrator, Verdict, invalid_request_verdict
+from sentinel_gateway.provenance import sensitive_origins
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
 
 ACTOR = "sentinel-gateway"
@@ -169,13 +170,16 @@ class Gateway:
             },
         )
 
+        origins: dict[str, str] = {}
         if request is not None:
+            tool = self._tools.get(request.tool_name)
+            origins = sensitive_origins(request, tool)
             verdict = self._orchestrator.decide(
                 ActionContext(
                     request=request,
                     agent_id=agent_id,
                     agent=self._agents.get(agent_id),
-                    tool=self._tools.get(request.tool_name),
+                    tool=tool,
                     session=session,
                     session_error=session_error,
                     received_at=received_at,
@@ -192,6 +196,7 @@ class Gateway:
                 "reason_codes": [reason.value for reason in decision.reason_codes],
                 "summary": decision.summary,
                 "approval_id": decision.approval_id,
+                "sensitive_origins": origins,
                 "checks": verdict.trace(),
             },
         )

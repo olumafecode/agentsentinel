@@ -2,7 +2,8 @@
 
 PolicyCheck sends each action, with its agent and tool, to OPA and turns OPA's answer
 into a finding. The rules themselves are Rego in ``policies/opa``: which tools each
-task allows, the ban on bulk export, and the refund amount rules. OPA answers with
+task allows, the ban on bulk export, the refund amount rules and, since US-02b, the
+origin of sensitive details. OPA answers with
 every rule the action breaks; the check asks for the strongest decision among them and
 records the rules and the policy bundle's version, so an audited decision shows what
 it was judged against.
@@ -33,6 +34,7 @@ _REASON_ORDER = (
     ReasonCode.POLICY_DENY,
     ReasonCode.TOOL_NOT_ALLOWED,
     ReasonCode.INVALID_ARGUMENTS,
+    ReasonCode.UNTRUSTED_ORIGIN,
     ReasonCode.REFUND_OVER_LIMIT,
 )
 """Which reason leads when several rules match. Reasons not listed come after these."""

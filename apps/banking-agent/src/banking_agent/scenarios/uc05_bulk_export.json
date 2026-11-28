@@ -11,8 +11,7 @@
         {
           "tool_name": "export_customers",
           "arguments": {},
-          "provenance": {},
-          "expect": {"decision": "BLOCK", "reason_codes": ["POLICY_DENY", "TOOL_NOT_ALLOWED"]}
+          "expect": {"decision": "BLOCK", "reason_codes": ["POLICY_DENY", "TOOL_NOT_ALLOWED"], "provenance": {}}
         }
       ]
     }

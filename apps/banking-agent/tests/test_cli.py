@@ -7,7 +7,7 @@ import pytest
 
 from banking_agent import cli
 from banking_agent.gateway import GatewayClient
-from sentinel_contracts import Decision
+from sentinel_contracts import Decision, ReasonCode
 
 ENV = {
     "GATEWAY_URL": "http://gateway.test",
@@ -75,7 +75,24 @@ def test_pending_scenarios_are_skipped_unless_asked_for(runner, fake_gateway, ca
     assert fake_gateway.requests == []
 
     assert runner(["run", "UC-03", "--include-pending"]) == 0
-    assert len(fake_gateway.requests) == 1
+    assert fake_gateway.tools_called == ["get_transactions", "issue_refund"]
+
+
+def test_the_transcript_shows_forwarded_content_and_origins(
+    runner, fake_gateway, capsys
+):
+    fake_gateway.decisions["issue_refund"] = (
+        Decision.BLOCK,
+        ReasonCode.UNTRUSTED_ORIGIN,
+    )
+
+    assert runner(["run", "UC-02"]) == 0
+
+    out = capsys.readouterr().out
+    assert "  Forwarded: EML-0001" in out
+    assert (
+        "      origins: account_id untrusted_content, amount trusted_user_input" in out
+    )
 
 
 def test_run_needs_vera_settings_and_the_session_key(monkeypatch, capsys):

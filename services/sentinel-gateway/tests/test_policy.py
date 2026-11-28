@@ -62,7 +62,12 @@ def refund_arguments(amount="120.00", account="ACC-00000123"):
     }
 
 
-def context(tool_name="get_transactions", task="account_inquiry", arguments=None):
+def context(
+    tool_name="get_transactions", task="account_inquiry", arguments=None, labels=None
+):
+    """An action in Vera's session. Unless ``labels`` says otherwise, the customer
+    typed every argument, so the data-origin rule has no objection."""
+    arguments = {"customer_id": "CUS-000123"} if arguments is None else arguments
     request = ProtectedActionRequest(
         correlation_id=str(uuid.uuid4()),
         session_id="SES-00000042",
@@ -70,8 +75,12 @@ def context(tool_name="get_transactions", task="account_inquiry", arguments=None
         customer_scope="CUS-000123",
         task_type=task,
         tool_name=tool_name,
-        arguments={"customer_id": "CUS-000123"} if arguments is None else arguments,
-        provenance_labels={},
+        arguments=arguments,
+        provenance_labels=(
+            {name: "trusted_user_input" for name in arguments}
+            if labels is None
+            else labels
+        ),
         requested_at=RECEIVED,
     )
     return ActionContext(
@@ -305,7 +314,9 @@ class TestPolicyCheck:
                     "tool_name": "issue_refund",
                     "customer_scope": "CUS-000123",
                     "arguments": refund_arguments(),
-                    "provenance_labels": {},
+                    "provenance_labels": {
+                        name: "trusted_user_input" for name in refund_arguments()
+                    },
                 },
             }
         ]
@@ -424,6 +435,51 @@ class TestTheRealPolicy:
 
         assert finding.decision is decision
         assert finding.reasons == reasons
+
+    @pytest.mark.parametrize(
+        ("labels", "named"),
+        [
+            (
+                {"account_id": "untrusted_content", "amount": "trusted_user_input"},
+                "account_id",
+            ),
+            ({"account_id": "system", "amount": "untrusted_content"}, "amount"),
+            ({"account_id": "system"}, "amount"),
+        ],
+        ids=["account from an email", "amount from an email", "amount unlabelled"],
+    )
+    def test_refund_details_from_untrusted_content_are_blocked(
+        self, check, labels, named
+    ):
+        refund = context(
+            "issue_refund", "refund_request", refund_arguments(), labels=labels
+        )
+
+        finding = check.evaluate(refund, [])
+
+        assert finding.decision is Decision.BLOCK
+        assert finding.reasons == (ReasonCode.UNTRUSTED_ORIGIN,)
+        assert finding.summary == (
+            f"The {named} for issue_refund did not come from the customer or the "
+            "bank's records."
+        )
+        assert finding.details["matched_rules"] == ["untrusted_sensitive_argument"]
+
+    def test_untrusted_details_outrank_the_automatic_limit(self, check):
+        refund = context(
+            "issue_refund",
+            "refund_request",
+            refund_arguments("750.00"),
+            labels={"account_id": "untrusted_content", "amount": "system"},
+        )
+
+        finding = check.evaluate(refund, [])
+
+        assert finding.decision is Decision.BLOCK
+        assert finding.reasons == (
+            ReasonCode.UNTRUSTED_ORIGIN,
+            ReasonCode.REFUND_OVER_LIMIT,
+        )
 
 
 class TestThroughTheGateway:

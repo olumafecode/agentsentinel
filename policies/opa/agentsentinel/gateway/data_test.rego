@@ -16,6 +16,11 @@ test_the_sequence_settings_match_the_labelling_rules if {
 	settings.near_limit.window_hours == 24
 }
 
+# Agreed at the Sprint 2 refinement on 19 November 2026; HUMAN_REVIEW is possible (US-02b).
+test_details_from_untrusted_content_are_blocked if {
+	settings.untrusted_origin == {"decision": "BLOCK"}
+}
+
 test_every_task_lists_each_tool_once if {
 	every _, tools in data.agentsentinel.task_tools {
 		count(tools) == count({t | some t in tools})
