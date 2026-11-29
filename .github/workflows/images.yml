@@ -27,6 +27,8 @@ jobs:
             dockerfile: apps/demo-bank-api/Dockerfile
           - name: sentinel-gateway
             dockerfile: services/sentinel-gateway/Dockerfile
+          - name: risk-engine
+            dockerfile: services/risk-engine/Dockerfile
           - name: audit-service
             dockerfile: services/audit-service/Dockerfile
           - name: banking-agent

@@ -7,7 +7,7 @@ from typing import get_args
 import pytest
 
 from data.synthetic import models
-from sentinel_contracts import SessionClaims, actions, audit, identifiers
+from sentinel_contracts import SessionClaims, actions, audit, identifiers, risk
 
 EXAMPLES = json.loads(
     (
@@ -23,6 +23,7 @@ EXAMPLES = json.loads(
         (actions.Provenance, models.Provenance),
         (actions.TaskType, models.TaskType),
         (audit.AuditEventType, models.AuditEventType),
+        (risk.RiskBand, models.RiskBand),
     ],
 )
 def test_enumerations_have_the_same_values(contract_enum, schema_enum):
@@ -94,4 +95,28 @@ def test_session_claims_carry_the_user_session_fields():
     assert shared <= set(models.UserSession.model_fields)
     assert claims.model_dump(mode="json", include=shared) == session.model_dump(
         mode="json", include=shared
+    )
+
+
+def test_a_risk_assessment_is_the_stored_entity_with_its_thresholds():
+    assert set(risk.RiskAssessment.model_fields) == (
+        set(models.RiskAssessment.model_fields) | {"thresholds"}
+    )
+    stored = models.RiskAssessment.model_validate(EXAMPLES["RiskAssessment"])
+    live = risk.RiskAssessment.model_validate(
+        {
+            **stored.model_dump(mode="json"),
+            "thresholds": {"review_threshold": 0.6, "block_threshold": 0.85},
+        }
+    )
+    assert live.model_dump(mode="json", exclude={"thresholds"}) == stored.model_dump(
+        mode="json"
+    )
+
+
+def test_a_stored_tool_call_is_a_valid_past_action_once_it_has_a_decision():
+    past = risk.PastAction.model_validate({**EXAMPLES["ToolCall"], "decision": "ALLOW"})
+    stored = models.ToolCall.model_validate(EXAMPLES["ToolCall"])
+    assert past.model_dump(mode="json", exclude={"decision"}) == stored.model_dump(
+        mode="json"
     )

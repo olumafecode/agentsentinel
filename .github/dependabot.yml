@@ -11,6 +11,7 @@ updates:
       - "/apps/banking-agent"
       - "/apps/demo-bank-api"
       - "/services/audit-service"
+      - "/services/risk-engine"
       - "/services/sentinel-gateway"
     schedule:
       interval: "weekly"
@@ -28,6 +29,7 @@ updates:
       - "/apps/demo-bank-api"
       - "/policies/opa"
       - "/services/audit-service"
+      - "/services/risk-engine"
       - "/services/sentinel-gateway"
     schedule:
       interval: "weekly"

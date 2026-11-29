@@ -182,7 +182,7 @@ These are the minimum fields from proposal Appendix E. The Pydantic versions are
 |---|---|
 | ProtectedActionRequest | correlation_id, agent_id, user or session_id, customer_scope, task_type, tool_name, structured_arguments, provenance_labels, timestamp |
 | PolicyDecision | policy_version, matched_rules, hard_decision, reasons |
-| RiskAssessment | model_version, feature_schema_version, risk_score, risk_band, top contributing features where supported |
+| RiskAssessment | model_version, feature_schema_version, risk_score, risk_band, the thresholds that set the band, top contributing features where supported |
 | GovernanceDecision | decision (ALLOW, HUMAN_REVIEW, BLOCK or QUARANTINE), reason_codes, approval_id if required, signed_execution_token if allowed |
 | AuditEvent | correlation_id, event_type, actor, immutable timestamp, policy and model versions, decision or outcome, previous_event_hash, event_hash |
 | ExplanationResponse | correlation_id, plain_english_reason, evidence_ids, policy sections, generated_at, model and provider version |

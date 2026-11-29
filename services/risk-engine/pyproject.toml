@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "risk-engine"
+version = "0.1.0"
+description = "Scores an action and its recent sequence with the trained risk model"
+requires-python = ">=3.12"
+# Exact versions are pinned in requirements.txt. sentinel-contracts (libs/sentinel-contracts)
+# comes from this repository and is installed alongside, never from PyPI.
+dependencies = [
+    "fastapi>=0.115",
+    "joblib>=1.4",
+    "numpy>=2.0",
+    "pydantic>=2.10,<3",
+    "scikit-learn>=1.5",
+    "uvicorn>=0.30",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+risk_engine = ["model/*.joblib", "model/*.json"]

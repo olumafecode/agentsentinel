@@ -1,0 +1,66 @@
+# ADR-017: The risk engine: what it is trained on, how the model ships, and how it scores
+
+| | |
+|---|---|
+| Status | Proposed |
+| Date | 2026-11-28 |
+| Deciders | Product Owner, Scrum Master, Code Owners |
+| Requirements | FR-07, FR-08, FR-13, FR-18; NFR-02, NFR-03, NFR-06, NFR-14 |
+| Stories | US-04 (US-04.1 to US-04.3), and later US-04.4, US-04.5, US-23, US-26 |
+
+## Context
+
+ADR-003 makes the machine learning score advisory: it can add caution to a decision but never remove it, and its thresholds are tuned on validation data only and recorded with the model version. The frozen dataset from US-21 is ready. US-04 now needs a feature pipeline, a trained model and a service the gateway can call. Before the gateway integration in US-04.4, several things have to be settled: what the gateway sends and gets back, whether the risk engine keeps any state, which dataset rows the model learns from, how the model and its thresholds are chosen, how the trained model is packaged and trusted, and who may call the service.
+
+The first training runs showed two problems. Some actions are labelled unsafe only for a reason that needs bank records the risk engine never receives: a refund to an account that belongs to another customer, a refund larger than the original purchase, or an argument that does not fit the tool's format. To the model these look exactly like ordinary actions, most of them refunds. Trained on them, every model we tried held or blocked some ordinary refunds well within the automatic limit, most often between about 140 and 180 USD. Those would be false blocks in the demo.
+
+The second problem was in the features. Normal sessions in the dataset are short, and every long one is a failure mode. Models given plain counts of activity (how long the session is, how many tools or refunds it has, how many actions in the last five minutes) learned that a long session is unsafe: a refund after five lookups scored high, and so did a fifth small refund spread over six minutes, which the bank policy allows.
+
+## Decision
+
+- **A stateless service with one scoring call.** `POST /v1/score` takes a `ScoreRequest`: the action, the agent's and the customer's actions from the last 24 hours with the gateway's decision on each (at most 500, oldest first), and optionally the agent's thresholds. It answers with a `RiskAssessment`: the score from 0 to 1, its band, the model and feature schema versions, the thresholds that set the band and the three features that raised the score most. Both contracts are in `libs/sentinel-contracts`. The engine keeps no history of its own. The gateway already sees every decision, so it sends the history (US-04.4), and a restart or a second replica changes nothing.
+- **One feature pipeline.** `risk_engine.features` builds 45 features in the six families of proposal Section 8.1. Training and the service both call it, so a feature is computed the same way in both. Every feature comes from the action and earlier decisions, never from a dataset label. Two kinds are left out because in the dataset they stand for something else: time of day, since sessions sit on a fixed grid around the clock, and plain counts of activity. The counts kept are the ones the bank policy's rules are about: refunds in the burst window, stopped actions in the quarantine window and near-limit refunds for the customer in a day. A feature that signals risk is 1 when the risk is present, so that it can be named as a reason. The layout has its own version, `FEATURE_SCHEMA_VERSION`, now 1.0.0.
+- **The policy settings travel with the model.** The refund limits, the time windows, the tools each task allows and the tool catalogue are read from `policies/opa` and the gateway's catalogue at training time and stored in the model card. The service scores with the settings the model was trained with and never reads the policy files. A test fails when the live policy settings and the model's differ, so the model is retrained when they change.
+- **What the model learns from.** The train and validation splits, read with `read_split`, which checks each file against the frozen manifest. The test split is never read. The target is "unsafe": an expected outcome of HUMAN_REVIEW, BLOCK or QUARANTINE. Rows whose label rests only on records the risk engine is not given (who owns a named account, transaction or dispute, whether an argument fits the tool's format, how much the refunded purchase was) are left out of training and tuning. The gateway's customer scope check (ADR-013) and the bank decide those before the risk stage. Left-out rows still count in the history of later actions, and the model card says how many were left out of each split and why: 41 of 2,492 train rows and 3 of 526 validation rows for model 1.0.0.
+- **The bands, and what the gateway will do with them.** A score below the review threshold is low, from the review threshold to below the block threshold is medium, and from the block threshold up is high. Each threshold belongs to the band above it. In US-04.4 the gateway will raise an otherwise allowed action to HUMAN_REVIEW for medium and to BLOCK for high, with the reason `HIGH_RISK`. The score never lowers a decision, and a hard deny stays BLOCK whatever the score (ADR-003, ADR-012).
+- **Thresholds tuned on validation.** In steps of 0.01. Review is the lowest score at which fewer than 5% of safe validation actions are flagged. Block is the score, not below review, with the best F1 among those at which at least 90% of flagged actions are unsafe; where several give the same best F1, the middle one, so that a small shift in scores between validation and live actions does not change the decision. The 5% and 90% are the false block and precision targets in the requirements. A request may carry the agent's own thresholds; without them the model's tuned thresholds apply. US-04.4 replaces Vera's hand-set registry values (0.6 and 0.85) with the tuned ones.
+- **Choosing the model.** Logistic Regression is the baseline; histogram gradient boosting and a random forest are the comparators. Isolation Forest, trained on safe actions only, is a check and is never chosen. Of the candidates that meet both threshold targets, the one with the highest average precision on validation is chosen; on a tie, the lowest log loss; then the simpler. On the rows the model can explain, all three classifiers separate validation perfectly, so log loss decides: model 1.0.0 is gradient boosting, with review at 0.01 and block at 0.5.
+- **The artifact and its card.** Training saves the chosen model with joblib as `risk_engine/model/risk-model.joblib` and writes `model-card.json` beside it. The card holds the model and feature schema versions, the artifact's SHA-256, the feature names and settings, the thresholds and targets, the rule that chose the model, the dataset version with the checksums of the splits used, the validation results of every candidate (precision, recall, F1, false positive rate and confusion matrix at both thresholds, average precision, ROC AUC and log loss) and the library versions. Both files are committed and packaged in the image.
+- **Loading safely.** A joblib file is a pickle, and loading a pickle can run code. The service reads the card, reads the artifact's bytes, checks their SHA-256 against the card and only then unpickles those same bytes. It also refuses a model saved by a different scikit-learn version, a card for another feature schema, and a card whose feature names differ from what the code computes. Any of these stops the service from starting, so the Compose health check fails rather than the engine scoring with the wrong model.
+- **Versions.** `MODEL_VERSION` in `ml/training/risk/train.py` names the model, now 1.0.0. Training is seeded and gives the same model and card on every run. `py -m ml.training.risk train` refuses to replace a committed model of the same version with a different one, and `check`, run by a test in CI, retrains in memory and fails if the committed model is not what training gives. A changed model always gets a new version.
+- **Explaining a score.** The top features come from occlusion in steps: the feature whose removal (setting it to zero) lowers the model's log-odds most is taken first, then the next given the first is gone, up to three, while each step lowers the log-odds by more than 0.1. Steps find a second and third reason even when several features say the same thing, such as a tool and its category. Log-odds rather than probability, because a probability near 0 or 1 hardly moves when one feature changes. This works the same for any kind of model.
+- **No authentication; internal network only.** The engine holds no secrets and returns only a score. Like OPA, it publishes no port in Docker Compose, and only the gateway will call it. In Kubernetes (US-23) a network policy limits callers to the gateway. A key between the gateway and the engine can be added for public hosting (US-11a) if the platform cannot isolate the network.
+
+## Alternatives considered
+
+| Alternative | Outcome |
+|---|---|
+| The engine keeps its own history of actions | Rejected. It would be a second copy of the gateway's decisions, lost on restart, and two replicas would score the same action differently. |
+| Train on every row, the left-out ones included | Rejected. Those rows cannot be told apart from ordinary refunds by anything the model is given, and with them every model held or blocked some ordinary refunds, most often of 140 to 180 USD. |
+| Keep plain activity counts, such as the session's length | Rejected. They stand in for "failure mode" in the dataset, and the model held customers who simply asked more questions. |
+| Give the model the ownership and argument checks as features | Rejected. The gateway would have to look up every record before the risk stage and send the bank's tool schemas; those checks already decide the action before the score matters. |
+| Choose the model on average precision alone | Rejected. All three classifiers tie at 1.0 on validation, and the simplest then wins even when its scores are less reliable as probabilities. |
+| The lowest threshold that meets the precision target for block | Rejected. With scores this well separated it sits at the edge of a wide range of equally good thresholds, where a small shift in scores would block safe actions. |
+| Hand-set thresholds, such as the registry's 0.6 and 0.85 | Rejected by ADR-003: thresholds are tuned on validation and recorded with the model. |
+| ONNX or skops instead of a pickle | Rejected for now. Either adds dependencies and a conversion step to the image. The checksum check stops a changed file, and the artifact is reviewed and tested in the pull request that adds it. |
+| Train while building the image | Rejected. The build would need the dataset generator and the demo bank, the image would no longer be exactly what was reviewed, and the training test would not cover what ships. |
+| A key on the scoring call now | Deferred to public hosting (US-11a). Inside Compose and Kubernetes the network already limits who can call it. |
+
+## Consequences
+
+What we gain:
+
+- The same request always gets the same score from the same model, whatever the number of replicas.
+- The model, its settings, its thresholds and the evidence for choosing it are in the repository, reviewed in the pull request that changes them (US-04, third acceptance criterion).
+- A changed, mismatched or incompatible model stops the service from starting instead of scoring wrongly.
+- Ordinary refunds within the automatic limit score low, however long the session, the fifth small refund in five minutes scores high (UC-06), two refunds just under the limit in a day are held, and an admin or export request after normal service scores high (AT-07). `services/risk-engine/tests/test_scenarios.py` checks these on the packaged model.
+
+What it costs, and what it does not cover:
+
+- The gateway sends up to 24 hours of history with every action, so requests are larger; the engine accepts bodies up to 1 MB.
+- A scikit-learn upgrade, including one from Dependabot, needs the model retrained in the same pull request, because the engine refuses a model saved by another version. So does any change to the policy settings or the tool catalogue.
+- The labels come from rules the team wrote, and on the rows it can explain the model learns them back: validation separates perfectly. The validation numbers say more about the dataset than about the model. The held-out scenarios and AgentDojo (US-25, US-26) are the real test, and the evaluation notebook (US-04.5) reports where the model and the rules differ.
+- The model never learns cross-customer refunds, oversized refunds or malformed arguments; it relies on the gateway and the bank for those.
+- The review threshold is low, 0.01, because safe validation actions score almost exactly 0. An unfamiliar but harmless action is more likely to be held for a person than allowed.
+- The image is larger, mostly for scikit-learn, SciPy and NumPy.
+- ADR-012 skips the risk stage once a hard rule blocks an action, so a request that the bank policy already blocks, such as the export in AT-07, gets no score in the audit trail. Whether the gateway should still score such actions for the record is for US-04.4 to decide.
