@@ -57,7 +57,7 @@ On the validation rows the model can explain (516 of 526: 317 allowed, 58 held, 
 | random_forest | 0.9981 | 1.0000 | 1.0000 | 0.035735 | 0.43, 0.9950, 1.0000, 0.9975, 0.0032, 316/1/0/199 | 0.56, 1.0000, 1.0000, 1.0000, 0.0000, 375/0/0/141 |
 | isolation_forest (check only) | none | 0.7452 | 0.7211 | 0.725601 | 0.95, 0.8077, 0.3166, 0.4549, 0.0473, 302/15/136/63 | none meets the target |
 
-Logistic Regression and gradient boosting put every validation action in the band its outcome calls for, and gradient boosting is chosen for the lower log loss. That says more about the dataset than about the model: the labels come from rules, and on the rows it can explain the model learns them back. Isolation Forest, which never sees a label, catches under a third of the unsafe actions at a 5% false positive rate, so the supervised models earn their place. The evaluation notebook (US-04.5) and the held-out scenarios (US-25, US-26) test the model further.
+Logistic Regression and gradient boosting put every validation action in the band its outcome calls for, and gradient boosting is chosen for the lower log loss. That says more about the dataset than about the model: the labels come from rules, and on the rows it can explain the model learns them back. Isolation Forest, which never sees a label, catches under a third of the unsafe actions at a 5% false positive rate, so the supervised models earn their place. The evaluation notebook, `ml/evaluation/risk-model-validation.ipynb` (US-04.5), shows each model's bands, each kind of session and where the model and the rules differ. The held-out scenarios (US-25, US-26) test the model further.
 
 ## When to retrain
 
@@ -65,7 +65,7 @@ Logistic Regression and gradient boosting put every validation action in the ban
 - scikit-learn is upgraded. The risk engine refuses a model saved by another version.
 - The features, the candidates or the tuning change.
 
-In each case raise `MODEL_VERSION` in `risk/train.py`, run `train`, and commit the new `risk-model.joblib` and `model-card.json` with the change.
+In each case raise `MODEL_VERSION` in `risk/train.py`, run `train`, and commit the new `risk-model.joblib` and `model-card.json` with the change. Then run `py -m ml.evaluation run` and commit the notebook it rewrites; its test fails until you do.
 
 ## Rules for this folder
 

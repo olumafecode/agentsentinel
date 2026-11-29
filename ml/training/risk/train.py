@@ -19,6 +19,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import joblib
@@ -93,6 +94,9 @@ SELECTION = (
 FLOAT_TOLERANCE = 1e-3
 """How far a metric may move between machines before a retrained card differs."""
 
+SCORE_TOLERANCE = 1e-6
+"""How far a retrained model's validation scores may be from the committed model's."""
+
 
 class TrainingError(RuntimeError):
     """No model could be chosen."""
@@ -102,9 +106,19 @@ class TrainingError(RuntimeError):
 class Trained:
     card: ModelCard
     artifact: bytes
-    validation_features: np.ndarray
-    validation_scores: np.ndarray
-    """The chosen model's scores on the validation split, before rounding."""
+    validation: Rows
+    """The validation split's feature rows, in the order of the scores."""
+    candidate_scores: Mapping[str, np.ndarray]
+    """Each candidate's scores on the validation split, before rounding, by name."""
+
+    @property
+    def validation_features(self) -> np.ndarray:
+        return self.validation.features
+
+    @property
+    def validation_scores(self) -> np.ndarray:
+        """The chosen model's scores on the validation split, before rounding."""
+        return self.candidate_scores[self.card.algorithm]
 
 
 def train(data_dir: Path = OUTPUT, manifest_file: Path = MANIFEST) -> Trained:
@@ -168,8 +182,8 @@ def train(data_dir: Path = OUTPUT, manifest_file: Path = MANIFEST) -> Trained:
     return Trained(
         card=card,
         artifact=artifact,
-        validation_features=validation_rows.features,
-        validation_scores=raw_scores[chosen.name],
+        validation=validation_rows,
+        candidate_scores=MappingProxyType(raw_scores),
     )
 
 

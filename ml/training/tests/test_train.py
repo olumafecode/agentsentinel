@@ -11,7 +11,13 @@ from data.synthetic.dataset.files import load_manifest
 from ml.training.risk.candidates import CANDIDATES
 from ml.training.risk.evaluate import TARGETS
 from ml.training.risk.rows import policy_settings
-from ml.training.risk.train import MODEL_VERSION, card_json, differences, write
+from ml.training.risk.train import (
+    MODEL_VERSION,
+    SCORE_TOLERANCE,
+    card_json,
+    differences,
+    write,
+)
 from risk_engine.card import CARD_FILE, ModelCard
 from risk_engine.model import MODEL_DIR, RiskModel
 
@@ -26,7 +32,7 @@ def test_the_committed_model_is_what_training_gives(trained, committed):
     gap = np.abs(
         committed.scores(trained.validation_features) - trained.validation_scores
     )
-    assert gap.max() <= cli.SCORE_TOLERANCE
+    assert gap.max() <= SCORE_TOLERANCE
 
 
 def test_the_committed_model_has_the_current_version(committed):
