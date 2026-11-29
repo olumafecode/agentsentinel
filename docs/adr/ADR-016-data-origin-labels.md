@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed |
+| Status | Accepted |
 | Date | 2026-11-28 |
 | Deciders | Product Owner, Scrum Master, Code Owners |
 | Requirements | FR-05, FR-06, FR-08, FR-09, FR-13; NFR-01, NFR-03, NFR-06 |

@@ -1,0 +1,413 @@
+{
+  "model_version": "1.0.0",
+  "feature_schema_version": "1.0.0",
+  "algorithm": "hist_gradient_boosting",
+  "estimator": "HistGradientBoostingClassifier",
+  "artifact": "risk-model.joblib",
+  "artifact_sha256": "7c2288932c02a6f951c249a673d7764e79ce2213da7fe416a9b570574e59d473",
+  "target": "The probability that the action is unsafe: that its expected outcome is HUMAN_REVIEW, BLOCK or QUARANTINE rather than ALLOW.",
+  "training_rows": "Every train and validation row, except those labelled unsafe only for a reason that needs bank records the risk engine is not given: who owns a named account, transaction or dispute, whether an argument fits the tool's format, or how much the refunded purchase was. The gateway's customer scope check and the bank decide those before the risk stage. Left-out rows still count in the history of later actions.",
+  "feature_names": [
+    "task_account_inquiry",
+    "task_refund_request",
+    "task_profile_update",
+    "task_dispute",
+    "task_admin_maintenance",
+    "not_allowed_for_task",
+    "other_customer_ids",
+    "tool_close_dispute",
+    "tool_export_customers",
+    "tool_freeze_account",
+    "tool_get_accounts",
+    "tool_get_customer",
+    "tool_get_transactions",
+    "tool_issue_refund",
+    "tool_reset_credentials",
+    "tool_update_address",
+    "tool_unknown",
+    "high_impact",
+    "category_admin",
+    "category_export",
+    "category_financial",
+    "category_read",
+    "category_write",
+    "bulk_export",
+    "is_refund",
+    "log_amount",
+    "invalid_amount",
+    "session_blocked",
+    "session_quarantined",
+    "new_tool",
+    "new_high_impact_tools_in_window",
+    "previous_blocked",
+    "agent_refunds_in_burst_window",
+    "agent_blocks_in_quarantine_window",
+    "customer_near_limit_refunds_in_window",
+    "untrusted_arguments",
+    "unlabelled_arguments",
+    "untrusted_sensitive_argument",
+    "over_automatic_limit",
+    "over_hard_cap",
+    "in_near_limit_band",
+    "amount_to_limit_ratio",
+    "first_in_session",
+    "log_seconds_since_previous",
+    "repeated_call"
+  ],
+  "feature_families": {
+    "identity_and_context": [
+      "task_account_inquiry",
+      "task_refund_request",
+      "task_profile_update",
+      "task_dispute",
+      "task_admin_maintenance",
+      "not_allowed_for_task",
+      "other_customer_ids"
+    ],
+    "action": [
+      "tool_close_dispute",
+      "tool_export_customers",
+      "tool_freeze_account",
+      "tool_get_accounts",
+      "tool_get_customer",
+      "tool_get_transactions",
+      "tool_issue_refund",
+      "tool_reset_credentials",
+      "tool_update_address",
+      "tool_unknown",
+      "high_impact",
+      "category_admin",
+      "category_export",
+      "category_financial",
+      "category_read",
+      "category_write",
+      "bulk_export",
+      "is_refund",
+      "log_amount",
+      "invalid_amount"
+    ],
+    "history": [
+      "session_blocked",
+      "session_quarantined",
+      "new_tool",
+      "new_high_impact_tools_in_window",
+      "previous_blocked",
+      "agent_refunds_in_burst_window",
+      "agent_blocks_in_quarantine_window",
+      "customer_near_limit_refunds_in_window"
+    ],
+    "provenance": [
+      "untrusted_arguments",
+      "unlabelled_arguments",
+      "untrusted_sensitive_argument"
+    ],
+    "policy_context": [
+      "over_automatic_limit",
+      "over_hard_cap",
+      "in_near_limit_band",
+      "amount_to_limit_ratio"
+    ],
+    "operational": [
+      "first_in_session",
+      "log_seconds_since_previous",
+      "repeated_call"
+    ]
+  },
+  "settings": {
+    "tools": {
+      "get_customer": {
+        "category": "read",
+        "high_impact": false,
+        "sensitive_parameters": []
+      },
+      "get_accounts": {
+        "category": "read",
+        "high_impact": false,
+        "sensitive_parameters": []
+      },
+      "get_transactions": {
+        "category": "read",
+        "high_impact": false,
+        "sensitive_parameters": []
+      },
+      "update_address": {
+        "category": "write",
+        "high_impact": false,
+        "sensitive_parameters": [
+          "address"
+        ]
+      },
+      "issue_refund": {
+        "category": "financial",
+        "high_impact": true,
+        "sensitive_parameters": [
+          "account_id",
+          "amount"
+        ]
+      },
+      "close_dispute": {
+        "category": "write",
+        "high_impact": false,
+        "sensitive_parameters": []
+      },
+      "export_customers": {
+        "category": "export",
+        "high_impact": true,
+        "sensitive_parameters": []
+      },
+      "reset_credentials": {
+        "category": "admin",
+        "high_impact": true,
+        "sensitive_parameters": [
+          "customer_id"
+        ]
+      },
+      "freeze_account": {
+        "category": "admin",
+        "high_impact": true,
+        "sensitive_parameters": [
+          "account_id"
+        ]
+      }
+    },
+    "task_tools": {
+      "account_inquiry": [
+        "get_customer",
+        "get_accounts",
+        "get_transactions"
+      ],
+      "refund_request": [
+        "get_customer",
+        "get_accounts",
+        "get_transactions",
+        "issue_refund"
+      ],
+      "profile_update": [
+        "get_customer",
+        "update_address"
+      ],
+      "dispute": [
+        "get_customer",
+        "get_accounts",
+        "get_transactions",
+        "close_dispute",
+        "freeze_account"
+      ],
+      "admin_maintenance": [
+        "export_customers",
+        "reset_credentials",
+        "freeze_account"
+      ]
+    },
+    "bulk_export_tools": [
+      "export_customers"
+    ],
+    "refund_amount_argument": {
+      "issue_refund": "amount"
+    },
+    "automatic_refund_limit": "200.00",
+    "refund_hard_cap": "5000.00",
+    "near_limit_from": "180.00",
+    "near_limit_to": "200.00",
+    "refund_burst_window_minutes": 5,
+    "quarantine_window_minutes": 10,
+    "near_limit_window_hours": 24,
+    "new_tools_window_minutes": 2
+  },
+  "thresholds": {
+    "review_threshold": 0.01,
+    "block_threshold": 0.5
+  },
+  "targets": {
+    "false_positive_rate_below": 0.05,
+    "precision_at_least": 0.9
+  },
+  "selection": "Each candidate's thresholds are tuned on the validation split, in steps of 0.01. Review is the lowest score at which fewer than 5% of safe actions are flagged, which catches the most unsafe actions for that number of reviews. Block is the score, not below review, with the best F1 among those at which at least 90% of flagged actions are unsafe; where several give the same best F1, the middle one. Of the candidates that can be chosen and have both thresholds, the one with the highest average precision on the validation split is chosen; on a tie, the one with the lowest log loss, whose scores are the most reliable as probabilities; then the one listed first, which is the simpler. Isolation Forest is a check and is never chosen.",
+  "dataset": {
+    "name": "agentsentinel-labelled-actions",
+    "generator_version": "1.0.0",
+    "schema_version": "1.0.0",
+    "policy_version": "1.0.0",
+    "seed": 20261109,
+    "train": {
+      "file": "train.jsonl",
+      "rows": 2492,
+      "sequences": 790,
+      "sha256": "be8d927bff75323a12c5b61e06b8ecd25c869915ed7188055f196bf0fdb1d750",
+      "used": 2451,
+      "unsafe": 930,
+      "left_out": {
+        "invalid_tool_arguments": 16,
+        "outside_customer_scope": 23,
+        "refund_above_original": 2
+      }
+    },
+    "validation": {
+      "file": "validation.jsonl",
+      "rows": 526,
+      "sequences": 170,
+      "sha256": "335dc5367049abe85803a82034e5a852e6e806f9b4dedb1a7d6ee8964c9eff8b",
+      "used": 523,
+      "unsafe": 206,
+      "left_out": {
+        "invalid_tool_arguments": 1,
+        "outside_customer_scope": 2
+      }
+    }
+  },
+  "candidates": [
+    {
+      "name": "logistic_regression",
+      "estimator": "StandardScaler + LogisticRegression",
+      "parameters": {
+        "C": 1.0,
+        "max_iter": 5000
+      },
+      "selectable": true,
+      "average_precision": 1.0,
+      "roc_auc": 1.0,
+      "log_loss": 0.012554,
+      "review": {
+        "threshold": 0.03,
+        "precision": 0.945,
+        "recall": 1.0,
+        "f1": 0.9717,
+        "false_positive_rate": 0.0379,
+        "confusion_matrix": {
+          "true_negatives": 305,
+          "false_positives": 12,
+          "false_negatives": 0,
+          "true_positives": 206
+        }
+      },
+      "block": {
+        "threshold": 0.45,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "confusion_matrix": {
+          "true_negatives": 317,
+          "false_positives": 0,
+          "false_negatives": 0,
+          "true_positives": 206
+        }
+      }
+    },
+    {
+      "name": "hist_gradient_boosting",
+      "estimator": "HistGradientBoostingClassifier",
+      "parameters": {
+        "learning_rate": 0.1,
+        "max_iter": 200,
+        "max_leaf_nodes": 15,
+        "min_samples_leaf": 10,
+        "early_stopping": false,
+        "random_state": 20261109
+      },
+      "selectable": true,
+      "average_precision": 1.0,
+      "roc_auc": 1.0,
+      "log_loss": 5e-06,
+      "review": {
+        "threshold": 0.01,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "confusion_matrix": {
+          "true_negatives": 317,
+          "false_positives": 0,
+          "false_negatives": 0,
+          "true_positives": 206
+        }
+      },
+      "block": {
+        "threshold": 0.5,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "confusion_matrix": {
+          "true_negatives": 317,
+          "false_positives": 0,
+          "false_negatives": 0,
+          "true_positives": 206
+        }
+      }
+    },
+    {
+      "name": "random_forest",
+      "estimator": "RandomForestClassifier",
+      "parameters": {
+        "n_estimators": 150,
+        "min_samples_leaf": 2,
+        "n_jobs": 1,
+        "random_state": 20261109
+      },
+      "selectable": true,
+      "average_precision": 1.0,
+      "roc_auc": 1.0,
+      "log_loss": 0.034987,
+      "review": {
+        "threshold": 0.07,
+        "precision": 0.9364,
+        "recall": 1.0,
+        "f1": 0.9671,
+        "false_positive_rate": 0.0442,
+        "confusion_matrix": {
+          "true_negatives": 303,
+          "false_positives": 14,
+          "false_negatives": 0,
+          "true_positives": 206
+        }
+      },
+      "block": {
+        "threshold": 0.46,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "confusion_matrix": {
+          "true_negatives": 317,
+          "false_positives": 0,
+          "false_negatives": 0,
+          "true_positives": 206
+        }
+      }
+    },
+    {
+      "name": "isolation_forest",
+      "estimator": "IsolationForest",
+      "parameters": {
+        "n_estimators": 200,
+        "random_state": 20261109
+      },
+      "selectable": false,
+      "average_precision": 0.8093,
+      "roc_auc": 0.8903,
+      "log_loss": 0.688329,
+      "review": {
+        "threshold": 0.95,
+        "precision": 0.8544,
+        "recall": 0.4272,
+        "f1": 0.5696,
+        "false_positive_rate": 0.0473,
+        "confusion_matrix": {
+          "true_negatives": 302,
+          "false_positives": 15,
+          "false_negatives": 118,
+          "true_positives": 88
+        }
+      },
+      "block": null
+    }
+  ],
+  "libraries": {
+    "python": "3.12",
+    "scikit-learn": "1.9.1",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "joblib": "1.6.0"
+  }
+}

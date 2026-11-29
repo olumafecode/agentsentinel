@@ -6,7 +6,13 @@ requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
 # Every package keeps its tests next to its code; these globs find them all.
-testpaths = ["tests", "libs/*/tests", "apps/*/tests", "services/*/tests"]
+testpaths = [
+    "tests",
+    "libs/*/tests",
+    "apps/*/tests",
+    "services/*/tests",
+    "ml/*/tests",
+]
 # Add each new package's src folder here so its tests and the cross-package tests can import it.
 pythonpath = [
     ".",
@@ -15,6 +21,7 @@ pythonpath = [
     "apps/banking-agent/src",
     "services/audit-service/src",
     "services/sentinel-gateway/src",
+    "services/risk-engine/src",
 ]
 addopts = ["--import-mode=importlib"]
 

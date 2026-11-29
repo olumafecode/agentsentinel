@@ -54,7 +54,7 @@ py tools/dev/make_env.py
 docker compose up --build --wait
 ```
 
-The first command writes `.env` with random keys and passwords; git ignores it. The second builds the images, starts PostgreSQL, OPA, the demo bank and the Sentinel Gateway, and returns once every health check passes. Then:
+The first command writes `.env` with random keys and passwords; git ignores it. The second builds the images, starts PostgreSQL, OPA, the demo bank, the risk engine and the Sentinel Gateway, and returns once every health check passes. Then:
 
 ```
 docker compose run --rm vera                    # Vera's scenarios through the gateway
@@ -68,6 +68,8 @@ docker compose down                             # stop; add -v to delete the dat
 | Sentinel Gateway | http://localhost:8000/docs |
 | Demo bank API | http://localhost:8001/docs |
 | OPA | http://localhost:8181/health |
+
+The risk engine publishes no port; only services inside the stack can reach it. See `services/risk-engine/README.md`.
 
 Each service's README explains how to run it on its own. For tests and the pre-commit hooks:
 

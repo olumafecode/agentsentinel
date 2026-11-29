@@ -64,7 +64,7 @@ def test_the_generator_never_overwrites_an_existing_file(tmp_path, capsys):
 
 
 def test_every_dockerfile_is_built_scanned_and_watched():
-    assert len(DOCKERFILES) == 5
+    assert len(DOCKERFILES) == 6
     for dockerfile in DOCKERFILES:
         assert f"dockerfile: {dockerfile}" in IMAGES_WORKFLOW, dockerfile
         assert f"dockerfile: {dockerfile}" in COMPOSE, dockerfile

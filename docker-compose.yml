@@ -93,6 +93,23 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  # Scores actions for the gateway (US-04). It has no authentication and publishes no
+  # port, so only services on this network can reach it (ADR-017). The gateway starts
+  # calling it in US-04.4.
+  risk-engine:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: services/risk-engine/Dockerfile
+    image: agentsentinel/risk-engine:local
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/readyz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+
   gateway:
     <<: *hardened
     build:

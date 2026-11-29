@@ -19,7 +19,8 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-013](ADR-013-ownership-lookup.md) | The gateway checks record ownership with the bank | Accepted |
 | [ADR-014](ADR-014-hash-linked-audit-trail.md) | The hash-linked audit trail in PostgreSQL | Accepted |
 | [ADR-015](ADR-015-bank-policy-in-opa.md) | How the gateway asks OPA, and what it records | Accepted |
-| [ADR-016](ADR-016-data-origin-labels.md) | Where data-origin labels come from, and what the gateway does with them | Proposed |
+| [ADR-016](ADR-016-data-origin-labels.md) | Where data-origin labels come from, and what the gateway does with them | Accepted |
+| [ADR-017](ADR-017-risk-engine-model-and-scoring.md) | The risk engine: what it is trained on, how the model ships, and how it scores | Proposed |
 
 ## When to write a new ADR
 

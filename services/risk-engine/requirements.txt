@@ -1,0 +1,13 @@
+# Runtime dependencies of the risk engine, pinned for reproducible builds (NFR-14).
+# The Dockerfile installs exactly these; requirements-dev.txt includes this file for tests.
+# A model is loaded only by the scikit-learn version that saved it, so a change to
+# scikit-learn needs a retrained model in the same pull request (ADR-017). numpy, scipy,
+# joblib and threadpoolctl are what scikit-learn needs, pinned with it.
+fastapi==0.163.2
+joblib==1.6.0
+numpy==2.5.5
+pydantic==2.14.3
+scikit-learn==1.9.1
+scipy==1.18.1
+threadpoolctl==3.8.0
+uvicorn==0.54.0
