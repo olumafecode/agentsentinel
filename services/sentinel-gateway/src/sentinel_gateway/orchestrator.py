@@ -8,7 +8,10 @@ HUMAN_REVIEW, then ALLOW. Two shortcuts keep the path fast and safe:
 - If a CONTEXT check objects, nothing else runs. Without a trusted context the other
   rules have nothing reliable to judge.
 - Once any check has asked for BLOCK or QUARANTINE, the review and risk stages are
-  skipped, because neither can overturn a hard stop (ADR-003).
+  skipped, because neither can overturn a hard stop (ADR-003). A check that records
+  after a hard stop, such as the risk score (ADR-018), still runs, but only for the
+  audit record: its objection is dropped, and an error it hits is noted without
+  changing the decision.
 
 A check that raises an exception counts as a BLOCK with DEPENDENCY_UNAVAILABLE, so a
 broken rule or an unreachable policy engine fails closed.
@@ -57,6 +60,14 @@ class Verdict:
     model_version: str | None
     records: tuple[CheckRecord, ...]
 
+    @property
+    def risk_assessment(self) -> Mapping[str, Any] | None:
+        """The risk engine's assessment, if the action was scored."""
+        for record in self.records:
+            if record.stage is Stage.RISK and "assessment" in record.finding.details:
+                return record.finding.details["assessment"]
+        return None
+
     def trace(self) -> list[dict[str, Any]]:
         """Each check's result, in the order it ran, for the audit record."""
         return [
@@ -92,11 +103,13 @@ class Orchestrator:
     def decide(self, context: ActionContext) -> Verdict:
         records: list[CheckRecord] = []
         for check in self._checks:
-            if _must_stop_before(check.stage, records):
+            if _context_failed(check.stage, records):
                 break
-            records.append(
-                CheckRecord(check.name, check.stage, _run(check, context, records))
-            )
+            hard_stop = _after_hard_stop(check.stage, records)
+            if hard_stop and not check.records_after_hard_stop:
+                continue
+            finding = _run(check, context, records, record_only=hard_stop)
+            records.append(CheckRecord(check.name, check.stage, finding))
         return combine(records)
 
 
@@ -164,18 +177,24 @@ def invalid_request_verdict(errors: Sequence[Mapping[str, Any]]) -> Verdict:
     return combine([CheckRecord("request_shape", Stage.CONTEXT, finding)])
 
 
-def _must_stop_before(stage: Stage, records: Sequence[CheckRecord]) -> bool:
-    if stage > Stage.CONTEXT and any(
+def _context_failed(stage: Stage, records: Sequence[CheckRecord]) -> bool:
+    return stage > Stage.CONTEXT and any(
         r.stage is Stage.CONTEXT and r.finding.objects for r in records
-    ):
-        return True
+    )
+
+
+def _after_hard_stop(stage: Stage, records: Sequence[CheckRecord]) -> bool:
     return stage >= Stage.MANDATORY_REVIEW and any(
         r.finding.decision in _HARD_STOPS for r in records
     )
 
 
 def _run(
-    check: Check, context: ActionContext, earlier: Sequence[CheckRecord]
+    check: Check,
+    context: ActionContext,
+    earlier: Sequence[CheckRecord],
+    *,
+    record_only: bool = False,
 ) -> Finding:
     try:
         finding = check.evaluate(context, tuple(earlier))
@@ -189,10 +208,18 @@ def _run(
             check.name,
             context.request.correlation_id,
         )
+        if record_only:
+            return Finding(details={"record_only": True, "error": type(exc).__name__})
         return objection(
             Decision.BLOCK,
             ReasonCode.DEPENDENCY_UNAVAILABLE,
             summary=f"The {check.name} check could not run, so the action is blocked.",
             error=type(exc).__name__,
+        )
+    if record_only:
+        return Finding(
+            policy_version=finding.policy_version,
+            model_version=finding.model_version,
+            details={**finding.details, "record_only": True},
         )
     return finding

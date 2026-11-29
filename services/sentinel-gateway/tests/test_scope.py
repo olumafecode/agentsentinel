@@ -323,7 +323,8 @@ class TestThroughTheGateway:
         assert len(bank.lookups) == 1
         assert refunds_for("TXN-0000004568") == []
         checks = audit.for_correlation(body["correlation_id"])[1].payload["checks"]
-        assert checks[-1]["details"]["outside_scope"] == {"ACC-99000017": "CUS-990001"}
+        scope = next(check for check in checks if check["check"] == "customer_scope")
+        assert scope["details"]["outside_scope"] == {"ACC-99000017": "CUS-990001"}
 
     def test_an_unreachable_ownership_lookup_blocks_the_action(
         self, make_gateway, evaluate, refund, refund_session

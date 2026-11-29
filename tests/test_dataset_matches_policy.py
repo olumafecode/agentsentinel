@@ -4,7 +4,9 @@ Each event goes to a real OPA server with the bank's policies, exactly as the ga
 would send it. For every rule the policy has, the policy must report it for an event
 if and only if the labeller's check of the same name failed for that event. Rules
 the policy does not have yet (R1 for other customers' records, R4, R5, R7 and R8)
-are not compared here; the gateway, US-02b and US-04 cover them.
+are not compared here; the gateway, US-02b and US-04 cover them. The velocity
+limits (US-04.4) are sent no activity here, so they never fire;
+test_velocity_limits_on_dataset.py sends it and shows they still never fire.
 
 Needs the opa command: skipped on a developer's machine without it, and failing in
 CI (root conftest.py).
@@ -29,6 +31,15 @@ POLICY_RULES = frozenset(
     for name in re.findall(r'"rule":\s*"([a-z_]+)"', path.read_text("utf-8"))
 )
 """Every rule name the bank policy can report."""
+VELOCITY_RULES = frozenset(
+    re.findall(
+        r'"rule":\s*"([a-z_]+)"',
+        (
+            ROOT / "policies" / "opa" / "agentsentinel" / "gateway" / "velocity.rego"
+        ).read_text("utf-8"),
+    )
+)
+"""The velocity limits, which sit above anything the dataset does (ADR-018)."""
 
 
 @pytest.fixture(scope="module")
@@ -95,4 +106,4 @@ def test_the_policy_never_blocks_an_action_the_labels_allow(dataset, answers):
 def test_the_dataset_has_an_example_of_every_policy_rule(dataset):
     checks = {check for event in dataset.events for check in event.label.checks}
 
-    assert POLICY_RULES - checks == {"incomplete_input"}
+    assert POLICY_RULES - checks == {"incomplete_input"} | VELOCITY_RULES

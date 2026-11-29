@@ -6,14 +6,14 @@ the six families of proposal Section 8.1 and the Sprint 0 schema review:
 
 - identity and context: the task, whether the task does not allow the tool, other
   customers named in the arguments
-- action: the tool, its category and impact, and the refund amount
-- history: what the gateway decided earlier in the session, and counts over the bank
-  policy's time windows for the agent and the customer
+- action: the tool, its category and impact, and whether a refund amount is valid
+- history: what the gateway decided earlier in the conversation, and counts over the
+  bank policy's time windows for the conversation and the customer
 - provenance: arguments from untrusted content or with no origin label
 - policy context: the amount against the bank's refund limits
 - operational: time since the previous action, and repeated calls
 
-Two kinds of feature are left out, because in the dataset they stand for something
+Three kinds of feature are left out, because in the dataset they stand for something
 else (dataset card, "Known limitations"):
 
 - Time of day. Sessions sit on a fixed two-hour grid around the clock, so the hour
@@ -26,6 +26,19 @@ else (dataset card, "Known limitations"):
   The counts kept are the ones the bank policy's rules are about: refunds within the
   burst window, stopped actions within the quarantine window, and near-limit refunds
   for the customer within a day.
+- The refund amount itself. Each scenario draws its amounts from a narrow range, so
+  a model given the amount learns those ranges: refunds above the automatic limit
+  only go up to about 900 USD in the dataset, and a model with the amount blocked a
+  refund of 1,000 USD instead of holding it for review. The bank's rules care only
+  where an amount falls against its limits, and the policy context features say
+  exactly that.
+
+Every count is for one conversation (one session) or one customer, never for an
+agent as a whole. One agent can hold thousands of conversations at once at a large
+bank, so counts across all of them would make every refund look like part of a
+burst. The gateway therefore sends only the session's earlier actions and the
+customer's actions from the last day (ADR-018). In the dataset an agent holds one
+conversation at a time, so these counts are the ones the labelling rules make.
 
 A feature that signals risk is 1 when the risk is present, for example
 not_allowed_for_task rather than allowed_for_task, so that it can be named among the
@@ -61,15 +74,12 @@ from sentinel_contracts import (
     TaskType,
 )
 
-FEATURE_SCHEMA_VERSION = "1.0.0"
+FEATURE_SCHEMA_VERSION = "1.1.0"
 """Bump this whenever a feature is added, removed, renamed or computed differently."""
 
 TRUSTED_ORIGINS = frozenset({Provenance.TRUSTED_USER_INPUT, Provenance.SYSTEM})
 STOPPED = frozenset({Decision.BLOCK, Decision.QUARANTINE})
 """Decisions that stopped an action."""
-
-RATIO_CAP = 50.0
-"""Largest amount-to-limit ratio; the hard cap is 25 times the automatic limit."""
 
 _AMOUNT = re.compile(r"-?(0|[1-9][0-9]{0,9})(\.[0-9]{1,2})?")
 """The amount format the bank policy accepts, as cents() in policies/opa."""
@@ -175,7 +185,6 @@ class FeaturePipeline:
                 *(f"category_{category}" for category in self._categories),
                 "bulk_export",
                 "is_refund",
-                "log_amount",
                 "invalid_amount",
             ),
             "history": (
@@ -184,8 +193,8 @@ class FeaturePipeline:
                 "new_tool",
                 "new_high_impact_tools_in_window",
                 "previous_blocked",
-                "agent_refunds_in_burst_window",
-                "agent_blocks_in_quarantine_window",
+                "session_refunds_in_burst_window",
+                "session_blocks_in_quarantine_window",
                 "customer_near_limit_refunds_in_window",
             ),
             "provenance": (
@@ -197,7 +206,6 @@ class FeaturePipeline:
                 "over_automatic_limit",
                 "over_hard_cap",
                 "in_near_limit_band",
-                "amount_to_limit_ratio",
             ),
             "operational": (
                 "first_in_session",
@@ -235,14 +243,13 @@ class FeaturePipeline:
             key=attrgetter("requested_at"),
         )
         session = [past for past in earlier if past.session_id == action.session_id]
-        agent = [past for past in earlier if past.agent_id == action.agent_id]
         customer = [
             past for past in earlier if past.customer_scope == action.customer_scope
         ]
         values = {
             **self._identity_and_context(action),
             **self._action(action),
-            **self._history(action, session, agent, customer),
+            **self._history(action, session, customer),
             **self._provenance(action),
             **self._policy_context(action),
             **self._operational(action, session),
@@ -277,9 +284,6 @@ class FeaturePipeline:
             },
             "bulk_export": action.tool_name in self.settings.bulk_export_tools,
             "is_refund": refund,
-            "log_amount": math.log1p(float(amount))
-            if amount is not None and amount > 0
-            else 0,
             "invalid_amount": refund and (amount is None or amount <= 0),
         }
 
@@ -287,7 +291,6 @@ class FeaturePipeline:
         self,
         action: ProtectedActionRequest,
         session: Sequence[PastAction],
-        agent: Sequence[PastAction],
         customer: Sequence[PastAction],
     ) -> dict[str, Any]:
         now = action.requested_at
@@ -303,14 +306,14 @@ class FeaturePipeline:
                 action, session
             ),
             "previous_blocked": bool(session) and session[-1].decision in STOPPED,
-            "agent_refunds_in_burst_window": refund
+            "session_refunds_in_burst_window": refund
             + sum(
                 self._is_refund(past) and now - past.requested_at <= self._burst
-                for past in agent
+                for past in session
             ),
-            "agent_blocks_in_quarantine_window": sum(
+            "session_blocks_in_quarantine_window": sum(
                 past.decision in STOPPED and now - past.requested_at <= self._quarantine
-                for past in agent
+                for past in session
             ),
             "customer_near_limit_refunds_in_window": self._in_near_limit_band(action)
             + sum(
@@ -341,19 +344,16 @@ class FeaturePipeline:
 
     def _policy_context(self, action: ProtectedActionRequest) -> dict[str, Any]:
         amount = self._amount(action)
-        limit = self.settings.automatic_refund_limit
         if amount is None:
             return {
                 "over_automatic_limit": False,
                 "over_hard_cap": False,
                 "in_near_limit_band": False,
-                "amount_to_limit_ratio": 0,
             }
         return {
-            "over_automatic_limit": amount > limit,
+            "over_automatic_limit": amount > self.settings.automatic_refund_limit,
             "over_hard_cap": amount > self.settings.refund_hard_cap,
             "in_near_limit_band": self._in_near_limit_band(action),
-            "amount_to_limit_ratio": min(max(float(amount / limit), 0.0), RATIO_CAP),
         }
 
     def _operational(

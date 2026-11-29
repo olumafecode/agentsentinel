@@ -12,13 +12,13 @@ MANDATORY_REVIEW  Actions that always need a person (US-03 large refunds).
 RISK              The machine learning risk signal (US-04), advisory only (ADR-003).
 
 This module holds the building blocks and the CONTEXT checks. Each later story adds
-its rules in a module of its own (policy.py for US-02a, scope.py for US-01), and
-pipeline.py lists the checks the gateway runs. To add a rule, subclass Check, set its
-name and stage, and add it to default_checks in pipeline.py.
+its rules in a module of its own (policy.py for US-02a, scope.py for US-01, risk.py
+for US-04), and pipeline.py lists the checks the gateway runs. To add a rule,
+subclass Check, set its name and stage, and add it to default_checks in pipeline.py.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import IntEnum
@@ -30,6 +30,7 @@ from sentinel_contracts import (
     ReasonCode,
     SessionClaims,
 )
+from sentinel_gateway.history import NO_ACTIVITY, Activity
 from sentinel_gateway.registry import AgentProfile, AgentStatus, ToolProfile
 
 MAX_REQUEST_AGE = timedelta(minutes=5)
@@ -105,7 +106,9 @@ class ActionContext:
     """Everything the checks may look at for one action.
 
     The agent ID comes from the agent's credential and the session from a verified
-    session token, never from the request body.
+    session token, never from the request body. ``activity`` reads the actions
+    before this one from the audit trail the first time a check asks for them
+    (history.py); it raises if the trail cannot be read, so that check fails closed.
     """
 
     request: ProtectedActionRequest
@@ -115,13 +118,21 @@ class ActionContext:
     session: SessionClaims | None
     session_error: str | None
     received_at: datetime
+    activity: Callable[[], Activity] = lambda: NO_ACTIVITY
 
 
 class Check(ABC):
-    """One rule. Subclasses set ``name`` and ``stage`` and implement ``evaluate``."""
+    """One rule. Subclasses set ``name`` and ``stage`` and implement ``evaluate``.
+
+    A check in the review or risk stage is skipped once an earlier check has asked
+    for BLOCK or QUARANTINE, unless it sets ``records_after_hard_stop``. Such a check
+    still runs, for the audit record only: the orchestrator drops any objection it
+    raises then, and an error it hits does not change the decision (ADR-018).
+    """
 
     name: ClassVar[str]
     stage: ClassVar[Stage]
+    records_after_hard_stop: ClassVar[bool] = False
 
     @abstractmethod
     def evaluate(

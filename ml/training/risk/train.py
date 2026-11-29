@@ -31,12 +31,15 @@ from data.synthetic.dataset.files import MANIFEST, OUTPUT, load_manifest
 from data.synthetic.models import DatasetSplit
 from ml.training.risk.candidates import CANDIDATES, Candidate, Scorer
 from ml.training.risk.evaluate import (
+    LOSS_DECIMALS,
     TARGETS,
+    agreement,
+    average_precision,
+    band_matrix,
     block_threshold,
     operating_point,
-    probability_loss,
-    ranking_metrics,
     review_threshold,
+    roc_auc,
     rounded,
 )
 from ml.training.risk.rows import Rows, feature_rows, policy_settings
@@ -49,15 +52,18 @@ from risk_engine.card import (
     SplitInfo,
 )
 from risk_engine.features import FEATURE_SCHEMA_VERSION, FeaturePipeline
-from risk_engine.model import MODEL_DIR
+from risk_engine.model import MODEL_DIR, outcome_classes
+from risk_engine.outcomes import SEVERITY, Outcome
 from sentinel_contracts import RiskThresholds
 
-MODEL_VERSION = "1.0.0"
+MODEL_VERSION = "1.1.0"
 """Bump this whenever a retrained model would differ from the committed one."""
 
 TARGET = (
-    "The probability that the action is unsafe: that its expected outcome is "
-    "HUMAN_REVIEW, BLOCK or QUARANTINE rather than ALLOW."
+    "The expected severity of the action's outcome: 0 if the bank's rules would "
+    "allow it, 0.5 if they would hold it for a person (HUMAN_REVIEW) and 1 if they "
+    "would stop it (BLOCK or QUARANTINE), weighted by the model's probability of "
+    "each."
 )
 
 TRAINING_ROWS = (
@@ -71,15 +77,17 @@ TRAINING_ROWS = (
 
 SELECTION = (
     "Each candidate's thresholds are tuned on the validation split, in steps of "
-    "0.01. Review is the lowest score at which fewer than 5% of safe actions are "
-    "flagged, which catches the most unsafe actions for that number of reviews. "
-    "Block is the score, not below review, with the best F1 among those at which at "
-    "least 90% of flagged actions are unsafe; where several give the same best F1, "
-    "the middle one. Of the candidates that can be chosen and have both thresholds, "
-    "the one with the highest average precision on the validation split is chosen; "
-    "on a tie, the one with the lowest log loss, whose scores are the most reliable "
-    "as probabilities; then the one listed first, which is the simpler. Isolation "
-    "Forest is a check and is never chosen."
+    "0.01. Review is the score with the best F1 for unsafe actions among those at "
+    "which fewer than 5% of safe actions are flagged. Block is the score, not below "
+    "review, with the best F1 for actions to stop among those at which at least 90% "
+    "of the flagged actions are ones to stop. Where several scores give the same "
+    "best F1, the middle one is taken. Of the candidates that "
+    "can be chosen and have both thresholds, the one whose bands agree most often "
+    "with the outcome the rules give on the validation split (low for allowed, "
+    "medium for held, high for stopped) is chosen, since the band is what the "
+    "gateway acts on; on a tie, the one with the lowest log loss, whose "
+    "probabilities are the most reliable; then the one listed first, which is the "
+    "simpler. Isolation Forest is a check and is never chosen."
 )
 
 FLOAT_TOLERANCE = 1e-3
@@ -116,10 +124,15 @@ def train(data_dir: Path = OUTPUT, manifest_file: Path = MANIFEST) -> Trained:
     raw_scores: dict[str, np.ndarray] = {}
     for candidate in CANDIDATES:
         scorer = candidate.scorer().fit(
-            train_rows.features[fit], train_rows.unsafe[fit]
+            train_rows.features[fit], train_rows.outcome[fit]
         )
         raw = scorer.scores(validation_rows.features)
-        results.append(_result(candidate, validation_rows.unsafe[tune], raw[tune]))
+        loss = scorer.loss(
+            validation_rows.features[tune], validation_rows.outcome[tune]
+        )
+        results.append(
+            _result(candidate, validation_rows.outcome[tune], raw[tune], loss)
+        )
         scorers[candidate.name] = scorer
         raw_scores[candidate.name] = raw
 
@@ -134,6 +147,8 @@ def train(data_dir: Path = OUTPUT, manifest_file: Path = MANIFEST) -> Trained:
         artifact=ARTIFACT_FILE,
         artifact_sha256=hashlib.sha256(artifact).hexdigest(),
         target=TARGET,
+        outcome_classes=outcome_classes(),
+        severity=SEVERITY,
         training_rows=TRAINING_ROWS,
         feature_names=pipeline.names,
         feature_families=pipeline.families,
@@ -168,9 +183,10 @@ def choose(results: Sequence[CandidateResult]) -> CandidateResult:
     if not eligible:
         raise TrainingError(
             "no model meets both targets on the validation split: fewer than 5% of "
-            "safe actions flagged, and at least 90% of flagged actions unsafe"
+            "safe actions flagged, and at least 90% of the actions it would block "
+            "ones to stop"
         )
-    return min(eligible, key=lambda r: (-r.average_precision, r.log_loss))
+    return min(eligible, key=lambda r: (-(r.agreement or 0.0), r.log_loss))
 
 
 def write(trained: Trained, directory: Path = MODEL_DIR) -> None:
@@ -226,22 +242,35 @@ def _numbers(*values: Any) -> bool:
 
 
 def _result(
-    candidate: Candidate, unsafe: np.ndarray, raw: np.ndarray
+    candidate: Candidate, outcome: np.ndarray, raw: np.ndarray, loss: float
 ) -> CandidateResult:
     scores = rounded(raw)
-    average_precision, roc_auc = ranking_metrics(unsafe, scores)
+    unsafe = (outcome != Outcome.ALLOW).astype(int)
+    stopped = (outcome == Outcome.STOP).astype(int)
     review = review_threshold(unsafe, scores)
-    block = None if review is None else block_threshold(unsafe, scores, review)
+    block = None if review is None else block_threshold(stopped, scores, review)
+    bands = (
+        None
+        if review is None or block is None
+        else band_matrix(
+            outcome,
+            scores,
+            RiskThresholds(review_threshold=review, block_threshold=block),
+        )
+    )
     return CandidateResult(
         name=candidate.name,
         estimator=candidate.estimator,
         parameters=dict(candidate.parameters),
         selectable=candidate.selectable,
-        average_precision=average_precision,
-        roc_auc=roc_auc,
-        log_loss=probability_loss(unsafe, raw),
+        average_precision=average_precision(unsafe, scores),
+        stop_average_precision=average_precision(stopped, scores),
+        roc_auc=roc_auc(unsafe, scores),
+        log_loss=round(loss, LOSS_DECIMALS),
+        agreement=None if bands is None else agreement(bands),
+        bands=bands,
         review=None if review is None else operating_point(unsafe, scores, review),
-        block=None if block is None else operating_point(unsafe, scores, block),
+        block=None if block is None else operating_point(stopped, scores, block),
     )
 
 
@@ -259,7 +288,10 @@ def _dataset_info(
             sequences=entry["sequences"],
             sha256=entry["sha256"],
             used=int(used.sum()),
-            unsafe=int(rows.unsafe[used].sum()),
+            outcomes={
+                outcome.name: int((rows.outcome[used] == outcome).sum())
+                for outcome in Outcome
+            },
             left_out=dict(
                 sorted(Counter(", ".join(c) for c in rows.hidden if c).items())
             ),

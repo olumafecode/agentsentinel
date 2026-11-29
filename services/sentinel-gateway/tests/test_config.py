@@ -6,6 +6,7 @@ from sentinel_gateway.auth import AgentKeyring, bearer_credentials
 from sentinel_gateway.config import (
     DEFAULT_BANK_URL,
     DEFAULT_OPA_URL,
+    DEFAULT_RISK_ENGINE_URL,
     ConfigError,
     Settings,
 )
@@ -32,6 +33,8 @@ def test_settings_are_read_from_the_environment():
             "AUDIT_DATABASE_URL": "postgresql://sentinel_gateway:pw@postgres:5432/db",
             "OPA_URL": "http://opa:8181",
             "OPA_TIMEOUT_SECONDS": "0.5",
+            "RISK_ENGINE_URL": "http://risk-engine:8002",
+            "RISK_TIMEOUT_SECONDS": "0.25",
         }
     )
 
@@ -43,18 +46,22 @@ def test_settings_are_read_from_the_environment():
     assert settings.audit_database_url.endswith("@postgres:5432/db")
     assert settings.opa_url == "http://opa:8181"
     assert settings.opa_timeout_seconds == 0.5
+    assert settings.risk_engine_url == "http://risk-engine:8002"
+    assert settings.risk_timeout_seconds == 0.25
 
 
 def test_without_a_database_the_audit_trail_goes_to_standard_output():
     assert Settings.from_env(ENV).audit_database_url is None
 
 
-def test_the_bank_and_opa_have_local_defaults():
+def test_the_bank_opa_and_the_risk_engine_have_local_defaults():
     settings = Settings.from_env(ENV)
 
     assert settings.bank_url == DEFAULT_BANK_URL
     assert settings.opa_url == DEFAULT_OPA_URL
     assert settings.opa_timeout_seconds == 2.0
+    assert settings.risk_engine_url == DEFAULT_RISK_ENGINE_URL
+    assert settings.risk_timeout_seconds == 1.0
 
 
 def test_keys_never_appear_in_the_settings_repr():
@@ -90,6 +97,10 @@ def test_keys_never_appear_in_the_settings_repr():
         ({"OPA_TIMEOUT_SECONDS": "0"}, "between 0 and 10"),
         ({"OPA_TIMEOUT_SECONDS": "11"}, "between 0 and 10"),
         ({"OPA_TIMEOUT_SECONDS": "inf"}, "between 0 and 10"),
+        ({"RISK_ENGINE_URL": "risk-engine:8002"}, "RISK_ENGINE_URL must start"),
+        ({"RISK_TIMEOUT_SECONDS": "slow"}, "RISK_TIMEOUT_SECONDS must be a number"),
+        ({"RISK_TIMEOUT_SECONDS": "0"}, "between 0 and 10"),
+        ({"RISK_TIMEOUT_SECONDS": "10.5"}, "between 0 and 10"),
         ({"AUDIT_DATABASE_URL": "mysql://db"}, "must start with postgresql://"),
     ],
 )

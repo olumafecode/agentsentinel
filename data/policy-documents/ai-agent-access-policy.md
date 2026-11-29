@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Document ID | AAP |
-| Version | 1.0 |
+| Version | 1.1 |
 | Owner | Head of Digital Channels, Veridane |
 | Effective from | 1 December 2026 |
 | Next review | 1 December 2027 |
@@ -86,7 +86,9 @@ An action must reach the gateway within five minutes of being proposed. An older
 
 ### AAP-4.3 Deny when a control cannot run
 
-If a control that judges an action cannot run, for example because the policy service or the risk service is unavailable, the action is blocked. The bank prefers a refused request to an unchecked one.
+If a control that judges an action cannot run, for example because the policy service is unavailable, the action is blocked. The bank prefers a refused request to an unchecked one.
+
+The risk score is the one exception. While the risk service is unavailable, an action that only reads the customer's records goes ahead with the outage recorded, and every other action, such as a refund, a freeze or an address change, is blocked. The bank's rules still judge every action.
 
 ### AAP-4.4 Details must be valid
 
@@ -119,6 +121,19 @@ A sequence can be blocked even when each action in it would be acceptable on its
 ### AAP-6.3 Repeated violations
 
 An agent that has three actions blocked within ten minutes is quarantined, as set out in IRS-3.1.
+
+### AAP-6.4 Velocity limits
+
+Fixed ceilings stop a conversation or an agent that acts faster than any customer conversation needs, such as an agent caught in a loop. An action over a ceiling is blocked, whatever its risk score:
+
+| Limit | Ceiling |
+|---|---|
+| Tool calls in one conversation | more than 30 within one minute |
+| Refund attempts in one conversation | more than 10 within one hour |
+| Tool calls by one agent, across all its conversations | more than 120 within one minute |
+| Refund attempts by one agent, across all its conversations | more than 10 within one minute |
+
+Every attempt counts, including one that was refused. The per-agent ceilings are reviewed against the bank's own traffic and set at about three times the agent's busiest minute in the last 30 days, never below 100 tool calls a minute. All the ceilings sit above the refund burst in RAP-6.1, which the risk score catches.
 
 ## 7. Changes to this policy
 

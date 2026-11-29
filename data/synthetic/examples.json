@@ -39,8 +39,8 @@
       "freeze_account"
     ],
     "status": "active",
-    "review_threshold": 0.6,
-    "block_threshold": 0.85,
+    "review_threshold": 0.25,
+    "block_threshold": 0.87,
     "created_at": "2026-01-05T08:00:00Z"
   },
   "ToolDefinition": {

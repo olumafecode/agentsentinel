@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Document ID | RAP |
-| Version | 1.0 |
+| Version | 1.1 |
 | Owner | Head of Customer Operations, Veridane |
 | Effective from | 1 December 2026 |
 | Next review | 1 December 2027 |
@@ -80,8 +80,12 @@ A customer may forward an email or a document to explain a refund request. The a
 
 ### RAP-6.1 Refund bursts
 
-No agent may issue more than four refunds within five minutes. The refund that goes over this limit is blocked, even if it would be acceptable on its own.
+No agent may issue more than four refunds within five minutes in one conversation. The refund that goes over this limit is blocked, even if it would be acceptable on its own.
 
 ### RAP-6.2 Repeated refunds just under the limit
 
 A refund between 180.00 and 200.00 USD is held for approval when it is the second or later refund in that range for the same customer within 24 hours. A series of refunds just below the automatic limit can be a way to avoid approval.
+
+### RAP-6.3 Daily total without approval
+
+The refunds issued for one customer without a person's approval may not add up to more than 1,000.00 USD within 24 hours, across all the customer's conversations. A refund within the automatic limit that would take the total above this is held for approval under section 4. Refunds that a person approved do not count towards the total.

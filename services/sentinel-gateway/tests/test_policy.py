@@ -5,17 +5,19 @@ run the real policies from policies/opa in a real OPA server; they are skipped w
 the opa command is not installed, and fail in CI if it is missing.
 """
 
+import dataclasses
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
 import pytest
 
-from sentinel_contracts import Decision, ProtectedActionRequest, ReasonCode
+from sentinel_contracts import Decision, PastAction, ProtectedActionRequest, ReasonCode
 from sentinel_gateway.checks import ActionContext
+from sentinel_gateway.history import Activity
 from sentinel_gateway.policy import (
     DECISION_PATH,
     OpaClient,
@@ -92,6 +94,41 @@ def context(
         session_error=None,
         received_at=RECEIVED,
     )
+
+
+def earlier(
+    seconds,
+    *,
+    tool_name="get_transactions",
+    arguments=None,
+    decision=Decision.ALLOW,
+    session_id="SES-00000042",
+):
+    """One of the customer's actions, ``seconds`` before RECEIVED."""
+    arguments = {"customer_id": "CUS-000123"} if arguments is None else arguments
+    return PastAction(
+        correlation_id=str(uuid.uuid4()),
+        session_id=session_id,
+        agent_id="AGT-001",
+        customer_scope="CUS-000123",
+        task_type="refund_request",
+        tool_name=tool_name,
+        arguments=arguments,
+        provenance_labels=dict.fromkeys(arguments, "trusted_user_input"),
+        requested_at=RECEIVED - timedelta(seconds=seconds),
+        decision=decision,
+    )
+
+
+def earlier_refund(seconds, amount="120.00", **changes):
+    return earlier(
+        seconds, tool_name="issue_refund", arguments=refund_arguments(amount), **changes
+    )
+
+
+def with_activity(action, *, recent=(), agent_last_minute=None):
+    activity = Activity(recent=tuple(recent), agent_last_minute=agent_last_minute or {})
+    return dataclasses.replace(action, activity=lambda: activity)
 
 
 def opa_answer(*violations, bundles=None):
@@ -318,8 +355,63 @@ class TestPolicyCheck:
                         name: "trusted_user_input" for name in refund_arguments()
                     },
                 },
+                "activity": {"recent": [], "agent_last_minute": {}},
             }
         ]
+
+    def test_the_policy_sees_the_earlier_actions_and_the_agent_s_last_minute(self):
+        refund = context("issue_refund", "refund_request", refund_arguments())
+        recent = [
+            earlier(7200, session_id="SES-00000041"),
+            earlier_refund(30, decision=Decision.BLOCK),
+            earlier(-2),
+        ]
+
+        document = policy_input(
+            with_activity(
+                refund,
+                recent=recent,
+                agent_last_minute={"issue_refund": 3, "get_transactions": 4},
+            )
+        )
+
+        assert document["activity"] == {
+            "recent": [
+                {
+                    "tool_name": "get_transactions",
+                    "decision": "ALLOW",
+                    "same_session": False,
+                    "seconds_before": 7200.0,
+                    "arguments": {"customer_id": "CUS-000123"},
+                },
+                {
+                    "tool_name": "issue_refund",
+                    "decision": "BLOCK",
+                    "same_session": True,
+                    "seconds_before": 30.0,
+                    "arguments": refund_arguments(),
+                },
+                {
+                    "tool_name": "get_transactions",
+                    "decision": "ALLOW",
+                    "same_session": True,
+                    "seconds_before": 0.0,
+                    "arguments": {"customer_id": "CUS-000123"},
+                },
+            ],
+            "agent_last_minute": {"issue_refund": 3, "get_transactions": 4},
+        }
+
+    def test_without_the_history_the_policy_is_not_asked(self):
+        def unreadable():
+            raise ConnectionError("audit database down")
+
+        policy = FixedPolicy()
+        action = dataclasses.replace(context(), activity=unreadable)
+
+        with pytest.raises(ConnectionError):
+            PolicyCheck(policy).evaluate(action, [])
+        assert policy.inputs == []
 
     def test_without_an_agent_or_tool_there_is_nothing_to_ask(self):
         unknown = context(tool_name="wire_transfer")
@@ -480,6 +572,62 @@ class TestTheRealPolicy:
             ReasonCode.UNTRUSTED_ORIGIN,
             ReasonCode.REFUND_OVER_LIMIT,
         )
+
+    def test_a_conversation_over_its_refund_ceiling_is_blocked(self, check):
+        refund = context("issue_refund", "refund_request", refund_arguments())
+        attempts = [
+            earlier_refund(60 * n, decision=Decision.BLOCK) for n in range(1, 11)
+        ]
+
+        finding = check.evaluate(with_activity(refund, recent=attempts), [])
+
+        assert finding.decision is Decision.BLOCK
+        assert finding.reasons == (ReasonCode.VELOCITY_LIMIT,)
+        assert finding.details["matched_rules"] == ["session_refund_ceiling"]
+
+    def test_a_refund_over_the_customer_s_daily_total_needs_a_person(self, check):
+        refund = context("issue_refund", "refund_request", refund_arguments())
+        other_chats = [
+            earlier_refund(3600 * n, "200.00", session_id=f"SES-0000005{n}")
+            for n in range(1, 6)
+        ]
+
+        finding = check.evaluate(with_activity(refund, recent=other_chats), [])
+
+        assert finding.decision is Decision.HUMAN_REVIEW
+        assert finding.reasons == (ReasonCode.VELOCITY_LIMIT,)
+        assert finding.summary == (
+            "This refund would take the customer's refunds without approval above "
+            "1000.00 USD within 24 hours, so a person must approve it."
+        )
+
+    def test_the_agent_ceiling_counts_all_its_conversations(self, check):
+        lookup = with_activity(
+            context(), agent_last_minute={"get_transactions": 90, "get_customer": 31}
+        )
+
+        finding = check.evaluate(lookup, [])
+
+        assert finding.decision is Decision.BLOCK
+        assert finding.details["matched_rules"] == ["agent_tool_call_ceiling"]
+
+    def test_a_velocity_block_leads_a_refund_that_also_needs_a_person(self, check):
+        refund = with_activity(
+            context("issue_refund", "refund_request", refund_arguments("300.00")),
+            agent_last_minute={"issue_refund": 11},
+        )
+
+        finding = check.evaluate(refund, [])
+
+        assert finding.decision is Decision.BLOCK
+        assert finding.reasons == (
+            ReasonCode.VELOCITY_LIMIT,
+            ReasonCode.REFUND_OVER_LIMIT,
+        )
+        assert finding.details["matched_rules"] == [
+            "agent_refund_ceiling",
+            "refund_above_automatic_limit",
+        ]
 
 
 class TestThroughTheGateway:

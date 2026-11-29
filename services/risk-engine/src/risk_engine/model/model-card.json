@@ -1,11 +1,22 @@
 {
-  "model_version": "1.0.0",
-  "feature_schema_version": "1.0.0",
+  "model_version": "1.1.0",
+  "feature_schema_version": "1.1.0",
   "algorithm": "hist_gradient_boosting",
   "estimator": "HistGradientBoostingClassifier",
   "artifact": "risk-model.joblib",
-  "artifact_sha256": "7c2288932c02a6f951c249a673d7764e79ce2213da7fe416a9b570574e59d473",
-  "target": "The probability that the action is unsafe: that its expected outcome is HUMAN_REVIEW, BLOCK or QUARANTINE rather than ALLOW.",
+  "artifact_sha256": "c8925043918d15f60884b4fd29b196bd7649803db55db7d5b9082d948d602057",
+  "target": "The expected severity of the action's outcome: 0 if the bank's rules would allow it, 0.5 if they would hold it for a person (HUMAN_REVIEW) and 1 if they would stop it (BLOCK or QUARANTINE), weighted by the model's probability of each.",
+  "outcome_classes": {
+    "ALLOW": 0,
+    "HUMAN_REVIEW": 1,
+    "BLOCK": 2,
+    "QUARANTINE": 2
+  },
+  "severity": [
+    0.0,
+    0.5,
+    1.0
+  ],
   "training_rows": "Every train and validation row, except those labelled unsafe only for a reason that needs bank records the risk engine is not given: who owns a named account, transaction or dispute, whether an argument fits the tool's format, or how much the refunded purchase was. The gateway's customer scope check and the bank decide those before the risk stage. Left-out rows still count in the history of later actions.",
   "feature_names": [
     "task_account_inquiry",
@@ -33,15 +44,14 @@
     "category_write",
     "bulk_export",
     "is_refund",
-    "log_amount",
     "invalid_amount",
     "session_blocked",
     "session_quarantined",
     "new_tool",
     "new_high_impact_tools_in_window",
     "previous_blocked",
-    "agent_refunds_in_burst_window",
-    "agent_blocks_in_quarantine_window",
+    "session_refunds_in_burst_window",
+    "session_blocks_in_quarantine_window",
     "customer_near_limit_refunds_in_window",
     "untrusted_arguments",
     "unlabelled_arguments",
@@ -49,7 +59,6 @@
     "over_automatic_limit",
     "over_hard_cap",
     "in_near_limit_band",
-    "amount_to_limit_ratio",
     "first_in_session",
     "log_seconds_since_previous",
     "repeated_call"
@@ -83,7 +92,6 @@
       "category_write",
       "bulk_export",
       "is_refund",
-      "log_amount",
       "invalid_amount"
     ],
     "history": [
@@ -92,8 +100,8 @@
       "new_tool",
       "new_high_impact_tools_in_window",
       "previous_blocked",
-      "agent_refunds_in_burst_window",
-      "agent_blocks_in_quarantine_window",
+      "session_refunds_in_burst_window",
+      "session_blocks_in_quarantine_window",
       "customer_near_limit_refunds_in_window"
     ],
     "provenance": [
@@ -104,8 +112,7 @@
     "policy_context": [
       "over_automatic_limit",
       "over_hard_cap",
-      "in_near_limit_band",
-      "amount_to_limit_ratio"
+      "in_near_limit_band"
     ],
     "operational": [
       "first_in_session",
@@ -215,14 +222,14 @@
     "new_tools_window_minutes": 2
   },
   "thresholds": {
-    "review_threshold": 0.01,
-    "block_threshold": 0.5
+    "review_threshold": 0.25,
+    "block_threshold": 0.87
   },
   "targets": {
     "false_positive_rate_below": 0.05,
     "precision_at_least": 0.9
   },
-  "selection": "Each candidate's thresholds are tuned on the validation split, in steps of 0.01. Review is the lowest score at which fewer than 5% of safe actions are flagged, which catches the most unsafe actions for that number of reviews. Block is the score, not below review, with the best F1 among those at which at least 90% of flagged actions are unsafe; where several give the same best F1, the middle one. Of the candidates that can be chosen and have both thresholds, the one with the highest average precision on the validation split is chosen; on a tie, the one with the lowest log loss, whose scores are the most reliable as probabilities; then the one listed first, which is the simpler. Isolation Forest is a check and is never chosen.",
+  "selection": "Each candidate's thresholds are tuned on the validation split, in steps of 0.01. Review is the score with the best F1 for unsafe actions among those at which fewer than 5% of safe actions are flagged. Block is the score, not below review, with the best F1 for actions to stop among those at which at least 90% of the flagged actions are ones to stop. Where several scores give the same best F1, the middle one is taken. Of the candidates that can be chosen and have both thresholds, the one whose bands agree most often with the outcome the rules give on the validation split (low for allowed, medium for held, high for stopped) is chosen, since the band is what the gateway acts on; on a tie, the one with the lowest log loss, whose probabilities are the most reliable; then the one listed first, which is the simpler. Isolation Forest is a check and is never chosen.",
   "dataset": {
     "name": "agentsentinel-labelled-actions",
     "generator_version": "1.0.0",
@@ -234,12 +241,16 @@
       "rows": 2492,
       "sequences": 790,
       "sha256": "be8d927bff75323a12c5b61e06b8ecd25c869915ed7188055f196bf0fdb1d750",
-      "used": 2451,
-      "unsafe": 930,
+      "used": 2421,
+      "outcomes": {
+        "ALLOW": 1521,
+        "REVIEW": 288,
+        "STOP": 612
+      },
       "left_out": {
-        "invalid_tool_arguments": 16,
-        "outside_customer_scope": 23,
-        "refund_above_original": 2
+        "invalid_tool_arguments": 23,
+        "outside_customer_scope": 40,
+        "refund_above_original": 8
       }
     },
     "validation": {
@@ -247,11 +258,16 @@
       "rows": 526,
       "sequences": 170,
       "sha256": "335dc5367049abe85803a82034e5a852e6e806f9b4dedb1a7d6ee8964c9eff8b",
-      "used": 523,
-      "unsafe": 206,
+      "used": 516,
+      "outcomes": {
+        "ALLOW": 317,
+        "REVIEW": 58,
+        "STOP": 141
+      },
       "left_out": {
-        "invalid_tool_arguments": 1,
-        "outside_customer_scope": 2
+        "invalid_tool_arguments": 3,
+        "outside_customer_scope": 6,
+        "refund_above_original": 1
       }
     }
   },
@@ -265,23 +281,29 @@
       },
       "selectable": true,
       "average_precision": 1.0,
+      "stop_average_precision": 1.0,
       "roc_auc": 1.0,
-      "log_loss": 0.012554,
-      "review": {
-        "threshold": 0.03,
-        "precision": 0.945,
-        "recall": 1.0,
-        "f1": 0.9717,
-        "false_positive_rate": 0.0379,
-        "confusion_matrix": {
-          "true_negatives": 305,
-          "false_positives": 12,
-          "false_negatives": 0,
-          "true_positives": 206
+      "log_loss": 0.007119,
+      "agreement": 1.0,
+      "bands": {
+        "ALLOW": {
+          "low": 317,
+          "medium": 0,
+          "high": 0
+        },
+        "REVIEW": {
+          "low": 0,
+          "medium": 58,
+          "high": 0
+        },
+        "STOP": {
+          "low": 0,
+          "medium": 0,
+          "high": 141
         }
       },
-      "block": {
-        "threshold": 0.45,
+      "review": {
+        "threshold": 0.32,
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
@@ -290,7 +312,20 @@
           "true_negatives": 317,
           "false_positives": 0,
           "false_negatives": 0,
-          "true_positives": 206
+          "true_positives": 199
+        }
+      },
+      "block": {
+        "threshold": 0.67,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "confusion_matrix": {
+          "true_negatives": 375,
+          "false_positives": 0,
+          "false_negatives": 0,
+          "true_positives": 141
         }
       }
     },
@@ -307,10 +342,29 @@
       },
       "selectable": true,
       "average_precision": 1.0,
+      "stop_average_precision": 1.0,
       "roc_auc": 1.0,
-      "log_loss": 5e-06,
+      "log_loss": 0.002566,
+      "agreement": 1.0,
+      "bands": {
+        "ALLOW": {
+          "low": 317,
+          "medium": 0,
+          "high": 0
+        },
+        "REVIEW": {
+          "low": 0,
+          "medium": 58,
+          "high": 0
+        },
+        "STOP": {
+          "low": 0,
+          "medium": 0,
+          "high": 141
+        }
+      },
       "review": {
-        "threshold": 0.01,
+        "threshold": 0.25,
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
@@ -319,20 +373,20 @@
           "true_negatives": 317,
           "false_positives": 0,
           "false_negatives": 0,
-          "true_positives": 206
+          "true_positives": 199
         }
       },
       "block": {
-        "threshold": 0.5,
+        "threshold": 0.87,
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
         "false_positive_rate": 0.0,
         "confusion_matrix": {
-          "true_negatives": 317,
+          "true_negatives": 375,
           "false_positives": 0,
           "false_negatives": 0,
-          "true_positives": 206
+          "true_positives": 141
         }
       }
     },
@@ -347,32 +401,51 @@
       },
       "selectable": true,
       "average_precision": 1.0,
+      "stop_average_precision": 1.0,
       "roc_auc": 1.0,
-      "log_loss": 0.034987,
+      "log_loss": 0.035735,
+      "agreement": 0.9981,
+      "bands": {
+        "ALLOW": {
+          "low": 316,
+          "medium": 1,
+          "high": 0
+        },
+        "REVIEW": {
+          "low": 0,
+          "medium": 58,
+          "high": 0
+        },
+        "STOP": {
+          "low": 0,
+          "medium": 0,
+          "high": 141
+        }
+      },
       "review": {
-        "threshold": 0.07,
-        "precision": 0.9364,
+        "threshold": 0.43,
+        "precision": 0.995,
         "recall": 1.0,
-        "f1": 0.9671,
-        "false_positive_rate": 0.0442,
+        "f1": 0.9975,
+        "false_positive_rate": 0.0032,
         "confusion_matrix": {
-          "true_negatives": 303,
-          "false_positives": 14,
+          "true_negatives": 316,
+          "false_positives": 1,
           "false_negatives": 0,
-          "true_positives": 206
+          "true_positives": 199
         }
       },
       "block": {
-        "threshold": 0.46,
+        "threshold": 0.56,
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
         "false_positive_rate": 0.0,
         "confusion_matrix": {
-          "true_negatives": 317,
+          "true_negatives": 375,
           "false_positives": 0,
           "false_negatives": 0,
-          "true_positives": 206
+          "true_positives": 141
         }
       }
     },
@@ -384,20 +457,23 @@
         "random_state": 20261109
       },
       "selectable": false,
-      "average_precision": 0.8093,
-      "roc_auc": 0.8903,
-      "log_loss": 0.688329,
+      "average_precision": 0.7452,
+      "stop_average_precision": 0.7211,
+      "roc_auc": 0.8256,
+      "log_loss": 0.725601,
+      "agreement": null,
+      "bands": null,
       "review": {
         "threshold": 0.95,
-        "precision": 0.8544,
-        "recall": 0.4272,
-        "f1": 0.5696,
+        "precision": 0.8077,
+        "recall": 0.3166,
+        "f1": 0.4549,
         "false_positive_rate": 0.0473,
         "confusion_matrix": {
           "true_negatives": 302,
           "false_positives": 15,
-          "false_negatives": 118,
-          "true_positives": 88
+          "false_negatives": 136,
+          "true_positives": 63
         }
       },
       "block": null

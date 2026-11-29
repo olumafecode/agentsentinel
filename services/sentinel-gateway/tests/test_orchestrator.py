@@ -46,10 +46,15 @@ CONTEXT = ActionContext(
 )
 
 
-def rule(name, stage, finding=NO_OBJECTION, *, log=None, error=None):
-    """A check that records that it ran and returns ``finding`` (or raises ``error``)."""
+def rule(name, stage, finding=NO_OBJECTION, *, log=None, error=None, records=False):
+    """A check that records that it ran and returns ``finding`` (or raises ``error``).
+
+    ``records`` makes it a check that runs after a hard stop, for the record only.
+    """
 
     class Rule(Check):
+        records_after_hard_stop = records
+
         def evaluate(self, context, earlier):
             if log is not None:
                 log.append((name, [record.check for record in earlier]))
@@ -328,3 +333,86 @@ def test_validation_errors_become_a_block_with_matching_reasons(
 def test_a_finding_must_be_a_complete_objection_or_none(kwargs):
     with pytest.raises(ValueError):
         Finding(**kwargs)
+
+
+class TestRecordingAfterAHardStop:
+    """The risk score is recorded even for a blocked action, but changes nothing (ADR-018)."""
+
+    def test_a_recording_check_runs_after_a_hard_stop_and_others_do_not(self):
+        log = []
+        verdict = Orchestrator(
+            [
+                rule("policy", Stage.HARD_RULE, block()),
+                rule("review", Stage.MANDATORY_REVIEW, review(), log=log),
+                rule("risk", Stage.RISK, log=log, records=True),
+            ]
+        ).decide(CONTEXT)
+
+        assert log == [("risk", ["policy"])]
+        assert [r.check for r in verdict.records] == ["policy", "risk"]
+        assert verdict.decision is Decision.BLOCK
+
+    def test_its_objection_is_dropped_and_its_versions_kept(self):
+        scored = Finding(
+            decision=Decision.HUMAN_REVIEW,
+            reasons=(ReasonCode.HIGH_RISK,),
+            summary="Unusual.",
+            model_version="1.1.0",
+            details={"assessment": {"risk_score": 0.6}},
+        )
+        verdict = Orchestrator(
+            [
+                rule("policy", Stage.HARD_RULE, block()),
+                rule("risk", Stage.RISK, scored, records=True),
+            ]
+        ).decide(CONTEXT)
+
+        assert verdict.decision is Decision.BLOCK
+        assert verdict.reasons == (ReasonCode.POLICY_DENY,)
+        assert verdict.model_version == "1.1.0"
+        risk = verdict.records[-1].finding
+        assert not risk.objects
+        assert risk.details == {"assessment": {"risk_score": 0.6}, "record_only": True}
+        assert verdict.risk_assessment == {"risk_score": 0.6}
+
+    def test_an_error_it_hits_does_not_change_the_decision(self):
+        verdict = Orchestrator(
+            [
+                rule("policy", Stage.HARD_RULE, block()),
+                rule("risk", Stage.RISK, error=ConnectionError("down"), records=True),
+            ]
+        ).decide(CONTEXT)
+
+        assert verdict.reasons == (ReasonCode.POLICY_DENY,)
+        assert verdict.records[-1].finding.details == {
+            "record_only": True,
+            "error": "ConnectionError",
+        }
+
+    def test_without_a_hard_stop_it_decides_like_any_check(self):
+        scored = objection(Decision.BLOCK, ReasonCode.HIGH_RISK, summary="Too risky.")
+        verdict = Orchestrator(
+            [
+                rule("policy", Stage.HARD_RULE),
+                rule("risk", Stage.RISK, scored, records=True),
+            ]
+        ).decide(CONTEXT)
+
+        assert verdict.decision is Decision.BLOCK
+        assert verdict.reasons == (ReasonCode.HIGH_RISK,)
+
+    def test_it_does_not_run_when_the_context_is_wrong(self):
+        log = []
+        Orchestrator(
+            [
+                rule("context", Stage.CONTEXT, block(ReasonCode.IDENTITY_MISMATCH)),
+                rule("risk", Stage.RISK, log=log, records=True),
+            ]
+        ).decide(CONTEXT)
+
+        assert log == []
+
+    def test_an_unscored_action_has_no_risk_assessment(self):
+        verdict = Orchestrator([rule("policy", Stage.HARD_RULE)]).decide(CONTEXT)
+
+        assert verdict.risk_assessment is None

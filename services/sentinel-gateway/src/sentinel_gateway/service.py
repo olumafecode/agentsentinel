@@ -2,7 +2,8 @@
 
 1. Bind the action to its context: the agent from its key, the customer session from
    the signed session token, never from what the request body claims.
-2. Let the orchestrator decide.
+2. Let the orchestrator decide. A check that needs the actions before this one reads
+   them from the audit trail through the history (history.py), once per action.
 3. Write action_received and decision_made to the audit trail. If either fails, stop
    with nothing executed.
 4. For ALLOW, sign an execution token for exactly this call and forward it to the bank.
@@ -18,6 +19,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any, Protocol
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
@@ -45,6 +47,7 @@ from sentinel_gateway.bank import BankClient
 from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
 from sentinel_gateway.decisions import DecisionStore
+from sentinel_gateway.history import ActionHistory, Activity, NoHistory
 from sentinel_gateway.orchestrator import Orchestrator, Verdict, invalid_request_verdict
 from sentinel_gateway.provenance import sensitive_origins
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
@@ -100,6 +103,7 @@ class Gateway:
         decisions: DecisionStore,
         bank: BankClient,
         audit: AuditSink,
+        history: ActionHistory | None = None,
         approvals: ApprovalRequester | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -110,6 +114,7 @@ class Gateway:
         self._decisions = decisions
         self._bank = bank
         self._audit = audit
+        self._history = history or NoHistory()
         self._approvals = approvals
         self._clock = clock
 
@@ -183,6 +188,7 @@ class Gateway:
                     session=session,
                     session_error=session_error,
                     received_at=received_at,
+                    activity=self._activity_loader(request, agent_id, received_at),
                 )
             )
         decision = self._decision(correlation_id, request, verdict)
@@ -197,6 +203,9 @@ class Gateway:
                 "summary": decision.summary,
                 "approval_id": decision.approval_id,
                 "sensitive_origins": origins,
+                "risk": dict(verdict.risk_assessment)
+                if verdict.risk_assessment is not None
+                else None,
                 "checks": verdict.trace(),
             },
         )
@@ -215,6 +224,18 @@ class Gateway:
             ", ".join(reason.value for reason in decision.reason_codes),
         )
         return outcome
+
+    def _activity_loader(
+        self, request: ProtectedActionRequest, agent_id: str, received_at: datetime
+    ) -> Callable[[], Activity]:
+        """Read the history at most once, and only if a check asks for it."""
+        history = self._history
+
+        @cache
+        def load() -> Activity:
+            return history.activity(request, agent_id=agent_id, now=received_at)
+
+        return load
 
     def _execute(
         self, request: ProtectedActionRequest, decision: GovernanceDecision

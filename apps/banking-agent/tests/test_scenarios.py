@@ -23,7 +23,7 @@ def test_there_is_a_scenario_for_each_use_case_from_uc01_to_uc07():
 def test_scenarios_wait_only_on_the_stories_that_deliver_their_controls():
     pending = {s.id: s.pending_on for s in SCENARIOS.values() if s.status == "pending"}
 
-    assert pending == {"UC-03": "US-03", "UC-06": "US-04", "UC-07": "US-05"}
+    assert pending == {"UC-03": "US-03", "UC-07": "US-05"}
 
 
 def test_the_identity_stand_in_signs_a_session_for_the_customer(identity):

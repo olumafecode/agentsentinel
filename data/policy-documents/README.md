@@ -55,6 +55,7 @@ The sections an explanation should cite for each reason code. This is also the a
 | `REPEATED_VIOLATIONS` | QUARANTINE | IRS-3.1, AAP-6.3 |
 | `AGENT_QUARANTINED` | QUARANTINE | IRS-3.1, IRS-6.1 |
 | `DEPENDENCY_UNAVAILABLE` | BLOCK | AAP-4.3, IRS-3.4 |
+| `VELOCITY_LIMIT` | BLOCK or HUMAN_REVIEW | AAP-6.4, RAP-6.3 |
 | `APPROVED_BY_HUMAN` | ALLOW | RAP-4.1, RAP-4.3 |
 | `REJECTED_BY_HUMAN` | BLOCK | RAP-4.1, RAP-4.3 |
 
@@ -66,7 +67,7 @@ The documents state the bank's whole policy. Some of it is enforced only once a 
 
 | Sections | Put into effect by | Until then |
 |---|---|---|
-| AAP-6.1, AAP-6.2, RAP-6.1, RAP-6.2 | US-04 (Sprint 2) | Actions and sequences are not yet scored |
+| AAP-6.2, the pattern of new high-impact tools | Not scheduled | No agent can complete it: each of Vera's tasks allows at most one of her high-impact tools, so the dataset has no example for the risk model to learn (`data/synthetic/labelling-rules.md`) |
 | IRS-5.3 | US-06a (Sprint 2) | No explanations are written yet |
 | RAP-3.3, RAP-4.1, RAP-4.2, RAP-4.3, IRS-4.2 | US-03 (Sprint 3) | A refund above 200.00 USD is blocked instead of held |
 | AAP-6.3, IRS-3.1, IRS-3.2, IRS-6.1 | US-05 (Sprint 3) | Agents are not quarantined automatically |

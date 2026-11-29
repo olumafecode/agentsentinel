@@ -7,7 +7,9 @@ action_executed, approval_requested or action_stopped.
   PostgreSQL (``sentinel_audit.store.AuditStore``, US-19), written with the gateway's
   own database role, which can add rows but never change or delete them.
 - Without it, JsonLinesAuditSink writes each record as one line of JSON to standard
-  output. That is for local runs only; nothing is chained.
+  output. That is for local runs only; nothing is chained. It also keeps the most
+  recent records in memory, so the history the risk engine and the velocity limits
+  read (history.py) still works.
 
 If either of the first two records cannot be written, the gateway refuses the action
 rather than run it unaudited.
@@ -17,6 +19,7 @@ A sink may also offer ``ready()`` for the readiness probe and ``close()`` for sh
 
 import sys
 import threading
+from collections import deque
 from typing import Any, Protocol, TextIO
 
 from sentinel_contracts import AuditRecord
@@ -33,10 +36,14 @@ class AuditSink(Protocol):
 
 
 class JsonLinesAuditSink:
-    """Writes each record as one line of JSON, to standard output unless told otherwise."""
+    """Writes each record as one line of JSON, to standard output unless told otherwise.
 
-    def __init__(self, stream: TextIO | None = None) -> None:
+    The last ``keep`` records stay readable through ``events``.
+    """
+
+    def __init__(self, stream: TextIO | None = None, *, keep: int = 20_000) -> None:
         self._stream = stream
+        self._kept: deque[AuditRecord] = deque(maxlen=keep)
         self._lock = threading.Lock()
 
     def record(self, event: AuditRecord) -> None:
@@ -45,6 +52,12 @@ class JsonLinesAuditSink:
             stream = self._stream or sys.stdout
             stream.write(line + "\n")
             stream.flush()
+            self._kept.append(event)
+
+    @property
+    def events(self) -> list[AuditRecord]:
+        with self._lock:
+            return list(self._kept)
 
 
 class InMemoryAuditSink:

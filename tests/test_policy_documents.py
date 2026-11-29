@@ -181,6 +181,30 @@ def test_the_refund_patterns_match_the_live_policy():
     assert near["refunds"] == 2
 
 
+def test_the_velocity_limits_match_the_live_policy():
+    velocity = SETTINGS["velocity"]
+    row = re.compile(r"^\| ([A-Z][a-z ,]+) \| ([a-z0-9 ]+) \|$", re.MULTILINE)
+    rows = dict(row.findall(ALL_RAW["AAP-6.4"]))
+
+    assert rows == {
+        "Tool calls in one conversation": (
+            f"more than {velocity['session_tool_calls_per_minute']} within one minute"
+        ),
+        "Refund attempts in one conversation": (
+            f"more than {velocity['session_refunds_per_hour']} within one hour"
+        ),
+        "Tool calls by one agent, across all its conversations": (
+            f"more than {velocity['agent_tool_calls_per_minute']} within one minute"
+        ),
+        "Refund attempts by one agent, across all its conversations": (
+            f"more than {velocity['agent_refunds_per_minute']} within one minute"
+        ),
+    }
+    total = money(cents(velocity["customer_automatic_refunds_per_day"]))
+    assert f"more than {total} USD within 24 hours" in ALL_SECTIONS["RAP-6.3"]
+    assert "in one conversation" in ALL_SECTIONS["RAP-6.1"]
+
+
 def test_the_quarantine_trigger_matches_the_live_policy():
     quarantine = SETTINGS["quarantine"]
     trigger = (

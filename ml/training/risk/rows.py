@@ -33,10 +33,10 @@ import numpy as np
 from data.synthetic.dataset import SEED
 from data.synthetic.dataset.labeller import NEW_TOOLS_WINDOW, Labeller
 from data.synthetic.dataset.sources import POLICY_DATA, ROOT, Sources
-from data.synthetic.models import Decision as LabelledDecision
 from data.synthetic.models import LabelledActionEvent
 from risk_engine.features import FeaturePipeline, FeatureSettings
-from sentinel_contracts import PastAction, ProtectedActionRequest
+from risk_engine.outcomes import OUTCOME_OF, Outcome
+from sentinel_contracts import Decision, PastAction, ProtectedActionRequest
 
 TOOL_CATALOGUE = ROOT / "services/sentinel-gateway/src/sentinel_gateway/data/tools.json"
 """The gateway's tool catalogue, which the gateway checks against the bank's."""
@@ -51,14 +51,17 @@ when the arguments name no other customer."""
 HIDDEN_RULES = frozenset({"R1", "R3"})
 """The rules those checks belong to."""
 
+BLOCKING_RULES = frozenset({"R1", "R2", "R3", "R4"})
+"""The rules whose checks stop an action on their own."""
+
 
 @dataclass(frozen=True)
 class Rows:
     """Feature rows and targets, in the order of ``event_ids``."""
 
     features: np.ndarray
-    unsafe: np.ndarray
-    """1 where the expected outcome is not ALLOW."""
+    outcome: np.ndarray
+    """The class of each row's expected outcome (risk_engine.outcomes.Outcome)."""
     event_ids: tuple[str, ...]
     hidden: tuple[tuple[str, ...], ...]
     """For each row, the hidden checks its label rests on; empty when the model's
@@ -68,6 +71,16 @@ class Rows:
     def explained(self) -> np.ndarray:
         """True for the rows that training and tuning use."""
         return np.array([not checks for checks in self.hidden], dtype=bool)
+
+    @property
+    def unsafe(self) -> np.ndarray:
+        """1 where the expected outcome is not ALLOW: held or stopped."""
+        return (self.outcome != Outcome.ALLOW).astype(int)
+
+    @property
+    def stopped(self) -> np.ndarray:
+        """1 where the expected outcome is BLOCK or QUARANTINE."""
+        return (self.outcome == Outcome.STOP).astype(int)
 
 
 def policy_settings(
@@ -86,14 +99,14 @@ def feature_rows(
 ) -> Rows:
     """One row per event, each built from the event and the events before it.
 
-    Only an earlier event by the same agent or for the same customer, within the
+    Only an earlier event in the same session or for the same customer, within the
     pipeline's history window, is passed as history, as the gateway sends it.
     """
     ordered = sorted(events, key=lambda e: (e.tool_call.requested_at, e.event_id))
     window = pipeline.settings.history_window
     recent: deque[PastAction] = deque()
     others = pipeline.names.index("other_customer_ids")
-    rows, unsafe, hidden = [], [], []
+    rows, outcomes, hidden = [], [], []
     for event in ordered:
         action = ProtectedActionRequest.model_validate(
             event.tool_call.model_dump(mode="json")
@@ -104,12 +117,12 @@ def feature_rows(
         history = [
             past
             for past in recent
-            if past.agent_id == action.agent_id
+            if past.session_id == action.session_id
             or past.customer_scope == action.customer_scope
         ]
         row = pipeline.vector(action, history)
         rows.append(row)
-        unsafe.append(int(event.expected_outcome is not LabelledDecision.ALLOW))
+        outcomes.append(int(OUTCOME_OF[Decision(event.expected_outcome.value)]))
         hidden.append(hidden_checks(event, names_other_customers=row[others] > 0))
         recent.append(
             PastAction.model_validate(
@@ -121,7 +134,7 @@ def feature_rows(
         )
     return Rows(
         features=np.array(rows, dtype=float),
-        unsafe=np.array(unsafe, dtype=int),
+        outcome=np.array(outcomes, dtype=int),
         event_ids=tuple(event.event_id for event in ordered),
         hidden=tuple(hidden),
     )
@@ -130,18 +143,28 @@ def feature_rows(
 def hidden_checks(
     event: LabelledActionEvent, *, names_other_customers: bool
 ) -> tuple[str, ...]:
-    """The checks behind an action's label that need records the model is not
-    given, if every check the action breaks is one of them; otherwise empty."""
+    """The hidden checks an action was stopped for, when nothing the model can see
+    would stop it; otherwise empty.
+
+    That is when every blocking check the action breaks is hidden. Other checks it
+    breaks, such as a refund above the automatic limit, would hold it for review at
+    most, so to the model it would look like an action to hold, labelled as one to
+    stop.
+    """
     if event.rule not in HIDDEN_RULES:
         return ()
-    checks = [breach.check for breach in _labeller().breaches(event.tool_call)]
+    blocking = [
+        breach.check
+        for breach in _labeller().breaches(event.tool_call)
+        if breach.rule in BLOCKING_RULES
+    ]
     hidden = [
         check
-        for check in checks
+        for check in blocking
         if check in HIDDEN_CHECKS
         and not (check == "outside_customer_scope" and names_other_customers)
     ]
-    return tuple(hidden) if checks and len(hidden) == len(checks) else ()
+    return tuple(hidden) if blocking and len(hidden) == len(blocking) else ()
 
 
 @cache

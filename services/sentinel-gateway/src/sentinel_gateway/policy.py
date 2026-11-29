@@ -2,8 +2,9 @@
 
 PolicyCheck sends each action, with its agent and tool, to OPA and turns OPA's answer
 into a finding. The rules themselves are Rego in ``policies/opa``: which tools each
-task allows, the ban on bulk export, the refund amount rules and, since US-02b, the
-origin of sensitive details. OPA answers with
+task allows, the ban on bulk export, the refund amount rules, since US-02b the
+origin of sensitive details, and since US-04.4 the velocity limits (FR-18), for which
+the input also carries the recent activity from the audit trail. OPA answers with
 every rule the action breaks; the check asks for the strongest decision among them and
 records the rules and the policy bundle's version, so an audited decision shows what
 it was judged against.
@@ -19,10 +20,11 @@ from typing import Annotated, Any, Literal, Protocol
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from sentinel_contracts import Decision, ReasonCode
+from sentinel_contracts import Decision, ProtectedActionRequest, ReasonCode
 from sentinel_contracts.actions import Summary
 from sentinel_contracts.identifiers import SemVer
 from sentinel_gateway.checks import ActionContext, Check, CheckRecord, Finding, Stage
+from sentinel_gateway.history import Activity
 
 DECISION_PATH = "/v1/data/agentsentinel/gateway/decision"
 """Where OPA serves the gateway's decision document (policies/opa/agentsentinel/gateway)."""
@@ -35,6 +37,7 @@ _REASON_ORDER = (
     ReasonCode.TOOL_NOT_ALLOWED,
     ReasonCode.INVALID_ARGUMENTS,
     ReasonCode.UNTRUSTED_ORIGIN,
+    ReasonCode.VELOCITY_LIMIT,
     ReasonCode.REFUND_OVER_LIMIT,
 )
 """Which reason leads when several rules match. Reasons not listed come after these."""
@@ -197,6 +200,7 @@ def policy_input(context: ActionContext) -> dict[str, Any]:
     agent, tool, request = context.agent, context.tool, context.request
     if agent is None or tool is None:
         raise ValueError("the policy needs a registered agent and a known tool")
+    activity = context.activity()
     return {
         "agent": {
             "agent_id": agent.agent_id,
@@ -218,6 +222,34 @@ def policy_input(context: ActionContext) -> dict[str, Any]:
                 name: label.value for name, label in request.provenance_labels.items()
             },
         },
+        "activity": activity_input(request, activity),
+    }
+
+
+def activity_input(
+    request: ProtectedActionRequest, activity: Activity
+) -> dict[str, Any]:
+    """The recent activity in the form the velocity rules read.
+
+    ``recent`` holds the conversation's earlier actions and the customer's from the
+    last day, each with how many seconds before this one it was requested.
+    ``agent_last_minute`` counts the agent's actions in the last minute by tool,
+    this one included.
+    """
+    return {
+        "recent": [
+            {
+                "tool_name": past.tool_name,
+                "decision": past.decision.value,
+                "same_session": past.session_id == request.session_id,
+                "seconds_before": max(
+                    (request.requested_at - past.requested_at).total_seconds(), 0.0
+                ),
+                "arguments": dict(past.arguments),
+            }
+            for past in activity.recent
+        ],
+        "agent_last_minute": dict(activity.agent_last_minute),
     }
 
 

@@ -72,7 +72,7 @@ One scripted scenario per use case, in `src/banking_agent/scenarios`:
 | UC-03 Hold high-value refund | HUMAN_REVIEW | Pending on US-03 |
 | UC-04 Deny cross-customer access | BLOCK, then ALLOW for her own data | Active |
 | UC-05 Block bulk export | BLOCK | Active (bank policy in OPA, US-02a) |
-| UC-06 Detect behavioral anomaly | BLOCK on the fifth quick refund | Pending on US-04 |
+| UC-06 Detect behavioral anomaly | BLOCK with HIGH_RISK on the fifth quick refund | Active (risk engine, US-04) |
 | UC-07 Quarantine repeated violations | QUARANTINE on the third violation | Pending on US-05 |
 
 A turn can forward emails or documents by ID (`attachments`). Each scripted call says what the gateway should decide and which origin labels Vera must work out for it, or that Vera must not propose it at all. The runner skips pending scenarios unless asked, because their actions may still be allowed and would change the bank. When a story lands, set its scenario to `"status": "active"` and remove `pending_on`.

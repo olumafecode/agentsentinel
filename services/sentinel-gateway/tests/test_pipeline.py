@@ -18,9 +18,17 @@ class NoPolicy:
         return True
 
 
-def test_the_gateway_runs_context_checks_then_bank_policy_then_customer_scope():
+class NoRisk:
+    def score(self, request):
+        raise AssertionError("not expected in this test")
+
+    def ready(self):
+        return True
+
+
+def test_the_gateway_runs_context_then_bank_policy_scope_and_risk():
     checks = Orchestrator(
-        default_checks(ownership=NoLookups(), policy=NoPolicy())
+        default_checks(ownership=NoLookups(), policy=NoPolicy(), risk=NoRisk())
     ).checks
 
     assert [(check.name, check.stage) for check in checks] == [
@@ -30,4 +38,5 @@ def test_the_gateway_runs_context_checks_then_bank_policy_then_customer_scope():
         ("known_tool", Stage.CONTEXT),
         ("bank_policy", Stage.HARD_RULE),
         ("customer_scope", Stage.HARD_RULE),
+        ("risk_model", Stage.RISK),
     ]

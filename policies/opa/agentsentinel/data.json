@@ -18,6 +18,13 @@
     },
     "untrusted_origin": {
       "decision": "BLOCK"
+    },
+    "velocity": {
+      "session_tool_calls_per_minute": 30,
+      "session_refunds_per_hour": 10,
+      "customer_automatic_refunds_per_day": "1000.00",
+      "agent_tool_calls_per_minute": 120,
+      "agent_refunds_per_minute": 10
     }
   },
   "task_tools": {

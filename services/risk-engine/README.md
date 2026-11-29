@@ -5,15 +5,16 @@ Scores one action and the actions before it with the trained machine learning mo
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-04 (US-04.1 feature pipeline, US-04.3 service; the model from US-04.2), called by the gateway from US-04.4 |
+| Stories | US-04 (US-04.1 feature pipeline, US-04.3 service; the model from US-04.2), called by the gateway since US-04.4 |
 | Requirements | FR-07, FR-18; NFR-02, NFR-03, NFR-14 |
-| Decision records | [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md) |
+| Decision records | [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md) |
 
 ## What is in it
 
 | Path | Contents |
 |---|---|
-| `src/risk_engine/features.py` | The feature pipeline: 45 features in six families, used by training and the service alike |
+| `src/risk_engine/features.py` | The feature pipeline: 43 features in six families, used by training and the service alike |
+| `src/risk_engine/outcomes.py` | The three outcomes the model predicts, and how they become one score |
 | `src/risk_engine/model.py` | Loads the model after checking it, scores, and finds the features that raised a score |
 | `src/risk_engine/card.py` | The model card's format |
 | `src/risk_engine/main.py` | The HTTP service |
@@ -33,7 +34,7 @@ The engine has no authentication and keeps no state. In Docker Compose it publis
 
 ## Scoring an action
 
-The body is a `ScoreRequest` from `libs/sentinel-contracts`: the action, the agent's and the customer's actions from the last 24 hours, oldest first, each with the gateway's decision, and optionally the agent's thresholds.
+The body is a `ScoreRequest` from `libs/sentinel-contracts`: the action, the conversation's earlier actions and the customer's actions from the last 24 hours, oldest first, each with the gateway's decision, and optionally the agent's thresholds. The gateway reads them from the audit trail (ADR-018). The refund burst and the blocked actions in the quarantine window are counted in the conversation, and near-limit refunds for the customer.
 
 ```json
 {
@@ -70,17 +71,17 @@ The answer is a `RiskAssessment`. `top_features` lists up to three features that
 ```json
 {
   "correlation_id": "3f2b8c1e-5a7d-4e9b-9c1a-2d4f6a8b0c1e",
-  "model_version": "1.0.0",
-  "feature_schema_version": "1.0.0",
+  "model_version": "1.1.0",
+  "feature_schema_version": "1.1.0",
   "risk_score": 1.0,
   "risk_band": "high",
-  "thresholds": {"review_threshold": 0.01, "block_threshold": 0.5},
+  "thresholds": {"review_threshold": 0.25, "block_threshold": 0.87},
   "top_features": ["not_allowed_for_task", "high_impact"],
   "assessed_at": "2026-11-28T15:00:40.120000Z"
 }
 ```
 
-A score below `review_threshold` is low, from `review_threshold` to below `block_threshold` medium, and from `block_threshold` up high. Without thresholds in the request, the model's tuned thresholds apply. Actions in the history that come after the scored one, or that have its correlation ID, are ignored.
+The score is the expected severity of the action's outcome: the model's probability that the bank's rules would allow it, hold it for a person or stop it, weighted by 0, 0.5 and 1. A score below `review_threshold` is low, from `review_threshold` to below `block_threshold` medium, and from `block_threshold` up high. The gateway holds a medium action for a person and blocks a high one. Without thresholds in the request, the model's tuned thresholds apply. Actions in the history that come after the scored one, or that have its correlation ID, are ignored.
 
 | Status | Code | When |
 |---|---|---|
@@ -90,7 +91,7 @@ A score below `review_threshold` is low, from `review_threshold` to below `block
 
 ## The model
 
-Model 1.0.0 is histogram gradient boosting, chosen over the Logistic Regression baseline and a random forest on the validation split. `py -m ml.training.risk report` prints the comparison from the card, and `ml/training/README.md` explains how the model is trained, chosen and checked.
+Model 1.1.0 is histogram gradient boosting, chosen over the Logistic Regression baseline and a random forest on the validation split, with review at 0.25 and block at 0.87. `py -m ml.training.risk report` prints the comparison from the card, and `ml/training/README.md` explains how the model is trained, chosen and checked.
 
 When the service starts it reads the model card, checks the artifact's SHA-256 against it before unpickling, and refuses a model saved by another scikit-learn version or built for other features. Any of these stops the service from starting. So a scikit-learn update, from Dependabot or by hand, needs the model retrained in the same pull request:
 

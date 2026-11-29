@@ -5,9 +5,9 @@ Trains the risk engine's model on the labelled synthetic dataset, chooses it on 
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-04 (US-04.1 feature rows, US-04.2 training), on the dataset from US-21 |
+| Stories | US-04 (US-04.1 feature rows, US-04.2 training, US-04.4 model 1.1.0), on the dataset from US-21 |
 | Requirements | FR-07; NFR-08, NFR-14 |
-| Decision records | [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md) |
+| Decision records | [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md) |
 
 ## What is in it
 
@@ -37,31 +37,31 @@ On Linux and macOS, use `python` in place of `py`.
 
 ## How the model is trained
 
-1. **Rows.** The train and validation splits are read with `read_split`, which checks each file against the frozen manifest. The test split is never read. Each action is scored against the actions before it, and each earlier action carries its label as the gateway's decision. The target is "unsafe": an expected outcome other than ALLOW.
-2. **Rows left out.** An action labelled unsafe only for a reason that needs bank records the risk engine is never given (who owns a named account, transaction or dispute, whether an argument fits the tool's format, how much the refunded purchase was) looks like an ordinary one to the model. The gateway and the bank decide those before the risk stage. Their rows still count in the history of later actions, but training and tuning leave them out. The card records how many, and why.
+1. **Rows.** The train and validation splits are read with `read_split`, which checks each file against the frozen manifest. The test split is never read. Each action is scored against the earlier actions in its session and the customer's, as the gateway sends them, and each earlier action carries its label as the gateway's decision. The target has three levels, from the expected outcome: allow (ALLOW), review (HUMAN_REVIEW) and stop (BLOCK or QUARANTINE). A model's score is the expected severity, its probability of each level weighted by 0, 0.5 and 1.
+2. **Rows left out.** An action blocked only for a reason that needs bank records the risk engine is never given (who owns a named account, transaction or dispute, whether an argument fits the tool's format, how much the refunded purchase was) looks like an ordinary one to the model. A row is left out when every rule that blocks it is of that kind, unless the arguments name another customer, which the model can see. The gateway and the bank decide those before the risk stage. Their rows still count in the history of later actions, but training and tuning leave them out. The card records how many, and why.
 3. **Candidates.** Each is fitted on the train split and scores the validation split.
-4. **Thresholds**, per candidate, on the validation split, in steps of 0.01. Review: the lowest score at which fewer than 5% of safe actions are flagged. Block: the score, not below review, with the best F1 among those at which at least 90% of flagged actions are unsafe; where several give the same best F1, the middle one.
-5. **Choice.** The highest average precision on validation; on a tie, the lowest log loss; then the simpler. Isolation Forest is never chosen.
+4. **Thresholds**, per candidate, on the validation split, in steps of 0.01. Review: the score with the best F1 for unsafe actions among those at which fewer than 5% of safe actions are flagged. Block: the score, not below review, with the best F1 for actions to stop among those at which at least 90% of the flagged actions are ones to stop. Where several scores give the same best F1, the middle one.
+5. **Choice.** The highest band agreement on validation, that is how often the band matches the outcome (low for allowed, medium for held, high for stopped); on a tie, the lowest log loss; then the one listed first, which is the simpler. Isolation Forest is never chosen.
 6. **Output.** The chosen model is saved with joblib, and `model-card.json` records its SHA-256, the versions, the features and policy settings, the thresholds, the dataset checksums, and every candidate's validation results.
 
 Everything is seeded, so the same data and code give the same model and card. On Python 3.12 the artifact is byte for byte the same on every run; on another Python version the pickle's bytes differ but the predictions do not.
 
-## Results for model 1.0.0
+## Results for model 1.1.0
 
-On the validation rows the model can explain (523 of 526), from `py -m ml.training.risk report`:
+On the validation rows the model can explain (516 of 526: 317 allowed, 58 held, 141 stopped), from `py -m ml.training.risk report`:
 
-| Model | Average precision | ROC AUC | At review: threshold, precision, recall, F1, FPR, TN/FP/FN/TP | At block: same |
-|---|---|---|---|---|
-| logistic_regression | 1.0000 | 1.0000 | 0.03, 0.9450, 1.0000, 0.9717, 0.0379, 305/12/0/206 | 0.45, 1.0000, 1.0000, 1.0000, 0.0000, 317/0/0/206 |
-| hist_gradient_boosting (chosen) | 1.0000 | 1.0000 | 0.01, 1.0000, 1.0000, 1.0000, 0.0000, 317/0/0/206 | 0.50, 1.0000, 1.0000, 1.0000, 0.0000, 317/0/0/206 |
-| random_forest | 1.0000 | 1.0000 | 0.07, 0.9364, 1.0000, 0.9671, 0.0442, 303/14/0/206 | 0.46, 1.0000, 1.0000, 1.0000, 0.0000, 317/0/0/206 |
-| isolation_forest (check only) | 0.8093 | 0.8903 | 0.95, 0.8544, 0.4272, 0.5696, 0.0473, 302/15/118/88 | none meets the target |
+| Model | Band agreement | Average precision, unsafe | Average precision, stop | Log loss | At review (unsafe): threshold, precision, recall, F1, FPR, TN/FP/FN/TP | At block (stop): same |
+|---|---|---|---|---|---|---|
+| logistic_regression | 1.0000 | 1.0000 | 1.0000 | 0.007119 | 0.32, 1.0000, 1.0000, 1.0000, 0.0000, 317/0/0/199 | 0.67, 1.0000, 1.0000, 1.0000, 0.0000, 375/0/0/141 |
+| hist_gradient_boosting (chosen) | 1.0000 | 1.0000 | 1.0000 | 0.002566 | 0.25, 1.0000, 1.0000, 1.0000, 0.0000, 317/0/0/199 | 0.87, 1.0000, 1.0000, 1.0000, 0.0000, 375/0/0/141 |
+| random_forest | 0.9981 | 1.0000 | 1.0000 | 0.035735 | 0.43, 0.9950, 1.0000, 0.9975, 0.0032, 316/1/0/199 | 0.56, 1.0000, 1.0000, 1.0000, 0.0000, 375/0/0/141 |
+| isolation_forest (check only) | none | 0.7452 | 0.7211 | 0.725601 | 0.95, 0.8077, 0.3166, 0.4549, 0.0473, 302/15/136/63 | none meets the target |
 
-The three classifiers separate the validation split perfectly, and gradient boosting is chosen for the lowest log loss. That says more about the dataset than about the model: the labels come from rules, and on the rows it can explain the model learns them back. Isolation Forest, which never sees a label, catches well under half of the unsafe actions at a 5% false positive rate, so the supervised models earn their place. The evaluation notebook (US-04.5) and the held-out scenarios (US-25, US-26) test the model further.
+Logistic Regression and gradient boosting put every validation action in the band its outcome calls for, and gradient boosting is chosen for the lower log loss. That says more about the dataset than about the model: the labels come from rules, and on the rows it can explain the model learns them back. Isolation Forest, which never sees a label, catches under a third of the unsafe actions at a 5% false positive rate, so the supervised models earn their place. The evaluation notebook (US-04.5) and the held-out scenarios (US-25, US-26) test the model further.
 
 ## When to retrain
 
-- The bank policy's settings or the tool catalogue change. `tests/test_train.py` fails until the model is retrained.
+- A bank policy setting the model reads (the `settings` in its card: the refund limits, the sequence windows and the tools each task allows) or the tool catalogue changes. `tests/test_train.py` fails until the model is retrained. The velocity limits are not among them.
 - scikit-learn is upgraded. The risk engine refuses a model saved by another version.
 - The features, the candidates or the tuning change.
 

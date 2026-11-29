@@ -4,8 +4,11 @@ The artifact is a scikit-learn model saved with joblib, which uses pickle, and
 loading a pickle can run code. So the service reads the artifact's bytes once,
 checks their SHA-256 against the model card, and unpickles those same bytes only if
 they match. It also refuses a model saved by another scikit-learn version, a card
-whose feature layout differs from this code's, and a model that does not take the
-features the card lists (ADR-017).
+whose feature layout or outcome classes differ from this code's, and a model that
+does not take the features the card lists (ADR-017).
+
+The model gives a probability for each outcome class, and the score is their
+expected severity (risk_engine.outcomes).
 """
 
 import hashlib
@@ -22,6 +25,7 @@ import sklearn
 
 from risk_engine.card import CARD_FILE, ModelCard
 from risk_engine.features import FEATURE_SCHEMA_VERSION, FeaturePipeline
+from risk_engine.outcomes import OUTCOME_OF, SEVERITY, Outcome, expected_severity
 from sentinel_contracts import RiskAssessment, RiskThresholds, ScoreRequest
 
 MODEL_DIR = Path(__file__).resolve().parent / "model"
@@ -29,9 +33,9 @@ MODEL_DIR = Path(__file__).resolve().parent / "model"
 
 TOP_FEATURES = 3
 MIN_EFFECT = 0.1
-"""A feature is reported only if removing it lowers the log-odds by more."""
+"""A feature is reported only if removing it lowers the score's log-odds by more."""
 
-PROBABILITY_FLOOR = 1e-9
+SCORE_FLOOR = 1e-9
 
 SCORE_DECIMALS = 4
 
@@ -78,6 +82,11 @@ class RiskModel:
                 f"the model expects feature schema {card.feature_schema_version}, "
                 f"and this code computes {FEATURE_SCHEMA_VERSION}"
             )
+        if card.outcome_classes != outcome_classes() or card.severity != SEVERITY:
+            raise ModelError(
+                "the model was trained on other outcome classes or severities than "
+                "this code scores with"
+            )
         pipeline = FeaturePipeline(card.settings)
         if pipeline.names != card.feature_names:
             raise ModelError(
@@ -87,8 +96,10 @@ class RiskModel:
 
         estimator = joblib.load(io.BytesIO(content))
         classes = [int(value) for value in getattr(estimator, "classes_", [])]
-        if classes != [0, 1]:
-            raise ModelError(f"the model's classes are {classes}, not [0, 1]")
+        if classes != list(Outcome):
+            raise ModelError(
+                f"the model's classes are {classes}, not {[int(c) for c in Outcome]}"
+            )
         if getattr(estimator, "n_features_in_", None) != len(card.feature_names):
             raise ModelError("the model does not take the features the card lists")
         log.info(
@@ -105,8 +116,8 @@ class RiskModel:
         return self.card.thresholds
 
     def scores(self, rows: np.ndarray) -> np.ndarray:
-        """The probability that each row's action is unsafe."""
-        return np.clip(self.estimator.predict_proba(rows)[:, 1], 0.0, 1.0)
+        """The risk score of each row: the expected severity of its outcome."""
+        return expected_severity(self.estimator.predict_proba(rows))
 
     def assess(self, request: ScoreRequest, *, assessed_at: datetime) -> RiskAssessment:
         row = np.array([self.pipeline.vector(request.action, request.history)])
@@ -125,25 +136,21 @@ class RiskModel:
         )
 
     def log_odds(self, rows: np.ndarray) -> np.ndarray:
-        """The model's log-odds that each row's action is unsafe."""
-        if hasattr(self.estimator, "decision_function"):
-            return np.asarray(self.estimator.decision_function(rows), dtype=float)
-        probability = np.clip(
-            self.scores(rows), PROBABILITY_FLOOR, 1 - PROBABILITY_FLOOR
-        )
-        return np.log(probability / (1 - probability))
+        """The log-odds of each row's score, which spreads out scores near 0 and 1."""
+        score = np.clip(self.scores(rows), SCORE_FLOOR, 1 - SCORE_FLOOR)
+        return np.log(score / (1 - score))
 
     def top_features(self, row: np.ndarray) -> list[str]:
         """The features whose removal lowers the score most, largest effect first.
 
         Features are removed one at a time, each time the one whose removal lowers
-        the model's log-odds most, given those already removed; a feature is removed
-        by setting it to zero. A step that lowers the log-odds by MIN_EFFECT or less
-        ends the search. Removing features in steps finds the second and third
-        reasons even when several features say the same thing, such as the tool and
-        its category. Log-odds rather than the probability, because a probability
-        close to 0 or 1 hardly moves when one feature changes. This works the same
-        for every kind of model.
+        the log-odds of the score most, given those already removed; a feature is
+        removed by setting it to zero. A step that lowers the log-odds by MIN_EFFECT
+        or less ends the search. Removing features in steps finds the second and
+        third reasons even when several features say the same thing, such as the
+        tool and its category. Log-odds rather than the score itself, because a
+        score close to 0 or 1 hardly moves when one feature changes. This works the
+        same for every kind of model.
         """
         current = row.astype(float)
         level = float(self.log_odds(current[np.newaxis, :])[0])
@@ -164,3 +171,8 @@ class RiskModel:
             current = occluded[best]
             level = float(levels[best])
         return found
+
+
+def outcome_classes() -> dict[str, int]:
+    """The class of each expected outcome, as the model card records it."""
+    return {decision.value: int(outcome) for decision, outcome in OUTCOME_OF.items()}

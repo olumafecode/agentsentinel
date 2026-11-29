@@ -7,10 +7,15 @@ when several gateway threads or replicas write at once.
 
 An ``action_received`` event whose request is well formed also adds a row to
 ``audit.tool_calls`` in the same transaction.
+
+The gateway also reads recent activity back from the trail (US-04.4, ADR-018):
+``recent_tool_calls`` for a session's and a customer's earlier actions with the
+gateway's decision on each, and ``agent_actions`` for what an agent proposed in the
+last minute.
 """
 
 from collections.abc import Iterator
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any, Self
 
 import psycopg
@@ -33,6 +38,40 @@ _COLUMNS = (
     "position, event_id, correlation_id, event_type, actor, decision, policy_version,"
     " model_version, payload, created_at, previous_event_hash, event_hash"
 )
+
+_RECENT_TOOL_CALLS = """
+SELECT * FROM (
+    SELECT DISTINCT ON (tc.correlation_id)
+        tc.correlation_id, tc.session_id, tc.agent_id, tc.customer_scope,
+        tc.task_type, tc.tool_name, tc.arguments, tc.provenance_labels,
+        tc.requested_at,
+        received.payload->>'authenticated_agent_id' AS authenticated_agent_id,
+        received.payload->'session' AS session,
+        decided.decision
+    FROM audit.tool_calls tc
+    JOIN audit.events received
+        ON received.correlation_id = tc.correlation_id
+        AND received.event_type = 'action_received'
+    JOIN audit.events decided
+        ON decided.correlation_id = tc.correlation_id
+        AND decided.event_type = 'decision_made'
+    WHERE (tc.session_id = %(session_id)s OR tc.customer_scope = %(customer_scope)s)
+        AND tc.requested_at BETWEEN %(since)s AND %(until)s
+        AND tc.correlation_id <> %(exclude)s
+    ORDER BY tc.correlation_id, received.position, decided.position
+) calls
+ORDER BY requested_at DESC, correlation_id
+LIMIT %(limit)s
+"""
+
+_AGENT_ACTIONS = """
+SELECT coalesce(payload->'request'->>'tool_name', '') AS tool_name, count(*)
+FROM audit.events
+WHERE event_type = 'action_received'
+    AND created_at >= %(since)s
+    AND payload->>'authenticated_agent_id' = %(agent_id)s
+GROUP BY 1
+"""
 
 
 class AuditStore:
@@ -116,6 +155,52 @@ class AuditStore:
             cursor.execute(query, params)
             for row in cursor:
                 yield StoredEvent(**row)
+
+    def recent_tool_calls(
+        self,
+        *,
+        session_id: str,
+        customer_scope: str,
+        since: datetime,
+        until: datetime,
+        exclude: str,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """The session's and the customer's decided tool calls requested between
+        ``since`` and ``until``, newest first, at most ``limit`` of them.
+
+        Each row has the tool call's columns, the gateway's first decision on it,
+        and the authenticated agent and verified session from its action_received
+        event, so the caller can tell a bound action from one that only claimed the
+        session. ``exclude`` is the correlation ID of the action being decided.
+        """
+        params = {
+            "session_id": session_id,
+            "customer_scope": customer_scope,
+            "since": since,
+            "until": until,
+            "exclude": exclude,
+            "limit": limit,
+        }
+        with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            cursor.execute(_RECENT_TOOL_CALLS, params)
+            return list(cursor.fetchall())
+
+    def agent_actions(self, *, agent_id: str, since: datetime) -> dict[str, int]:
+        """How many actions the authenticated agent sent from ``since`` on, by tool.
+
+        Counted from action_received events, by the gateway's clock, so the action
+        being decided is included once its action_received event is written. A
+        request with no tool name counts under "".
+        """
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                _AGENT_ACTIONS, {"agent_id": agent_id, "since": since}
+            ).fetchall()
+        return {tool_name: int(count) for tool_name, count in rows}
 
     def ready(self) -> bool:
         """True when the database answers and the audit tables can be read."""
