@@ -22,7 +22,8 @@ class Record(BaseModel):
 
 
 class ConfusionMatrix(Record):
-    """Counts on the validation split, where positive means unsafe."""
+    """Counts on the validation split. What counts as positive depends on the
+    operating point: unsafe at the review threshold, stopped at the block threshold."""
 
     true_negatives: int = Field(ge=0)
     false_positives: int = Field(ge=0)
@@ -31,7 +32,11 @@ class ConfusionMatrix(Record):
 
 
 class OperatingPoint(Record):
-    """How a model does when every action scored at or above a threshold is flagged."""
+    """How a model does when every action scored at or above a threshold is flagged.
+
+    At the review threshold an action counts as positive when it is unsafe (held or
+    stopped); at the block threshold, when it is stopped (BLOCK or QUARANTINE).
+    """
 
     threshold: float = Field(ge=0, le=1)
     precision: float = Field(ge=0, le=1)
@@ -48,10 +53,24 @@ class CandidateResult(Record):
     estimator: str = Field(description="The scikit-learn class")
     parameters: dict[str, JsonValue]
     selectable: bool = Field(description="False for a model trained only as a check")
-    average_precision: float = Field(ge=0, le=1, description="Area under the PR curve")
-    roc_auc: float = Field(ge=0, le=1)
+    average_precision: float = Field(
+        ge=0, le=1, description="Area under the PR curve for unsafe against safe"
+    )
+    stop_average_precision: float = Field(
+        ge=0, le=1, description="Area under the PR curve for stopped against the rest"
+    )
+    roc_auc: float = Field(ge=0, le=1, description="For unsafe against safe")
     log_loss: float = Field(
-        ge=0, description="How well the scores fit as probabilities"
+        ge=0, description="How well the model's probabilities fit the outcomes"
+    )
+    agreement: float | None = Field(
+        ge=0,
+        le=1,
+        description="Share of actions whose band matches their outcome: low for "
+        "allowed, medium for held, high for stopped. Empty without both thresholds",
+    )
+    bands: dict[str, dict[str, int]] | None = Field(
+        description="Actions by outcome class, then by the band the model gave them"
     )
     review: OperatingPoint | None = Field(
         description="At this model's review threshold; empty if none meets the target"
@@ -67,8 +86,8 @@ class SplitInfo(Record):
     sequences: int = Field(gt=0)
     sha256: Sha256
     used: int = Field(gt=0, description="Rows used to train or tune")
-    unsafe: int = Field(
-        ge=0, description="Used rows whose expected outcome is not ALLOW"
+    outcomes: dict[str, int] = Field(
+        description="Used rows by outcome class: ALLOW, REVIEW and STOP"
     )
     left_out: dict[str, int] = Field(
         description="Rows left out, by the checks their label rests on"
@@ -101,7 +120,13 @@ class ModelCard(Record):
     estimator: str
     artifact: str = ARTIFACT_FILE
     artifact_sha256: Sha256
-    target: str = Field(description="What the score is the probability of")
+    target: str = Field(description="What the score measures")
+    outcome_classes: dict[str, int] = Field(
+        description="The class each expected outcome was trained as"
+    )
+    severity: tuple[float, ...] = Field(
+        description="The score each class stands for, in class order"
+    )
     training_rows: str = Field(description="Which dataset rows train and tune it")
     feature_names: tuple[str, ...]
     feature_families: dict[str, tuple[str, ...]]

@@ -11,11 +11,13 @@ gets a new MODEL_VERSION in ml/training/risk/train.py.
 """
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
+from pydantic import ValidationError
 
 from data.synthetic.dataset import DatasetMismatch
 from data.synthetic.dataset.files import OUTPUT
@@ -32,8 +34,9 @@ from risk_engine.model import MODEL_DIR, ModelError, RiskModel
 SCORE_TOLERANCE = 1e-6
 
 REPORT_HEADER = (
-    "| Model | Average precision | ROC AUC | At review: threshold, precision, "
-    "recall, F1, FPR, TN/FP/FN/TP | At block: same |"
+    "| Model | Band agreement | Average precision, unsafe | Average precision, stop "
+    "| Log loss | At review (unsafe): threshold, precision, recall, F1, FPR, "
+    "TN/FP/FN/TP | At block (stop): same |"
 )
 
 
@@ -73,13 +76,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _train(data: Path, model: Path) -> int:
     trained = train(data)
-    if (model / CARD_FILE).exists():
-        committed = _card(model)
-        if committed.model_version == MODEL_VERSION:
+    if _committed_version(model) == MODEL_VERSION:
+        try:
+            committed = _card(model)
+        except ValidationError:
+            found = ["the committed card is in an older format"]
+        else:
             found = differences(committed, trained.card)
-            if not found:
-                print(f"Model {MODEL_VERSION} is up to date; nothing was written.")
-                return 0
+        if found:
             print(
                 f"Model {MODEL_VERSION} is already committed and the retrained one "
                 f"differs ({'; '.join(found[:5])}). Bump MODEL_VERSION in "
@@ -87,6 +91,8 @@ def _train(data: Path, model: Path) -> int:
                 file=sys.stderr,
             )
             return 1
+        print(f"Model {MODEL_VERSION} is up to date; nothing was written.")
+        return 0
     write(trained, model)
     print(f"Wrote model {MODEL_VERSION} to {model}")
     print(_report(trained.card))
@@ -119,6 +125,16 @@ def _check(data: Path, model: Path) -> int:
     return 0
 
 
+def _committed_version(model: Path) -> str | None:
+    """The version of the committed model, read without checking the card's format,
+    since a card written by an earlier version of this code may lack newer fields."""
+    try:
+        card = json.loads((model / CARD_FILE).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    return card.get("model_version") if isinstance(card, dict) else None
+
+
 def _card(model: Path) -> ModelCard:
     return ModelCard.model_validate_json((model / CARD_FILE).read_bytes())
 
@@ -130,13 +146,15 @@ def _report(card: ModelCard) -> str:
         f"{card.thresholds.review_threshold}, block threshold "
         f"{card.thresholds.block_threshold}"
     )
-    lines = [heading, "", REPORT_HEADER, "|---|---|---|---|---|"]
+    lines = [heading, "", REPORT_HEADER, "|---|---|---|---|---|---|---|"]
     for result in card.candidates:
         name = result.name + (" (chosen)" if result.name == card.algorithm else "")
         if not result.selectable:
             name += " (check only)"
+        agreement = "none" if result.agreement is None else f"{result.agreement:.4f}"
         lines.append(
-            f"| {name} | {result.average_precision:.4f} | {result.roc_auc:.4f} | "
+            f"| {name} | {agreement} | {result.average_precision:.4f} | "
+            f"{result.stop_average_precision:.4f} | {result.log_loss:.6f} | "
             f"{_point(result.review)} | {_point(result.block)} |"
         )
     return "\n".join(lines)

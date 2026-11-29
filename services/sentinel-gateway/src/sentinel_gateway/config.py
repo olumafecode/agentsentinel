@@ -12,9 +12,11 @@ from sentinel_contracts import TokenError, load_key
 from sentinel_gateway.auth import AgentKeyring
 from sentinel_gateway.bank import DEFAULT_TIMEOUT_SECONDS
 from sentinel_gateway.policy import DEFAULT_TIMEOUT_SECONDS as DEFAULT_OPA_TIMEOUT
+from sentinel_gateway.risk import DEFAULT_TIMEOUT_SECONDS as DEFAULT_RISK_TIMEOUT
 
 DEFAULT_BANK_URL = "http://localhost:8001"
 DEFAULT_OPA_URL = "http://localhost:8181"
+DEFAULT_RISK_ENGINE_URL = "http://localhost:8002"
 BANK_AUDIENCE = "demo-bank-api"
 
 
@@ -33,6 +35,8 @@ class Settings:
     audit_database_url: str | None = field(default=None, repr=False)
     opa_url: str = DEFAULT_OPA_URL
     opa_timeout_seconds: float = DEFAULT_OPA_TIMEOUT
+    risk_engine_url: str = DEFAULT_RISK_ENGINE_URL
+    risk_timeout_seconds: float = DEFAULT_RISK_TIMEOUT
 
     def __post_init__(self) -> None:
         if self.execution_token_key == self.session_token_key:
@@ -47,6 +51,10 @@ class Settings:
             raise ConfigError("OPA_URL must start with http:// or https://")
         if not 0 < self.opa_timeout_seconds <= 10:
             raise ConfigError("OPA_TIMEOUT_SECONDS must be between 0 and 10")
+        if not self.risk_engine_url.startswith(("http://", "https://")):
+            raise ConfigError("RISK_ENGINE_URL must start with http:// or https://")
+        if not 0 < self.risk_timeout_seconds <= 10:
+            raise ConfigError("RISK_TIMEOUT_SECONDS must be between 0 and 10")
         if (
             self.audit_database_url is not None
             and not self.audit_database_url.startswith(("postgresql://", "postgres://"))
@@ -81,6 +89,10 @@ class Settings:
             opa_url=env.get("OPA_URL", DEFAULT_OPA_URL),
             opa_timeout_seconds=_seconds(
                 env, "OPA_TIMEOUT_SECONDS", DEFAULT_OPA_TIMEOUT
+            ),
+            risk_engine_url=env.get("RISK_ENGINE_URL", DEFAULT_RISK_ENGINE_URL),
+            risk_timeout_seconds=_seconds(
+                env, "RISK_TIMEOUT_SECONDS", DEFAULT_RISK_TIMEOUT
             ),
         )
 

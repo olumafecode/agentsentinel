@@ -94,8 +94,8 @@ services:
     restart: unless-stopped
 
   # Scores actions for the gateway (US-04). It has no authentication and publishes no
-  # port, so only services on this network can reach it (ADR-017). The gateway starts
-  # calling it in US-04.4.
+  # port, so only services on this network can reach it (ADR-017). The gateway calls
+  # it for every action that passes its context checks (US-04.4, ADR-018).
   risk-engine:
     <<: *hardened
     build:
@@ -122,6 +122,7 @@ services:
       AGENT_KEYS: AGT-001:${VERA_AGENT_KEY:?Set VERA_AGENT_KEY in .env}
       BANK_URL: http://demo-bank:8001
       OPA_URL: http://opa:8181
+      RISK_ENGINE_URL: http://risk-engine:8002
       AUDIT_DATABASE_URL: *gateway-url
     depends_on:
       audit:
@@ -129,6 +130,8 @@ services:
       demo-bank:
         condition: service_healthy
       opa:
+        condition: service_healthy
+      risk-engine:
         condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"

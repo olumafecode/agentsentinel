@@ -35,10 +35,12 @@ from sentinel_gateway.bank import BankClient, BankOwnershipLookup
 from sentinel_gateway.checks import Check
 from sentinel_gateway.config import ConfigError, Settings
 from sentinel_gateway.decisions import CorrelationConflict, DecisionStore
+from sentinel_gateway.history import history_for
 from sentinel_gateway.orchestrator import Orchestrator
 from sentinel_gateway.pipeline import default_checks
 from sentinel_gateway.policy import OpaClient, PolicyEngine
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
+from sentinel_gateway.risk import RiskClient, RiskEngine
 from sentinel_gateway.service import ApprovalRequester, Gateway
 
 MAX_BODY_BYTES = 64 * 1024
@@ -74,13 +76,17 @@ def create_app(
     bank_client: httpx2.Client | None = None,
     audit: AuditSink | None = None,
     policy: PolicyEngine | None = None,
+    risk: RiskEngine | None = None,
+    risk_client: httpx2.Client | None = None,
     approvals: ApprovalRequester | None = None,
     clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     """Build the gateway. Reads settings from the environment when none are given.
 
-    ``checks`` replaces the standard checks from pipeline.default_checks, and
-    ``policy`` replaces the OPA client at OPA_URL, for tests.
+    ``checks`` replaces the standard checks from pipeline.default_checks, ``policy``
+    replaces the OPA client at OPA_URL and ``risk`` the risk engine client at
+    RISK_ENGINE_URL, for tests. ``risk_client`` is an HTTP client for that engine,
+    such as a test client.
     """
     settings = settings or Settings.from_env()
     agents = AgentRegistry.load() if agents is None else agents
@@ -102,6 +108,13 @@ def create_app(
         policy = OpaClient(
             settings.opa_url, timeout_seconds=settings.opa_timeout_seconds
         )
+    owns_risk = risk is None
+    if risk is None:
+        risk = RiskClient(
+            settings.risk_engine_url,
+            timeout_seconds=settings.risk_timeout_seconds,
+            client=risk_client,
+        )
     if checks is None:
         ownership = BankOwnershipLookup(
             bank,
@@ -109,7 +122,7 @@ def create_app(
             audience=settings.bank_audience,
             clock=clock,
         )
-        checks = default_checks(ownership=ownership, policy=policy)
+        checks = default_checks(ownership=ownership, policy=policy, risk=risk)
     orchestrator = Orchestrator(checks)
     owns_audit = audit is None
     if audit is None:
@@ -126,6 +139,7 @@ def create_app(
         decisions=DecisionStore(clock=clock),
         bank=bank,
         audit=audit,
+        history=history_for(audit),
         approvals=approvals,
         clock=clock,
     )
@@ -136,6 +150,8 @@ def create_app(
         bank.close()
         if owns_policy and isinstance(policy, OpaClient):
             policy.close()
+        if owns_risk and isinstance(risk, RiskClient):
+            risk.close()
         if owns_audit:
             close_sink(audit)
 
@@ -180,10 +196,12 @@ def create_app(
         """Readiness: the audit trail can be written and the bank policy answers.
 
         Answers HTTP 503 while either is unavailable, because every action would be
-        refused or blocked until it is back.
+        refused or blocked until it is back. The risk engine is reported but does
+        not decide readiness: without it, read-only lookups still go ahead (ADR-018).
         """
         audit_ready = sink_ready(audit)
         policy_ready = _policy_ready(policy)
+        risk_ready = _risk_ready(risk)
         ready = audit_ready and policy_ready
         return JSONResponse(
             status_code=200 if ready else 503,
@@ -191,6 +209,7 @@ def create_app(
                 "status": "ready" if ready else "not_ready",
                 "audit": "ready" if audit_ready else "unavailable",
                 "policy": "ready" if policy_ready else "unavailable",
+                "risk": "ready" if risk_ready else "unavailable",
                 "agents": len(agents),
                 "tools": len(tools),
                 "checks": [check.name for check in orchestrator.checks],
@@ -295,6 +314,14 @@ def _policy_ready(policy: PolicyEngine) -> bool:
         return bool(policy.ready())
     except Exception:
         log.exception("the bank policy readiness check failed")
+        return False
+
+
+def _risk_ready(risk: RiskEngine) -> bool:
+    try:
+        return bool(risk.ready())
+    except Exception:
+        log.exception("the risk engine readiness check failed")
         return False
 
 

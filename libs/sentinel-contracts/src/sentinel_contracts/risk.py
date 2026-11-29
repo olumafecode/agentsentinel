@@ -1,9 +1,9 @@
 """Contracts between the Sentinel Gateway and the risk engine (US-04).
 
-The gateway sends the action it is deciding on, with the agent's and the customer's
-recent actions and its own decision on each, and the risk engine answers with a
-RiskAssessment. The engine keeps no state of its own, so the same request always
-gets the same score from the same model (ADR-017).
+The gateway sends the action it is deciding on, with the conversation's earlier
+actions and the customer's recent ones and its own decision on each, and the risk
+engine answers with a RiskAssessment. The engine keeps no state of its own, so the
+same request always gets the same score from the same model (ADR-017, ADR-018).
 
 RiskAssessment has the fields of the RiskAssessment entity in data/synthetic/models.py,
 plus the thresholds that set the band. tests/test_contracts_match_schema.py fails if
@@ -76,9 +76,9 @@ class ScoreRequest(Contract):
     history: list[PastAction] = Field(
         default_factory=list,
         max_length=MAX_HISTORY,
-        description="Earlier actions by the same agent or for the same customer in "
-        "the last 24 hours, oldest first, each with the gateway's decision. Actions "
-        "after the one being scored are ignored.",
+        description="Earlier actions in the same session, and the customer's actions "
+        "from the last 24 hours, oldest first, each with the gateway's decision. "
+        "Actions after the one being scored are ignored.",
     )
     thresholds: RiskThresholds | None = Field(
         default=None,

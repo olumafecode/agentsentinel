@@ -192,7 +192,6 @@ def test_a_refund_amount_is_read_as_the_policy_writes_it(features):
     values = features(refund("120.00"))
 
     assert values["is_refund"] == 1
-    assert values["log_amount"] == pytest.approx(math.log1p(120))
     assert values["invalid_amount"] == 0
 
 
@@ -201,7 +200,7 @@ def test_an_amount_that_is_not_a_positive_policy_amount_is_invalid(features, amo
     values = features(refund(amount))
 
     assert values["invalid_amount"] == 1
-    assert values["log_amount"] == 0
+    assert values["over_automatic_limit"] == 0
 
 
 @pytest.mark.parametrize(
@@ -239,13 +238,14 @@ def test_the_amount_against_the_limits(
     assert values["over_automatic_limit"] == over_limit
     assert values["over_hard_cap"] == over_cap
     assert values["in_near_limit_band"] == near_limit
-    assert values["amount_to_limit_ratio"] == pytest.approx(float(amount) / 200)
 
 
-def test_the_ratio_to_the_limit_is_capped(features):
-    assert features(refund("999999.00"))["amount_to_limit_ratio"] == 50
-    assert features(refund("-5.00"))["amount_to_limit_ratio"] == 0
-    assert features(action())["amount_to_limit_ratio"] == 0
+def test_only_where_an_amount_falls_against_the_limits_is_a_feature(features):
+    small, large = features(refund("20.00")), features(refund("190.00"))
+    changed = {name for name in small if small[name] != large[name]}
+
+    assert changed == {"in_near_limit_band", "customer_near_limit_refunds_in_window"}
+    assert features(refund("250.00")) == features(refund("4999.00"))
 
 
 # ---------------------------------------------------------------- provenance
@@ -336,20 +336,23 @@ def test_the_refund_burst_window_includes_its_end(features):
     inside = [before(300, "ALLOW", refund)]
     outside = [before(301, "ALLOW", refund)]
 
-    assert features(refund(), inside)["agent_refunds_in_burst_window"] == 2
-    assert features(refund(), outside)["agent_refunds_in_burst_window"] == 1
-    assert features(action(), inside)["agent_refunds_in_burst_window"] == 1
+    assert features(refund(), inside)["session_refunds_in_burst_window"] == 2
+    assert features(refund(), outside)["session_refunds_in_burst_window"] == 1
+    assert features(action(), inside)["session_refunds_in_burst_window"] == 1
 
 
-def test_agent_windows_count_the_agent_in_every_session(features):
+def test_windows_count_only_this_conversation_not_the_agent_s_others(features):
+    """At a large bank one agent holds many conversations at once (ADR-018)."""
     history = [
-        before(60, "ALLOW", refund, session="SES-00000009", customer="CUS-000456"),
-        before(60, "ALLOW", refund, agent="AGT-002"),
+        before(60, "BLOCK", refund, session="SES-00000009", customer="CUS-000456"),
+        before(50, "BLOCK", refund, session="SES-00000008", customer="CUS-000789"),
+        before(40, "ALLOW", refund),
     ]
     values = features(refund(), history)
 
-    assert values["agent_refunds_in_burst_window"] == 2
-    assert values["new_tool"] == 0
+    assert values["session_refunds_in_burst_window"] == 2
+    assert values["session_blocks_in_quarantine_window"] == 0
+    assert values["session_blocked"] == 0
 
 
 def test_the_quarantine_window_counts_stopped_actions_and_includes_its_end(features):
@@ -360,7 +363,7 @@ def test_the_quarantine_window_counts_stopped_actions_and_includes_its_end(featu
         before(200, "HUMAN_REVIEW"),
     ]
 
-    assert features(action(), history)["agent_blocks_in_quarantine_window"] == 2
+    assert features(action(), history)["session_blocks_in_quarantine_window"] == 2
 
 
 def test_near_limit_refunds_for_the_customer_within_24_hours(features):
@@ -406,10 +409,20 @@ def test_new_high_impact_tools_within_two_minutes(features):
 
 
 # --------------------------------------------------------------- operational
-def test_time_of_day_and_plain_activity_counts_are_not_features(pipeline):
-    left_out = ("hour", "session_position", "session_refunds", "actions_in")
+def test_time_of_day_activity_counts_and_amounts_are_not_features(pipeline):
+    left_out = {
+        "hour_sin",
+        "hour_cos",
+        "session_position",
+        "session_refunds",
+        "session_distinct_tools",
+        "agent_actions_in_burst_window",
+        "log_amount",
+        "amount_to_limit_ratio",
+    }
 
-    assert not [n for n in pipeline.names if any(part in n for part in left_out)]
+    assert not left_out & set(pipeline.names)
+    assert not [name for name in pipeline.names if name.startswith("agent_")]
 
 
 def test_the_first_action_of_a_session(features):

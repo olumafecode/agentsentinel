@@ -69,7 +69,10 @@ def test_the_lookup_leaves_a_complete_audit_trail(stack, tool_name, arguments):
         "known_tool": None,
         "bank_policy": None,
         "customer_scope": None,
+        "risk_model": None,
     }
+    assert decided.payload["risk"]["risk_band"] == "low"
+    assert decided.model_version == decided.payload["risk"]["model_version"]
     assert executed.payload["status"] == "succeeded"
     assert all(e.actor == "sentinel-gateway" for e in trail)
     assert [e.created_at for e in trail] == sorted(e.created_at for e in trail)

@@ -14,10 +14,13 @@ from sentinel_gateway.checks import (
     RequestFreshnessCheck,
 )
 from sentinel_gateway.policy import PolicyCheck, PolicyEngine
+from sentinel_gateway.risk import RiskCheck, RiskEngine
 from sentinel_gateway.scope import CustomerScopeCheck, OwnershipLookup
 
 
-def default_checks(*, ownership: OwnershipLookup, policy: PolicyEngine) -> list[Check]:
+def default_checks(
+    *, ownership: OwnershipLookup, policy: PolicyEngine, risk: RiskEngine
+) -> list[Check]:
     """Every check, given the clients the checks need."""
     return [
         # CONTEXT (US-18)
@@ -25,7 +28,11 @@ def default_checks(*, ownership: OwnershipLookup, policy: PolicyEngine) -> list[
         AgentStatusCheck(),
         RequestFreshnessCheck(),
         KnownToolCheck(),
-        # HARD_RULE: bank policy in OPA (US-02a), then customer scope (US-01)
+        # HARD_RULE: bank policy in OPA, velocity limits included (US-02a, US-04.4),
+        # then customer scope (US-01)
         PolicyCheck(policy),
         CustomerScopeCheck(ownership),
+        # RISK: the machine learning score (US-04.4), also after a hard stop, for
+        # the record only
+        RiskCheck(risk),
     ]

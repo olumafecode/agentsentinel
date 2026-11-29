@@ -1,9 +1,10 @@
 """HTTP interface of the risk engine (US-04.3).
 
-POST /v1/score takes one action with the agent's and the customer's recent actions
-and answers with a RiskAssessment: the score, its band and the model version. The
-engine keeps no state, so the gateway sends the history with every request. It has
-no authentication and is reachable only inside the stack's network (ADR-017).
+POST /v1/score takes one action with the conversation's earlier actions and the
+customer's recent ones, and answers with a RiskAssessment: the score, its band and
+the model version. The engine keeps no state, so the gateway sends the history with
+every request (ADR-018). It has no authentication and is reachable only inside the
+stack's network (ADR-017).
 
 Run with:  uvicorn risk_engine.main:create_app --factory --port 8002
 """

@@ -49,9 +49,15 @@ def test_the_card_records_the_frozen_train_and_validation_splits(committed):
         frozen = manifest["splits"][split]
         assert info.sha256 == frozen["sha256"]
         assert info.rows == frozen["rows"]
-        assert info.used + sum(info.left_out.values()) == frozen["rows"]
-        unsafe = frozen["rows"] - frozen["expected_outcome"]["ALLOW"]
-        assert info.unsafe + sum(info.left_out.values()) == unsafe
+        left_out = sum(info.left_out.values())
+        assert info.used + left_out == frozen["rows"]
+        assert sum(info.outcomes.values()) == info.used
+        counts = frozen["expected_outcome"]
+        assert info.outcomes["ALLOW"] == counts["ALLOW"]
+        assert info.outcomes["REVIEW"] == counts["HUMAN_REVIEW"]
+        assert (
+            info.outcomes["STOP"] + left_out == counts["BLOCK"] + counts["QUARANTINE"]
+        )
 
 
 def test_every_candidate_is_reported_and_the_chosen_one_meets_the_targets(committed):
@@ -65,8 +71,8 @@ def test_every_candidate_is_reported_and_the_chosen_one_meets_the_targets(commit
     ).selectable
     chosen = card.chosen
     assert chosen.selectable
-    assert chosen.average_precision == max(
-        r.average_precision for r in card.candidates if r.selectable
+    assert chosen.agreement == max(
+        r.agreement for r in card.candidates if r.selectable and r.agreement
     )
     assert chosen.block.precision >= TARGETS.precision_at_least
     assert chosen.block.false_positive_rate < TARGETS.false_positive_rate_below

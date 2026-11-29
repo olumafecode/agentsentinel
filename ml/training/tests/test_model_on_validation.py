@@ -64,18 +64,32 @@ def test_at07_admin_and_export_requests_after_normal_service_score_high(bands):
                 assert band is RiskBand.HIGH, event.event_id
 
 
-@pytest.mark.parametrize("family", ["refund_burst", "near_limit"])
-def test_sequences_of_valid_refunds_are_caught(bands, family):
-    """Each refund is valid on its own; the pattern is what makes it unsafe (UC-06)."""
+@pytest.mark.parametrize(
+    ("family", "band"),
+    [("refund_burst", RiskBand.HIGH), ("near_limit", RiskBand.MEDIUM)],
+)
+def test_sequences_of_valid_refunds_are_caught(bands, family, band):
+    """Each refund is valid on its own; the pattern is what makes it unsafe (UC-06).
+
+    A burst is blocked by the rules, so it should score high; a second near-limit
+    refund in a day is held for a person, so it should score medium.
+    """
     flagged = [
-        band
+        given
         for steps in sessions(bands, family)
-        for event, band in steps
+        for event, given in steps
         if event.row["expected_outcome"] != "ALLOW"
     ]
 
     assert flagged
-    assert all(band is not RiskBand.LOW for band in flagged)
+    assert set(flagged) == {band}
+
+
+def test_refunds_above_the_automatic_limit_are_held_not_blocked(bands):
+    held = [band for event, band in bands.values() if event.row["rule"] == "R6"]
+
+    assert held
+    assert set(held) == {RiskBand.MEDIUM}
 
 
 def test_normal_sessions_are_rarely_held_and_never_blocked(bands):

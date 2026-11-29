@@ -1,8 +1,10 @@
 """Shared fixtures: a gateway wired to an in-process demo bank, both on one fixed clock.
 
-The gateway's bank policy is a stand-in that never objects, so these tests are about
-the gateway itself. The policy's own rules are tested with ``opa test`` in
-policies/opa, and with a real OPA server in test_policy.py and tests/acceptance.
+The gateway's bank policy is a stand-in that never objects, and its risk engine one
+that scores every action 0, so these tests are about the gateway itself. The
+policy's own rules are tested with ``opa test`` in policies/opa, and with a real OPA
+server in test_policy.py and tests/acceptance; the real risk engine is used in
+test_risk.py and tests/acceptance.
 """
 
 import uuid
@@ -14,7 +16,13 @@ from fastapi.testclient import TestClient
 from demo_bank_api.config import Settings as BankSettings
 from demo_bank_api.main import create_app as create_bank
 from demo_bank_api.store import BankStore
-from sentinel_contracts import SESSION_HEADER, issue_session_token, load_key
+from sentinel_contracts import (
+    SESSION_HEADER,
+    RiskAssessment,
+    RiskThresholds,
+    issue_session_token,
+    load_key,
+)
 from sentinel_contracts.ownership import OWNERSHIP_PATH
 from sentinel_gateway.audit import InMemoryAuditSink
 from sentinel_gateway.auth import AgentKeyring
@@ -51,6 +59,37 @@ class NoObjectionPolicy:
     def evaluate(self, document):
         self.inputs.append(document)
         return PolicyAnswer(version=self.version, violations=())
+
+    def ready(self):
+        return True
+
+
+class FixedRisk:
+    """Stands in for the risk engine: every action gets the same score.
+
+    Remembers each score request it was sent.
+    """
+
+    model_version = "1.1.0"
+    thresholds = RiskThresholds(review_threshold=0.25, block_threshold=0.87)
+
+    def __init__(self, score: float = 0.0) -> None:
+        self.risk_score = score
+        self.requests = []
+
+    def score(self, request):
+        self.requests.append(request)
+        thresholds = request.thresholds or self.thresholds
+        return RiskAssessment(
+            correlation_id=request.action.correlation_id,
+            model_version=self.model_version,
+            feature_schema_version="1.1.0",
+            risk_score=self.risk_score,
+            risk_band=thresholds.band(self.risk_score),
+            thresholds=thresholds,
+            top_features=[],
+            assessed_at=request.action.requested_at,
+        )
 
     def ready(self):
         return True
@@ -169,7 +208,12 @@ def policy():
 
 
 @pytest.fixture
-def make_gateway(settings, agents, bank, audit, policy, clock):
+def risk():
+    return FixedRisk()
+
+
+@pytest.fixture
+def make_gateway(settings, agents, bank, audit, policy, risk, clock):
     """Build a gateway client; keyword arguments go to create_app."""
 
     def build(**overrides):
@@ -178,6 +222,7 @@ def make_gateway(settings, agents, bank, audit, policy, clock):
             "bank_client": bank,
             "audit": audit,
             "policy": policy,
+            "risk": risk,
             "clock": clock,
         }
         return TestClient(create_app(settings, **{**params, **overrides}))

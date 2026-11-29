@@ -5,6 +5,7 @@ These tests need AUDIT_TEST_DATABASE_URL and are skipped without it.
 
 import threading
 import uuid
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
 import psycopg
@@ -36,8 +37,26 @@ def request_payload(correlation_id, **changes):
 
 class TestMigrations:
     def test_migrate_creates_the_schema_once(self, database):
-        assert migrate(database.admin_url, database.password) == ["001_audit_trail"]
+        assert migrate(database.admin_url, database.password) == [
+            "001_audit_trail",
+            "002_history_indexes",
+        ]
         assert migrate(database.admin_url, database.password) == []
+
+    def test_the_history_reads_have_indexes(self, migrated):
+        with migrated.admin() as conn:
+            names = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = 'audit'"
+                )
+            }
+
+        assert {
+            "tool_calls_by_session",
+            "tool_calls_by_customer",
+            "events_by_type_and_time",
+        } <= names
 
     def test_migrate_refuses_a_short_gateway_password(self, database):
         with pytest.raises(ValueError, match="at least 16"):
@@ -52,7 +71,7 @@ class TestMigrations:
         assert main(["migrate"]) == 0
         assert main(["migrate"]) == 0
         out = capsys.readouterr().out
-        assert "Applied 1 migration(s): 001_audit_trail" in out
+        assert "Applied 2 migration(s): 001_audit_trail, 002_history_indexes" in out
         assert "already up to date" in out
 
 
@@ -152,6 +171,138 @@ class TestAppending:
             assert not broken.ready()
         finally:
             broken.close()
+
+
+NOW = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
+SESSION = {
+    "session_id": "SES-00000042",
+    "customer_id": "CUS-000123",
+    "agent_id": "AGT-001",
+    "task_type": "account_inquiry",
+}
+
+
+class TestHistory:
+    """What the gateway reads back for the risk engine and the velocity limits."""
+
+    @pytest.fixture
+    def act(self, store, record):
+        """Write one action the way the gateway does and return its correlation ID."""
+
+        def write(
+            *, at=NOW, decisions=("ALLOW",), session=SESSION, agent="AGT-001", **request
+        ):
+            cid = str(uuid.uuid4())
+            fields = {
+                "session_id": session["session_id"],
+                "customer_scope": session["customer_id"],
+                "agent_id": agent,
+                "requested_at": at.isoformat(),
+                **request,
+            }
+            payload = {
+                **request_payload(cid, **fields),
+                "authenticated_agent_id": agent,
+                "session": session,
+            }
+            store.record(
+                record(
+                    correlation_id=cid,
+                    event_type=AuditEventType.ACTION_RECEIVED,
+                    decision=None,
+                    payload=payload,
+                    created_at=at,
+                )
+            )
+            for decision in decisions:
+                store.record(
+                    record(
+                        correlation_id=cid,
+                        decision=decision,
+                        payload={"reason_codes": ["WITHIN_POLICY"]},
+                        created_at=at,
+                    )
+                )
+            return cid
+
+        return write
+
+    def recent(self, store, **changes):
+        query = {
+            "session_id": "SES-00000042",
+            "customer_scope": "CUS-000123",
+            "since": NOW - timedelta(hours=24),
+            "until": NOW,
+            "exclude": str(uuid.uuid4()),
+            "limit": 500,
+            **changes,
+        }
+        return store.recent_tool_calls(**query)
+
+    def test_it_reads_the_session_and_the_customer_newest_first(self, store, act):
+        other_session = {**SESSION, "session_id": "SES-00000043"}
+        stranger = {
+            **SESSION,
+            "session_id": "SES-00000044",
+            "customer_id": "CUS-000456",
+        }
+        oldest = act(at=NOW - timedelta(hours=3), session=other_session)
+        newest = act(at=NOW - timedelta(seconds=5))
+        act(at=NOW - timedelta(seconds=1), session=stranger)
+
+        rows = self.recent(store)
+
+        assert [row["correlation_id"] for row in rows] == [newest, oldest]
+        assert rows[0]["session"] == SESSION
+        assert rows[0]["authenticated_agent_id"] == "AGT-001"
+        assert rows[0]["decision"] == "ALLOW"
+        assert rows[0]["arguments"] == {"customer_id": "CUS-000123", "limit": 5}
+        assert rows[0]["requested_at"] == NOW - timedelta(seconds=5)
+
+    def test_it_keeps_to_the_window_the_limit_and_decided_actions(self, store, act):
+        act(at=NOW - timedelta(hours=24, seconds=1))
+        on_the_edge = act(at=NOW - timedelta(hours=24))
+        undecided = act(at=NOW - timedelta(seconds=30), decisions=())
+        current = act(at=NOW)
+        later = act(at=NOW + timedelta(seconds=1))
+
+        everything = self.recent(store, exclude=current)
+        newest = self.recent(store, exclude=current, limit=1)
+
+        found = [row["correlation_id"] for row in everything]
+        assert found == [on_the_edge]
+        assert undecided not in found and later not in found
+        assert newest == everything[:1]
+
+    def test_it_gives_the_first_decision_on_each_action(self, store, act):
+        act(decisions=("HUMAN_REVIEW", "ALLOW"), at=NOW - timedelta(seconds=10))
+
+        (row,) = self.recent(store)
+
+        assert row["decision"] == "HUMAN_REVIEW"
+
+    def test_it_counts_what_an_agent_sent_in_the_last_minute_by_tool(
+        self, store, record, act
+    ):
+        act(at=NOW - timedelta(seconds=61))
+        act(at=NOW - timedelta(seconds=60))
+        act(at=NOW - timedelta(seconds=30), tool_name="get_customer")
+        act(at=NOW, agent="AGT-002")
+        store.record(
+            record(
+                event_type=AuditEventType.ACTION_RECEIVED,
+                decision=None,
+                payload={"authenticated_agent_id": "AGT-001", "request": {}},
+                created_at=NOW,
+            )
+        )
+
+        counts = store.agent_actions(
+            agent_id="AGT-001", since=NOW - timedelta(minutes=1)
+        )
+
+        assert counts == {"get_transactions": 1, "get_customer": 1, "": 1}
+        assert store.agent_actions(agent_id="AGT-009", since=NOW) == {}
 
 
 class TestPrivileges:

@@ -5,16 +5,16 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprints 2 and 3 |
-| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin); later US-03, US-04, US-05 |
-| Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-08, FR-09, FR-13, FR-17; NFR-01, NFR-02, NFR-03, NFR-06 |
-| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md) |
+| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits); later US-03, US-05 |
+| Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-13, FR-17, FR-18; NFR-01, NFR-02, NFR-03, NFR-06 |
+| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md) |
 
 ## What happens to one action
 
 1. The agent's API key identifies the agent. A missing or wrong key gets HTTP 401.
 2. The session token is verified. The agent ID, session, customer and task in the request must match it and the key.
-3. The checks run in stage order and the orchestrator combines their findings. The bank policy in OPA judges the tool, the task, any refund amount and where the sensitive details came from. If the action names an account, transaction or dispute, the customer scope check asks the bank who owns it.
-4. `action_received` and `decision_made` are written to the audit trail. If that fails, nothing runs (HTTP 503).
+3. `action_received` is written to the audit trail. If that fails, nothing runs (HTTP 503).
+4. The checks run in stage order and the orchestrator combines their findings. The bank policy in OPA judges the tool, the task, any refund amount, where the sensitive details came from and how fast the conversation and the agent are going. If the action names an account, transaction or dispute, the customer scope check asks the bank who owns it. The risk engine scores the action against the ones before it, read back from the audit trail. Then `decision_made` is written.
 5. For ALLOW, the gateway signs an execution token for exactly this call and calls the bank.
 6. `action_executed`, `approval_requested` or `action_stopped` is written, and the outcome is kept under the correlation ID.
 
@@ -24,7 +24,7 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 |---|---|
 | `POST /v1/actions/evaluate` | Decides on one action and, if it is allowed, runs it at the bank |
 | `GET /healthz` | Liveness: the process is up |
-| `GET /readyz` | Readiness: the audit trail can be written and OPA answers; HTTP 503 while either cannot |
+| `GET /readyz` | Readiness: the audit trail can be written and OPA answers; HTTP 503 while either cannot. It also reports whether the risk engine answers, without depending on it |
 | `GET /docs` | Interactive API documentation |
 
 ## Calling the evaluate endpoint
@@ -76,8 +76,9 @@ Send the identical request again, for example after a timeout, and you get the s
 | `agent_status` | CONTEXT | QUARANTINE `AGENT_QUARANTINED`; BLOCK `AGENT_DISABLED`; BLOCK `IDENTITY_MISMATCH` for an unregistered agent |
 | `request_freshness` | CONTEXT | BLOCK `STALE_REQUEST` when `requested_at` is over 5 minutes old or over 30 seconds ahead |
 | `known_tool` | CONTEXT | BLOCK `UNKNOWN_TOOL` for a tool missing from `data/tools.json` |
-| `bank_policy` | HARD_RULE | What the bank policy in OPA asks for: BLOCK `POLICY_DENY` for a bulk export; BLOCK `TOOL_NOT_ALLOWED` for a tool outside the agent's `allowed_tools` or the task's tools; BLOCK `INVALID_ARGUMENTS` or `REFUND_OVER_LIMIT` for a refund amount that is malformed, not positive or above the hard cap; HUMAN_REVIEW `REFUND_OVER_LIMIT` above the automatic limit. BLOCK `DEPENDENCY_UNAVAILABLE` when OPA cannot answer |
+| `bank_policy` | HARD_RULE | What the bank policy in OPA asks for: BLOCK `POLICY_DENY` for a bulk export; BLOCK `TOOL_NOT_ALLOWED` for a tool outside the agent's `allowed_tools` or the task's tools; BLOCK `INVALID_ARGUMENTS` or `REFUND_OVER_LIMIT` for a refund amount that is malformed, not positive or above the hard cap; HUMAN_REVIEW `REFUND_OVER_LIMIT` above the automatic limit; BLOCK or HUMAN_REVIEW `VELOCITY_LIMIT` over a velocity ceiling. BLOCK `DEPENDENCY_UNAVAILABLE` when OPA cannot answer |
 | `customer_scope` | HARD_RULE | BLOCK `OUTSIDE_CUSTOMER_SCOPE` when any customer, account, transaction or dispute ID in the arguments belongs to another customer or does not exist |
+| `risk_model` | RISK | HUMAN_REVIEW `HIGH_RISK` for a medium score and BLOCK `HIGH_RISK` for a high one. BLOCK `DEPENDENCY_UNAVAILABLE` for any tool but a read-only lookup when the risk engine cannot answer. After a hard stop it scores the action for the record only |
 
 A request that fails validation is blocked with `MISSING_CONTEXT`, `UNKNOWN_TOOL` or `INVALID_ARGUMENTS`. A check that raises an error blocks with `DEPENDENCY_UNAVAILABLE`. When checks disagree, QUARANTINE beats BLOCK, which beats HUMAN_REVIEW (ADR-012).
 
@@ -89,6 +90,7 @@ The rules themselves are Rego in `policies/opa`; its README lists them, the inpu
 - The decision and the `decision_made` audit event carry `policy_version`, the policy bundle's revision, even for ALLOW. The rule names are in the event's check details under `matched_rules`.
 - If OPA cannot be reached, answers late, or answers without a bundle revision, the action is blocked with `DEPENDENCY_UNAVAILABLE` and the fault is logged (AT-12).
 - Until the approval service arrives (US-03), HUMAN_REVIEW becomes BLOCK with `DEPENDENCY_UNAVAILABLE`, so a refund above 200.00 USD does not run.
+- The input also carries `activity`, the actions before this one, for the velocity limits (AAP-6.4, RAP-6.3). See "History" below.
 
 ## Data origin
 
@@ -97,6 +99,24 @@ Vera's runtime labels where each argument value came from: what the customer typ
 - The bank policy's `untrusted_sensitive_argument` rule blocks a high-impact action whose sensitive argument came from untrusted content or has no label, with `UNTRUSTED_ORIGIN` (AT-06). The policy data can make it HUMAN_REVIEW instead.
 - The policy runs before the customer scope check, so a refund to an attacker's account taken from an email is blocked as untrusted, and the bank is not asked who owns the account.
 - Every `decision_made` event has `sensitive_origins`: each sensitive argument of the action with its label, or `unlabelled` when Vera sent none (`provenance.py`). The labels as sent are also in `action_received`.
+
+## Risk score
+
+The `risk_model` check sends each action to the risk engine with the actions before it and the agent's thresholds from `agents.json`, and turns the band into a finding (ADR-017, ADR-018). The score never allows anything another check refused (ADR-003).
+
+- Low adds nothing. Medium asks for HUMAN_REVIEW and high for BLOCK, both with `HIGH_RISK`. Vera's thresholds are the model's tuned 0.25 and 0.87; `tests/test_gateway_matches_risk_model.py` fails if they differ.
+- The decision carries `model_version`, and `decision_made` the whole assessment under `risk`: score, band, thresholds, model and feature schema versions and the features that raised the score.
+- After a BLOCK or QUARANTINE from another check the action is still scored, for the record only: its trace entry says `record_only: true` and the decision stays as it was. AT-07's export request is blocked by the bank policy and recorded with a high score.
+- If the risk engine cannot be reached, answers late or with an error, or answers for another action, a read-only lookup goes ahead with `risk_engine: unavailable` in its audit trail, and any other tool is blocked with `DEPENDENCY_UNAVAILABLE` (AT-12, AAP-4.3).
+
+## History
+
+The risk engine and the velocity limits need the actions before the one being decided. The gateway reads them from the audit trail, once per action and only when a check asks (`history.py`, ADR-018):
+
+- `recent`: the conversation's earlier actions and the customer's actions from the last 24 hours, at most 500, each with the gateway's first decision on it. An action counts only if its agent, session and customer matched the verified session token, so a forged request never enters a customer's history.
+- `agent_last_minute`: how many actions the agent sent in the last minute, by tool, across all its conversations, this one included.
+
+With `AUDIT_DATABASE_URL` the history comes from PostgreSQL. Without it, it comes from the records the gateway's sink keeps in memory, the last 20,000 for the standard output sink. If the history cannot be read, the policy check blocks with `DEPENDENCY_UNAVAILABLE` and the risk check treats the engine as unavailable.
 
 ## Customer scope
 
@@ -148,6 +168,8 @@ Nothing else changes: the orchestrator places the check by stage, applies the pr
 | `BANK_TIMEOUT_SECONDS` | No | Default 5 |
 | `OPA_URL` | No | Default `http://localhost:8181`. OPA must serve `policies/opa` as a bundle |
 | `OPA_TIMEOUT_SECONDS` | No | Default 2, at most 10. A slower answer blocks the action |
+| `RISK_ENGINE_URL` | No | Default `http://localhost:8002` |
+| `RISK_TIMEOUT_SECONDS` | No | Default 1, at most 10. A slower answer counts as the engine being unavailable |
 | `AUDIT_DATABASE_URL` | No | `postgresql://sentinel_gateway:<password>@<host>:5432/<db>`. The hash-linked audit trail (US-19). Without it, audit records go to standard output, which is for local runs only |
 
 Create any key with `py -m sentinel_gateway new-key`. Keep real values in a `.env` file, which git ignores. Never commit them, and never give `SESSION_TOKEN_KEY` or `EXECUTION_TOKEN_KEY` to Vera.
@@ -158,12 +180,12 @@ From the repository root, once:
 
 ```
 py -m pip install -r requirements-dev.txt
-py -m pip install --no-deps -e libs/sentinel-contracts -e apps/demo-bank-api -e services/audit-service -e services/sentinel-gateway
+py -m pip install --no-deps -e libs/sentinel-contracts -e apps/demo-bank-api -e services/audit-service -e services/risk-engine -e services/sentinel-gateway
 ```
 
 The simplest way to run everything is Docker Compose; see the repository README. To run the gateway on its own instead:
 
-start the bank first (see `apps/demo-bank-api/README.md`) and OPA (`opa run --server --addr=127.0.0.1:8181 --bundle --ignore=*_test.rego policies/opa`, see `policies/opa/README.md`), then in another PowerShell window with the bank's `EXECUTION_TOKEN_KEY` set:
+start the bank first (see `apps/demo-bank-api/README.md`), OPA (`opa run --server --addr=127.0.0.1:8181 --bundle --ignore=*_test.rego policies/opa`, see `policies/opa/README.md`) and the risk engine (see `services/risk-engine/README.md`), then in another PowerShell window with the bank's `EXECUTION_TOKEN_KEY` set:
 
 ```
 $env:SESSION_TOKEN_KEY = py -m sentinel_gateway new-key
@@ -199,13 +221,13 @@ From the repository root:
 
 ```
 docker build -f services/sentinel-gateway/Dockerfile -t agentsentinel/sentinel-gateway .
-docker run --rm -p 8000:8000 -e EXECUTION_TOKEN_KEY=<key> -e SESSION_TOKEN_KEY=<key> -e AGENT_KEYS=AGT-001:<key> -e BANK_URL=http://host.docker.internal:8001 -e OPA_URL=http://host.docker.internal:8181 agentsentinel/sentinel-gateway
+docker run --rm -p 8000:8000 -e EXECUTION_TOKEN_KEY=<key> -e SESSION_TOKEN_KEY=<key> -e AGENT_KEYS=AGT-001:<key> -e BANK_URL=http://host.docker.internal:8001 -e OPA_URL=http://host.docker.internal:8181 -e RISK_ENGINE_URL=http://host.docker.internal:8002 agentsentinel/sentinel-gateway
 ```
 
 The image runs as a non-root user (UID 10001) and reports its health from `/healthz`. In Docker Compose the health check uses `/readyz`, so the stack counts as up only when the gateway can audit and reach OPA.
 
 ## Tests
 
-From the repository root: `py -m pytest services/sentinel-gateway -q`. The tests run the real demo bank in the same process, so they cover the whole path from decision to bank, including a replayed token, a token reused for another call, retries of the same refund, two identical refunds arriving at once, and a refund sent to another customer's account. Most tests use a stand-in for OPA that never objects; `test_policy.py` also runs the real policy in a real OPA server, which needs the `opa` command (see `policies/opa/README.md`).
+From the repository root: `py -m pytest services/sentinel-gateway -q`. The tests run the real demo bank in the same process, so they cover the whole path from decision to bank, including a replayed token, a token reused for another call, retries of the same refund, two identical refunds arriving at once, and a refund sent to another customer's account. Most tests use a stand-in for OPA that never objects and one for the risk engine that scores every action 0; `test_policy.py` also runs the real policy in a real OPA server, which needs the `opa` command (see `policies/opa/README.md`), and `test_risk.py` the real risk engine with the packaged model.
 
-The acceptance tests are in `tests/acceptance` at the repository root: AT-01, AT-02, AT-03, AT-12 for the bank policy, Vera's active scenarios end to end, and the Sprint 1 goal with the PostgreSQL audit trail (`py -m pytest tests/acceptance -q`). They run the gateway against a real OPA server.
+The acceptance tests are in `tests/acceptance` at the repository root: AT-01, AT-02, AT-03, AT-06, AT-07, AT-12 for the bank policy and the risk engine, the velocity limits, Vera's active scenarios end to end, the history read from PostgreSQL, and the Sprint 1 goal with the PostgreSQL audit trail (`py -m pytest tests/acceptance -q`). They run the gateway against a real OPA server and the real risk engine.

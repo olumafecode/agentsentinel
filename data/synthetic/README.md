@@ -104,8 +104,8 @@ An AI agent registered with AgentSentinel, with the tools it may propose and its
 | `role` | text, up to 40 characters | Role that policy uses, for example customer_service | `customer_service` |
 | `allowed_tools` | list of tool name in snake_case | Tools this agent may ever propose | `["get_customer", "get_accounts", "get_transactions", "update_add...` |
 | `status` | one of `active`, `disabled`, `quarantined` | active, disabled or quarantined | `active` |
-| `review_threshold` | number from 0 to 1 | Risk score at or above this goes to human review | `0.6` |
-| `block_threshold` | number from 0 to 1 | Risk score at or above this is blocked | `0.85` |
+| `review_threshold` | number from 0 to 1 | Risk score at or above this goes to human review | `0.25` |
+| `block_threshold` | number from 0 to 1 | Risk score at or above this is blocked | `0.87` |
 | `created_at` | date and time with time zone (UTC) | When the agent was registered (UTC) | `2026-01-05T08:00:00Z` |
 
 ### ToolDefinition

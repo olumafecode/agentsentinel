@@ -3,9 +3,10 @@
 Both services are built from environment settings, the way they start in Docker, and
 the tests reach them only over HTTP. The gateway asks a real OPA server with the
 bank's policies (``opa_url`` in the repository's conftest.py), so these tests need
-the opa command. The bank records every request it receives, so a test can prove
-that a blocked action never reached it. Audit records are kept in memory, or in a
-fresh PostgreSQL database when a test asks for ``audit_database``.
+the opa command, and the real risk engine with the packaged model. The bank records
+every request it receives, so a test can prove that a blocked action never reached
+it. Audit records are kept in memory, or in a fresh PostgreSQL database when a test
+asks for ``audit_database``.
 """
 
 import os
@@ -25,6 +26,7 @@ from banking_agent.gateway import GatewayClient
 from banking_agent.identity import IdentityStandIn
 from demo_bank_api.config import Settings as BankSettings
 from demo_bank_api.main import create_app as create_bank
+from risk_engine.main import create_app as create_risk_engine
 from sentinel_audit.migrate import GATEWAY_ROLE, migrate
 from sentinel_contracts import SESSION_HEADER, issue_session_token, load_key
 from sentinel_gateway.audit import InMemoryAuditSink
@@ -33,6 +35,7 @@ from sentinel_gateway.main import create_app as create_gateway
 
 CUSTOMER_A = "CUS-000123"
 CUSTOMER_B = "CUS-000456"
+RISK_ENGINE_URL = "http://risk-engine:8002"
 
 
 @dataclass
@@ -51,6 +54,18 @@ class Stack:
         )
         return Vera(client, agent_id="AGT-001"), IdentityStandIn(self.session_key)
 
+    def sign_in(self, *, customer=CUSTOMER_A, task="account_inquiry"):
+        """A new session for ``customer``: its ID and its signed token."""
+        session_id = f"SES-{secrets.randbelow(10**8):08d}"
+        token = issue_session_token(
+            key=self.session_key,
+            session_id=session_id,
+            customer_id=customer,
+            agent_id="AGT-001",
+            task_type=task,
+        )
+        return session_id, token
+
     def propose(
         self,
         tool_name,
@@ -60,17 +75,12 @@ class Stack:
         task="account_inquiry",
         customer_scope=None,
         provenance=None,
+        session=None,
     ):
-        """Send one action from Vera in a session signed in as ``customer``. Unless
-        ``provenance`` says otherwise, the customer typed every argument."""
-        session_id = f"SES-{secrets.randbelow(10**8):08d}"
-        session = issue_session_token(
-            key=self.session_key,
-            session_id=session_id,
-            customer_id=customer,
-            agent_id="AGT-001",
-            task_type=task,
-        )
+        """Send one action from Vera, in ``session`` from sign_in or else in a new
+        session signed in as ``customer``. Unless ``provenance`` says otherwise, the
+        customer typed every argument."""
+        session_id, token = session or self.sign_in(customer=customer, task=task)
         body = {
             "correlation_id": str(uuid.uuid4()),
             "session_id": session_id,
@@ -91,18 +101,25 @@ class Stack:
             json=body,
             headers={
                 "Authorization": f"Bearer {self.agent_key}",
-                SESSION_HEADER: session,
+                SESSION_HEADER: token,
             },
         )
 
 
+@pytest.fixture(scope="session")
+def risk_engine():
+    """The risk engine with the packaged model, reached in process."""
+    return TestClient(create_risk_engine())
+
+
 @pytest.fixture
-def make_stack(request):
+def make_stack(request, risk_engine):
     """Build a stack. Pass ``audit`` to use another sink, such as the PostgreSQL store,
-    and ``opa_url`` to point the gateway at another OPA, such as one that is down.
+    ``opa_url`` to point the gateway at another OPA, such as one that is down, and
+    ``risk_url`` to point it at another risk engine in the same way.
     """
 
-    def build(audit=None, opa_url=None):
+    def build(audit=None, opa_url=None, risk_url=None):
         if opa_url is None:
             opa_url = request.getfixturevalue("opa_url")
         execution_key = secrets.token_urlsafe(48)
@@ -124,10 +141,17 @@ def make_stack(request):
                 "BANK_URL": "http://demo-bank:8001",
                 "OPA_URL": opa_url,
                 "OPA_TIMEOUT_SECONDS": "1",
+                "RISK_ENGINE_URL": risk_url or RISK_ENGINE_URL,
+                "RISK_TIMEOUT_SECONDS": "1",
             }
         )
         gateway = TestClient(
-            create_gateway(gateway_settings, bank_client=bank, audit=audit)
+            create_gateway(
+                gateway_settings,
+                bank_client=bank,
+                audit=audit,
+                risk_client=None if risk_url else risk_engine,
+            )
         )
         return Stack(
             gateway=gateway,

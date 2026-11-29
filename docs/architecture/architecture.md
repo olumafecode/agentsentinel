@@ -56,7 +56,7 @@ flowchart TB
     audit -.-> otel
 ```
 
-Service boundaries exist only where security, scaling, testing or ownership differ. The proposal's diagram also shows a Redis cache or queue; it is optional and will be added only if velocity counters or asynchronous explanation need it.
+Service boundaries exist only where security, scaling, testing or ownership differ. The proposal's diagram also shows a Redis cache or queue; it is optional and will be added only if asynchronous explanation needs it. The velocity limits and the risk engine's history are read from the audit trail instead (ADR-018).
 
 ## 4. Components
 

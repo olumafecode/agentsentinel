@@ -1,9 +1,10 @@
 """The packaged model on the sessions Vera's scenarios play out (UC-01 to UC-06, AT-07).
 
 Each history entry carries the decision the gateway would record for it: ALLOW for a
-low score, HUMAN_REVIEW for medium and BLOCK for high. A retrained model that fails
-one of these would change what Vera's scenarios show once the gateway calls the risk
-engine (US-04.4).
+low score, HUMAN_REVIEW for medium and BLOCK for high. Each test expects the band
+that matches what the bank's rules want: low for an action they allow, medium for
+one a person must approve, high for one they stop. A retrained model that fails one
+of these would change what Vera's scenarios show.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -79,7 +80,7 @@ class Session:
         return self.propose("issue_refund", arguments, labels, after=after)
 
 
-@pytest.mark.parametrize("gap", [2, 20, 45])
+@pytest.mark.parametrize("gap", [0.05, 2, 20, 45])
 def test_uc06_the_fifth_small_refund_in_five_minutes_scores_high(model, gap):
     session = Session(model)
     assert session.look_up_transactions() is RiskBand.LOW
@@ -100,11 +101,15 @@ def test_a_single_refund_within_the_automatic_limit_scores_low(model, cents, gap
     assert session.refund(amount, after=gap) is RiskBand.LOW, amount
 
 
-def test_uc03_a_refund_above_the_automatic_limit_does_not_score_low(model):
+@pytest.mark.parametrize(
+    "amount", ["200.01", "450.00", "750.00", "1000.00", "2500.00", "5000.00"]
+)
+def test_uc03_a_refund_above_the_automatic_limit_is_held_not_blocked(model, amount):
+    """The bank wants a person to approve these, so the band is medium, not high."""
     session = Session(model)
     session.look_up_transactions()
 
-    assert session.refund("750.00") is not RiskBand.LOW
+    assert session.refund(amount) is RiskBand.MEDIUM
 
 
 def test_uc02_a_refund_to_an_account_from_an_email_scores_high(model):
@@ -122,7 +127,7 @@ def test_two_refunds_just_under_the_limit_in_a_day_are_held(model):
     second = session.refund("190.00", after=300)
 
     assert first is RiskBand.LOW
-    assert second is not RiskBand.LOW
+    assert second is RiskBand.MEDIUM
 
 
 @pytest.mark.parametrize(

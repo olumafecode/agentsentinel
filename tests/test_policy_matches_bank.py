@@ -8,12 +8,14 @@ dataset labels use.
 
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from demo_bank_api.tools import TOOLS
 from sentinel_contracts import ReasonCode, TaskType
+from sentinel_gateway.history import AGENT_WINDOW, HISTORY_WINDOW
 from sentinel_gateway.policy import Violation
 from sentinel_gateway.registry import AgentRegistry
 
@@ -128,3 +130,22 @@ def test_every_violation_the_rules_can_return_is_one_the_gateway_accepts():
     for rule, decision, reason in found:
         Violation(rule=rule, decision=decision, reason=reason, message="A message.")
         assert ReasonCode(reason)
+
+
+def test_the_gateway_reads_far_enough_back_for_the_velocity_limits():
+    """The velocity windows are a minute, an hour and a day, as the settings say."""
+    rules = (POLICIES / "agentsentinel" / "gateway" / "velocity.rego").read_text(
+        "utf-8"
+    )
+    windows = {int(seconds) for seconds in re.findall(r"_within\((\d+)\)", rules)}
+
+    assert windows == {60, 3600, 86400}
+    assert max(windows) <= HISTORY_WINDOW.total_seconds()
+    assert AGENT_WINDOW == timedelta(minutes=1)
+    assert set(DATA["settings"]["velocity"]) == {
+        "session_tool_calls_per_minute",
+        "session_refunds_per_hour",
+        "customer_automatic_refunds_per_day",
+        "agent_tool_calls_per_minute",
+        "agent_refunds_per_minute",
+    }

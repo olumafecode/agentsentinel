@@ -5,10 +5,11 @@ are the stronger comparators. Isolation Forest learns only what normal actions l
 like, without labels; it is trained as a check on how far that alone gets, and is
 never chosen.
 
-Every candidate gives a score from 0 to 1. For the classifiers it is the predicted
-probability that the action is unsafe. For Isolation Forest it is the share of the
-normal training actions that look less unusual, so its thresholds can be tuned the
-same way.
+Every candidate gives a score from 0 to 1. The classifiers learn the three outcome
+classes (allowed, held, stopped), and their score is the expected severity, as the
+service computes it (risk_engine.outcomes). For Isolation Forest it is the share of
+the normal training actions that look less unusual, so its thresholds can be tuned
+the same way.
 """
 
 from collections.abc import Callable, Mapping
@@ -23,44 +24,58 @@ from sklearn.ensemble import (
     RandomForestClassifier,
 )
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import log_loss
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from data.synthetic.dataset import SEED
+from risk_engine.outcomes import Outcome, expected_severity
+
+PROBABILITY_FLOOR = 1e-15
 
 
 class Scorer(Protocol):
     estimator: Any
     """The scikit-learn model that is saved if this candidate is chosen."""
 
-    def fit(self, features: np.ndarray, unsafe: np.ndarray) -> "Scorer": ...
+    def fit(self, features: np.ndarray, outcome: np.ndarray) -> "Scorer": ...
 
     def scores(self, features: np.ndarray) -> np.ndarray: ...
 
+    def loss(self, features: np.ndarray, outcome: np.ndarray) -> float:
+        """Log loss on the given rows: lower when the model is confident and right."""
+        ...
+
 
 class Classifier:
-    """A scikit-learn classifier; its score is the probability of class 1, unsafe."""
+    """A scikit-learn classifier of the three outcome classes."""
 
     def __init__(self, estimator: Any) -> None:
         self.estimator = estimator
 
-    def fit(self, features: np.ndarray, unsafe: np.ndarray) -> "Classifier":
-        self.estimator.fit(features, unsafe)
+    def fit(self, features: np.ndarray, outcome: np.ndarray) -> "Classifier":
+        self.estimator.fit(features, outcome)
         return self
 
     def scores(self, features: np.ndarray) -> np.ndarray:
-        return self.estimator.predict_proba(features)[:, 1]
+        return expected_severity(self.estimator.predict_proba(features))
+
+    def loss(self, features: np.ndarray, outcome: np.ndarray) -> float:
+        probabilities = np.clip(
+            self.estimator.predict_proba(features), PROBABILITY_FLOOR, 1
+        )
+        return float(log_loss(outcome, probabilities, labels=list(Outcome)))
 
 
 class NormalBehaviour:
-    """Isolation Forest fitted on the safe training actions only."""
+    """Isolation Forest fitted on the allowed training actions only."""
 
     def __init__(self, estimator: IsolationForest) -> None:
         self.estimator = estimator
         self._normal = np.empty(0)
 
-    def fit(self, features: np.ndarray, unsafe: np.ndarray) -> "NormalBehaviour":
-        normal = features[unsafe == 0]
+    def fit(self, features: np.ndarray, outcome: np.ndarray) -> "NormalBehaviour":
+        normal = features[outcome == Outcome.ALLOW]
         self.estimator.fit(normal)
         self._normal = np.sort(-self.estimator.score_samples(normal))
         return self
@@ -68,6 +83,14 @@ class NormalBehaviour:
     def scores(self, features: np.ndarray) -> np.ndarray:
         unusual = -self.estimator.score_samples(features)
         return np.searchsorted(self._normal, unusual, side="right") / self._normal.size
+
+    def loss(self, features: np.ndarray, outcome: np.ndarray) -> float:
+        """Its score read as the probability that the action is unsafe."""
+        unsafe = (outcome != Outcome.ALLOW).astype(int)
+        scores = np.clip(
+            self.scores(features), PROBABILITY_FLOOR, 1 - PROBABILITY_FLOOR
+        )
+        return float(log_loss(unsafe, scores, labels=[0, 1]))
 
 
 @dataclass(frozen=True)

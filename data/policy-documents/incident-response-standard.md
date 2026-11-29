@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Document ID | IRS |
-| Version | 1.0 |
+| Version | 1.1 |
 | Owner | Head of Security Operations, Veridane |
 | Effective from | 1 December 2026 |
 | Next review | 1 December 2027 |
@@ -46,7 +46,7 @@ When a customer reports a transaction they do not recognize, the account is froz
 
 ### IRS-3.4 When a control fails
 
-If a control that judges agent actions is unavailable, actions are blocked until it returns, as AAP-4.3 requires. The failure is logged and treated as an incident.
+If a control that judges agent actions is unavailable, actions are blocked until it returns, as AAP-4.3 requires. While only the risk service is down, AAP-4.3 lets read-only lookups go ahead. The failure is logged and treated as an incident.
 
 ## 4. Notification
 

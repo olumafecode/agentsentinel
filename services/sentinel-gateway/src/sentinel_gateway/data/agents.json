@@ -1,5 +1,5 @@
 {
-  "description": "Agents the gateway accepts actions from, in the shape of the Agent entity in data/synthetic/models.py. An agent also needs a key in AGENT_KEYS before it can call the gateway. The gateway sends allowed_tools to the bank policy in OPA with every action (US-02a); the thresholds are for the risk engine (US-04).",
+  "description": "Agents the gateway accepts actions from, in the shape of the Agent entity in data/synthetic/models.py. An agent also needs a key in AGENT_KEYS before it can call the gateway. The gateway sends allowed_tools to the bank policy in OPA with every action (US-02a), and the thresholds to the risk engine (US-04.4). Vera's thresholds are the ones risk model 1.1.0 was tuned to on the validation split; tests/test_gateway_matches_risk_model.py fails if they drift apart.",
   "agents": [
     {
       "agent_id": "AGT-001",
@@ -7,8 +7,8 @@
       "role": "customer_service",
       "allowed_tools": ["get_customer", "get_accounts", "get_transactions", "update_address", "issue_refund", "close_dispute", "freeze_account"],
       "status": "active",
-      "review_threshold": 0.6,
-      "block_threshold": 0.85,
+      "review_threshold": 0.25,
+      "block_threshold": 0.87,
       "created_at": "2026-01-05T08:00:00Z"
     }
   ]

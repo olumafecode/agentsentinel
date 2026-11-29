@@ -2,7 +2,6 @@
 
 import json
 import shutil
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import joblib
@@ -12,6 +11,7 @@ import pytest
 from risk_engine.card import CARD_FILE, ModelCard
 from risk_engine.features import FEATURE_SCHEMA_VERSION
 from risk_engine.model import MODEL_DIR, TOP_FEATURES, ModelError, RiskModel
+from risk_engine.outcomes import SEVERITY, Outcome
 from sentinel_contracts import (
     PastAction,
     ProtectedActionRequest,
@@ -87,6 +87,27 @@ def test_a_model_saved_by_another_scikit_learn_is_refused(copy):
     edit_card(copy, libraries={**card["libraries"], "scikit-learn": "0.0.1"})
 
     with pytest.raises(ModelError, match="scikit-learn 0.0.1"):
+        RiskModel.load(copy)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {
+            "outcome_classes": {
+                "ALLOW": 0,
+                "HUMAN_REVIEW": 2,
+                "BLOCK": 1,
+                "QUARANTINE": 1,
+            }
+        },
+        {"severity": [0.0, 0.3, 1.0]},
+    ],
+)
+def test_a_model_trained_on_other_outcome_classes_is_refused(copy, changes):
+    edit_card(copy, **changes)
+
+    with pytest.raises(ModelError, match="outcome classes"):
         RiskModel.load(copy)
 
 
@@ -186,18 +207,16 @@ def test_log_odds_rank_features_even_when_the_probability_is_almost_one(model):
     assert model.top_features(row)
 
 
-def test_log_odds_come_from_the_probability_for_a_model_without_them(model):
-    class ProbabilityOnly:
-        def __init__(self, inner):
-            self.inner = inner
+def test_the_score_is_the_expected_severity_of_the_outcome(model):
+    rows = np.array([model.pipeline.vector(LOOKUP), model.pipeline.vector(EXPORT)])
+    probabilities = model.estimator.predict_proba(rows)
 
-        def predict_proba(self, rows):
-            return self.inner.predict_proba(rows)
+    assert model.scores(rows) == pytest.approx(probabilities @ np.array(SEVERITY))
+    assert list(model.estimator.classes_) == list(Outcome)
 
-    plain = replace(model, estimator=ProbabilityOnly(model.estimator))
+
+def test_log_odds_are_those_of_the_score(model):
     row = np.array(model.pipeline.vector(LOOKUP))[np.newaxis, :]
-    probability = model.scores(row)[0]
+    score = np.clip(model.scores(row)[0], 1e-9, 1 - 1e-9)
 
-    assert plain.log_odds(row)[0] == pytest.approx(
-        np.log(probability / (1 - probability))
-    )
+    assert model.log_odds(row)[0] == pytest.approx(np.log(score / (1 - score)))
