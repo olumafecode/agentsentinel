@@ -3,6 +3,7 @@
 -r apps/banking-agent/requirements.txt
 -r apps/demo-bank-api/requirements.txt
 -r services/audit-service/requirements.txt
+-r services/rag-service/requirements.txt
 -r services/risk-engine/requirements.txt
 -r services/sentinel-gateway/requirements.txt
 # The evaluation notebooks and the test that re-runs them (US-04.5). Development only:

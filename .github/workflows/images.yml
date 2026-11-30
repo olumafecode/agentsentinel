@@ -29,6 +29,8 @@ jobs:
             dockerfile: services/sentinel-gateway/Dockerfile
           - name: risk-engine
             dockerfile: services/risk-engine/Dockerfile
+          - name: rag-service
+            dockerfile: services/rag-service/Dockerfile
           - name: audit-service
             dockerfile: services/audit-service/Dockerfile
           - name: banking-agent

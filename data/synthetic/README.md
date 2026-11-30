@@ -234,7 +234,7 @@ The plain-English explanation of a decision and the policy sections it cites.
 |---|---|---|---|
 | `correlation_id` | UUID version 4 | Decision being explained | `3f2b8c1e-5a7d-4e9b-9c1a-2d4f6a8b0c1e` |
 | `plain_english_reason` | text, up to 800 characters | Explanation shown to analysts and approvers | `The refund was held because it is above the amount Vera may refund without a manager's approval.` |
-| `evidence_ids` | list of text | Policy section IDs the explanation cites | `["RAP-3.2"]` |
+| `evidence_ids` | list of text | Policy section IDs the explanation cites | `["RAP-3.3"]` |
 | `provider_model_version` | text, up to 80 characters | LLM provider and model used, or mock | `mock-1.0` |
 | `generated_at` | date and time with time zone (UTC) | When the explanation was generated (UTC) | `2026-03-14T15:02:14Z` |
 

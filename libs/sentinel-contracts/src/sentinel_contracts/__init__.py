@@ -1,5 +1,5 @@
-"""Contracts shared by Vera, the Sentinel Gateway, the risk engine and the protected
-tools (ADR-010, ADR-012, ADR-017).
+"""Contracts shared by Vera, the Sentinel Gateway, the risk engine, the explanation
+service and the protected tools (ADR-010, ADR-012, ADR-017, ADR-019).
 """
 
 from sentinel_contracts.actions import (
@@ -24,6 +24,14 @@ from sentinel_contracts.execution_token import (
     issue_token,
     load_key,
     verify_token,
+)
+from sentinel_contracts.explanations import (
+    ExplainRequest,
+    Explanation,
+    ExplanationEvidence,
+    ExplanationSource,
+    FallbackReason,
+    SectionId,
 )
 from sentinel_contracts.ownership import OwnershipAnswer, OwnershipQuery
 from sentinel_contracts.risk import (
@@ -50,6 +58,11 @@ __all__ = [
     "ExecutionError",
     "ExecutionResult",
     "ExecutionStatus",
+    "ExplainRequest",
+    "Explanation",
+    "ExplanationEvidence",
+    "ExplanationSource",
+    "FallbackReason",
     "GovernanceDecision",
     "OwnershipAnswer",
     "OwnershipQuery",
@@ -62,6 +75,7 @@ __all__ = [
     "RiskBand",
     "RiskThresholds",
     "ScoreRequest",
+    "SectionId",
     "SessionClaims",
     "TaskType",
     "TokenClaims",

@@ -137,8 +137,11 @@ sequenceDiagram
     end
     G->>L: Hash-linked audit event (always)
     G-)X: Explain the decision (in the background)
-    X-)L: ExplanationEvidence with policy citations
+    X--)G: Explanation citing the retrieved policy sections, or the fallback
+    G->>L: explanation_generated event with the ExplanationEvidence
 ```
+
+The explanation service only answers the gateway; the gateway records the explanation, so the service needs no role on the audit trail (ADR-019).
 
 ## 7. Trust boundaries
 

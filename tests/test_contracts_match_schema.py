@@ -7,7 +7,14 @@ from typing import get_args
 import pytest
 
 from data.synthetic import models
-from sentinel_contracts import SessionClaims, actions, audit, identifiers, risk
+from sentinel_contracts import (
+    SessionClaims,
+    actions,
+    audit,
+    explanations,
+    identifiers,
+    risk,
+)
 
 EXAMPLES = json.loads(
     (
@@ -120,3 +127,14 @@ def test_a_stored_tool_call_is_a_valid_past_action_once_it_has_a_decision():
     assert past.model_dump(mode="json", exclude={"decision"}) == stored.model_dump(
         mode="json"
     )
+
+
+def test_stored_explanation_evidence_is_the_live_contract():
+    assert set(explanations.ExplanationEvidence.model_fields) == set(
+        models.ExplanationEvidence.model_fields
+    )
+    stored = models.ExplanationEvidence.model_validate(EXAMPLES["ExplanationEvidence"])
+    live = explanations.ExplanationEvidence.model_validate(
+        EXAMPLES["ExplanationEvidence"]
+    )
+    assert live.model_dump(mode="json") == stored.model_dump(mode="json")

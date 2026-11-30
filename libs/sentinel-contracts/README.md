@@ -1,13 +1,13 @@
 # Sentinel contracts
 
-The messages that pass between Vera, the Sentinel Gateway, the risk engine, the protected tools and the audit trail, plus the two signed tokens: the session token that ties an action to a signed-in customer, and the execution token that lets one tool call through. Every service imports these instead of defining its own copy.
+The messages that pass between Vera, the Sentinel Gateway, the risk engine, the explanation service, the protected tools and the audit trail, plus the two signed tokens: the session token that ties an action to a signed-in customer, and the execution token that lets one tool call through. Every service imports these instead of defining its own copy.
 
 | | |
 |---|---|
 | First built in | Sprint 1 |
-| Stories | US-18 (US-18.1 contracts, US-18.2 outcome and session token, US-18.4 tokens), used by US-16 and US-19; US-04 (risk engine contracts) |
-| Requirements | FR-01, FR-02, FR-05, FR-07, FR-08, FR-09, FR-13; NFR-01, NFR-03, NFR-06 |
-| Decision records | [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md) |
+| Stories | US-18 (US-18.1 contracts, US-18.2 outcome and session token, US-18.4 tokens), used by US-16 and US-19; US-04 (risk engine contracts); US-06a (explanation contracts) |
+| Requirements | FR-01, FR-02, FR-05, FR-07, FR-08, FR-09, FR-12, FR-13; NFR-01, NFR-03, NFR-06, NFR-07 |
+| Decision records | [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md) |
 
 ## What is in it
 
@@ -15,6 +15,7 @@ The messages that pass between Vera, the Sentinel Gateway, the risk engine, the 
 |---|---|
 | `sentinel_contracts.actions` | `ProtectedActionRequest` (what the agent proposes), `GovernanceDecision` (what the gateway decides), `ActionOutcome` and `ExecutionResult` (what the evaluate endpoint returns), and the `Decision`, `ReasonCode`, `Provenance`, `TaskType` and `ExecutionStatus` values |
 | `sentinel_contracts.audit` | `AuditRecord`, one step in the life of an action before the audit service adds it to the hash chain, and `AuditEventType` |
+| `sentinel_contracts.explanations` | `ExplainRequest` (a decision the gateway has made and enforced, with its reason codes and the sentence of every check that objected), `Explanation` (the explanation service's answer: the `ExplanationEvidence` to store, its `ExplanationSource`, the `FallbackReason` when the fallback was used, the sections retrieved and the corpus checksum) and `SectionId` (ADR-019) |
 | `sentinel_contracts.execution_token` | `issue_token` (gateway), `verify_token` and `ReplayGuard` (protected tools), `TOKEN_HEADER` |
 | `sentinel_contracts.ownership` | `OwnershipQuery` and `OwnershipAnswer`, the gateway's lookup of who owns a bank record (ADR-013) |
 | `sentinel_contracts.risk` | `ScoreRequest` (what the gateway sends the risk engine: the action, the conversation's earlier actions and the customer's from the last 24 hours as `PastAction`s with their decisions, and optional `RiskThresholds`), `RiskAssessment` (the score, its `RiskBand` and the model version) (ADR-017, ADR-018) |
@@ -22,7 +23,7 @@ The messages that pass between Vera, the Sentinel Gateway, the risk engine, the 
 | `sentinel_contracts.signing` | The signing code both tokens share |
 | `sentinel_contracts.identifiers` | The identifier formats, such as `CUS-000123` and the correlation ID |
 
-The field names and formats are the same as the ToolCall, AuditEvent, UserSession and RiskAssessment entities in `data/synthetic/models.py`; the live `RiskAssessment` also carries the thresholds that set its band. `tests/test_contracts_match_schema.py` at the repository root fails if they drift apart.
+The field names and formats are the same as the ToolCall, AuditEvent, UserSession, RiskAssessment and ExplanationEvidence entities in `data/synthetic/models.py`; the live `RiskAssessment` also carries the thresholds that set its band. `tests/test_contracts_match_schema.py` at the repository root fails if they drift apart.
 
 ## Rules the contracts enforce
 
@@ -35,6 +36,8 @@ The field names and formats are the same as the ToolCall, AuditEvent, UserSessio
 - An outcome carries an execution result exactly when the decision is ALLOW, and a result that did not succeed says why.
 - A risk score is between 0 and 1, its band is the one its thresholds give, and the review threshold is never above the block threshold.
 - A score request carries at most 500 earlier actions, each with the gateway's decision.
+- A request to explain an action allowed within policy is refused, and every explanation cites at least one policy section by ID.
+- An explanation the language model wrote cites only sections retrieved for it. A fallback, and only a fallback, gives the reason it was used.
 
 ## How an execution token works
 
