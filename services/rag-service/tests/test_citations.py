@@ -40,6 +40,25 @@ def test_one_citation_that_was_not_retrieved_rejects_the_whole_explanation(text)
     assert checked.problem is FallbackReason.CITATION_NOT_RETRIEVED
 
 
+@pytest.mark.parametrize(
+    "dash",
+    ["\u2011", "\u2010", "\u2013", "\u2212", " - "],
+    ids=["non-breaking hyphen", "hyphen", "en dash", "minus sign", "spaced hyphen"],
+)
+def test_a_section_id_written_with_another_dash_is_read_and_stored_plainly(dash):
+    checked = check(f"The refund was held above the limit [RAP{dash}3.3].", RETRIEVED)
+
+    assert checked.problem is None
+    assert checked.cited == ("RAP-3.3",)
+    assert checked.text == "The refund was held above the limit [RAP-3.3]."
+
+
+def test_hyphens_in_words_become_plain_and_other_dashes_stay():
+    assert tidy("A high\u2011value refund \u2013 held for approval.") == (
+        "A high-value refund \u2013 held for approval."
+    )
+
+
 def test_markdown_and_extra_spacing_are_removed():
     assert tidy("## Reason\n**Held**  because of   the limit [RAP-3.3] .") == (
         "Reason Held because of the limit [RAP-3.3]."

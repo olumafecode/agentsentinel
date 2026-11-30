@@ -77,7 +77,7 @@ How an explanation is made:
 
 1. The query is the decision in words, its reason codes, its sentences, the tool and the task. The sections are ranked by vector similarity and by BM25, and the two rankings are fused with reciprocal rank fusion. The best five are retrieved. The table of supporting sections in `data/policy-documents/README.md` is not used here, so that the citation sample of NFR-07 measures what retrieval finds.
 2. The language model is given the decision and the five sections, and told to explain the decision from them in two to four sentences, citing each section it relies on as `[RAP-3.3]`.
-3. Every section ID in the text counts as a citation. An explanation that cites none, or cites a section that was not retrieved, is rejected whole.
+3. Every section ID in the text counts as a citation, after a non-breaking hyphen or other dash in an ID is written as a plain hyphen. An explanation that cites none, or cites a section that was not retrieved, is rejected whole, and the service logs its text.
 4. The fallback is used whenever there is no trustworthy explanation. It states the decision and its sentence, and cites the sections the table of supporting sections names for the reason codes. `fallback_reason` says why it was used:
 
 | `fallback_reason` | When |

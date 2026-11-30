@@ -85,11 +85,12 @@ class Explainer:
         checked = citations.check(raw, ids)
         if checked.problem is not None:
             log.warning(
-                "rejected the explanation from %s (%s): cited %s, retrieved %s",
+                "rejected the explanation from %s (%s): cited %s, retrieved %s, text %a",
                 self._chat.name,
                 checked.problem.value,
                 list(checked.cited),
                 ids,
+                checked.text,
             )
             return self._fallback(request, ids, checked.problem)
         return Explanation(

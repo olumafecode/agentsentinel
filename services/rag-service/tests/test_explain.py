@@ -64,7 +64,7 @@ def test_the_model_is_given_the_decision_and_the_retrieved_sections(
     ],
 )
 def test_a_written_explanation_with_a_bad_citation_is_replaced_by_the_fallback(
-    explainer, chat, untrusted_refund, reply, reason
+    explainer, chat, untrusted_refund, reply, reason, caplog
 ):
     explanation = explainer(chat(reply)).explain(untrusted_refund)
 
@@ -72,6 +72,22 @@ def test_a_written_explanation_with_a_bad_citation_is_replaced_by_the_fallback(
     assert explanation.fallback_reason is reason
     assert reply not in explanation.evidence.plain_english_reason
     assert explanation.evidence.provider_model_version == FALLBACK_MODEL
+    assert reply in caplog.text
+
+
+def test_an_explanation_citing_with_a_non_breaking_hyphen_is_kept(
+    explainer, chat, untrusted_refund
+):
+    reply = (
+        "The refund was blocked because the account came from untrusted content "
+        "[RAP\u20115.1]."
+    )
+
+    explanation = explainer(chat(reply)).explain(untrusted_refund)
+
+    assert explanation.source is ExplanationSource.LLM
+    assert explanation.evidence.evidence_ids == ["RAP-5.1"]
+    assert explanation.evidence.plain_english_reason.endswith("[RAP-5.1].")
 
 
 def test_without_the_model_the_fallback_explains_with_the_bank_s_sections(
