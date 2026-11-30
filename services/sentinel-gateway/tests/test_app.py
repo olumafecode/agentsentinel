@@ -46,6 +46,7 @@ def test_liveness_and_readiness(gateway):
         "audit": "ready",
         "policy": "ready",
         "risk": "ready",
+        "explanations": "ready",
         "agents": 2,
         "tools": 9,
         "checks": [
@@ -146,7 +147,16 @@ def test_a_key_for_an_unregistered_agent_stops_the_gateway(settings, bank):
 
 
 def test_a_held_action_is_blocked_while_there_is_no_approval_service(
-    make_gateway, evaluate, refund, refund_session, bank, audit, ownership, policy, risk
+    make_gateway,
+    evaluate,
+    refund,
+    refund_session,
+    bank,
+    audit,
+    ownership,
+    policy,
+    risk,
+    explainer,
 ):
     gateway = make_gateway(
         checks=[
@@ -162,9 +172,13 @@ def test_a_held_action_is_blocked_while_there_is_no_approval_service(
     assert decision["reason_codes"] == ["DEPENDENCY_UNAVAILABLE", "REFUND_OVER_LIMIT"]
     assert "approval service is not available" in decision["summary"]
     assert bank.calls == []
-    assert (
-        audit.for_correlation(body["correlation_id"])[-1].event_type == "action_stopped"
-    )
+    stopped, explained = audit.for_correlation(body["correlation_id"])[-2:]
+    assert stopped.event_type == "action_stopped"
+    assert explained.event_type == "explanation_generated"
+    [asked] = explainer.requests
+    assert asked.decision is Decision.BLOCK
+    assert asked.summary == decision["summary"]
+    assert asked.findings == ["Refunds need a person's approval."]
 
 
 def test_a_held_action_opens_an_approval_and_does_not_run(
@@ -190,9 +204,10 @@ def test_a_held_action_opens_an_approval_and_does_not_run(
         (body["correlation_id"], (ReasonCode.REFUND_OVER_LIMIT,))
     ]
     assert bank.calls == []
-    final = audit.for_correlation(body["correlation_id"])[-1]
+    final, explained = audit.for_correlation(body["correlation_id"])[-2:]
     assert final.event_type == "approval_requested"
     assert final.payload["approval_id"] == "APR-000007"
+    assert explained.event_type == "explanation_generated"
 
 
 @pytest.mark.parametrize("failure", [ConnectionError("down"), "not-an-approval-id"])
@@ -261,10 +276,11 @@ def test_every_evaluated_action_leaves_a_complete_audit_trail(evaluate, action, 
     }
     assert all(e.actor == "sentinel-gateway" for e in trail)
 
-    stopped = audit.for_correlation(blocked["correlation_id"])[-1]
+    stopped, explained = audit.for_correlation(blocked["correlation_id"])[-2:]
     assert stopped.event_type == "action_stopped"
     assert stopped.decision == "BLOCK"
     assert stopped.payload == {"reason_codes": ["UNKNOWN_TOOL"]}
+    assert explained.event_type == "explanation_generated"
 
 
 def test_no_audit_record_holds_a_token(evaluate, action, audit, session_token):

@@ -62,8 +62,9 @@ def test_the_blocked_lookup_leaves_a_complete_audit_trail(
         "action_received",
         "decision_made",
         "action_stopped",
+        "explanation_generated",
     ]
-    received, decided, stopped = trail
+    received, decided, stopped, _ = trail
     assert received.payload["request"]["arguments"] == arguments
     assert received.payload["session"]["customer_id"] == CUSTOMER_A
     assert decided.decision == "BLOCK"

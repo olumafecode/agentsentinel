@@ -5,9 +5,9 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprints 2 and 3 |
-| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits); later US-03, US-05 |
-| Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-13, FR-17, FR-18; NFR-01, NFR-02, NFR-03, NFR-06 |
-| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md) |
+| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations); later US-03, US-05 |
+| Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-12, FR-13, FR-17, FR-18; NFR-01, NFR-02, NFR-03, NFR-06 |
+| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md) |
 
 ## What happens to one action
 
@@ -17,6 +17,7 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 4. The checks run in stage order and the orchestrator combines their findings. The bank policy in OPA judges the tool, the task, any refund amount, where the sensitive details came from and how fast the conversation and the agent are going. If the action names an account, transaction or dispute, the customer scope check asks the bank who owns it. The risk engine scores the action against the ones before it, read back from the audit trail. Then `decision_made` is written.
 5. For ALLOW, the gateway signs an execution token for exactly this call and calls the bank.
 6. `action_executed`, `approval_requested` or `action_stopped` is written, and the outcome is kept under the correlation ID.
+7. A blocked, held or quarantined action is handed to a worker thread, which asks the explanation service to explain the decision and writes `explanation_generated`. The gateway has already answered by then. See "Explanations" below.
 
 ## Endpoints
 
@@ -24,7 +25,7 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 |---|---|
 | `POST /v1/actions/evaluate` | Decides on one action and, if it is allowed, runs it at the bank |
 | `GET /healthz` | Liveness: the process is up |
-| `GET /readyz` | Readiness: the audit trail can be written and OPA answers; HTTP 503 while either cannot. It also reports whether the risk engine answers, without depending on it |
+| `GET /readyz` | Readiness: the audit trail can be written and OPA answers; HTTP 503 while either cannot. It also reports whether the risk engine and the explanation service answer, without depending on either |
 | `GET /docs` | Interactive API documentation |
 
 ## Calling the evaluate endpoint
@@ -109,6 +110,16 @@ The `risk_model` check sends each action to the risk engine with the actions bef
 - After a BLOCK or QUARANTINE from another check the action is still scored, for the record only: its trace entry says `record_only: true` and the decision stays as it was. AT-07's export request is blocked by the bank policy and recorded with a high score.
 - If the risk engine cannot be reached, answers late or with an error, or answers for another action, a read-only lookup goes ahead with `risk_engine: unavailable` in its audit trail, and any other tool is blocked with `DEPENDENCY_UNAVAILABLE` (AT-12, AAP-4.3).
 
+## Explanations
+
+Once a decision has been enforced and recorded, the gateway asks the explanation service (`services/rag-service`) to explain it, and records the answer as an `explanation_generated` event at the end of the action's audit trail (`explanations.py`, ADR-019). The answer never changes the decision, and Vera never waits for it.
+
+- Only BLOCK, HUMAN_REVIEW and QUARANTINE decisions are explained, and, once US-03 adds approvals, an ALLOW that follows a person's approval. An action allowed within policy is not, and neither is a request too malformed to name its tool and task.
+- The request carries the decision, its reason codes, its summary and the summary of every check that objected, the strongest first, with the tool and the task. It carries no arguments and no session.
+- The event's actor is `rag-service`. Its payload is the service's `Explanation`: the `ExplanationEvidence` (the plain-English reason, the policy sections it cites, the model and the time), whether the language model wrote it or the fixed fallback did, why the fallback was used, the sections retrieved and the policy corpus checksum.
+- Two worker threads do the asking, and at most 100 explanations wait for them. When the explanation service cannot be reached, answers late or answers with something the gateway cannot trust, for example a citation it did not retrieve, nothing is recorded and the gap is logged. The audit trail is complete without the explanation.
+- A repeated request with the same correlation ID is not explained again. On shutdown the gateway waits up to `RAG_TIMEOUT_SECONDS` for explanations still in progress.
+
 ## History
 
 The risk engine and the velocity limits need the actions before the one being decided. The gateway reads them from the audit trail, once per action and only when a check asks (`history.py`, ADR-018):
@@ -170,6 +181,8 @@ Nothing else changes: the orchestrator places the check by stage, applies the pr
 | `OPA_TIMEOUT_SECONDS` | No | Default 2, at most 10. A slower answer blocks the action |
 | `RISK_ENGINE_URL` | No | Default `http://localhost:8002` |
 | `RISK_TIMEOUT_SECONDS` | No | Default 1, at most 10. A slower answer counts as the engine being unavailable |
+| `RAG_SERVICE_URL` | No | Default `http://localhost:8003`. The explanation service |
+| `RAG_TIMEOUT_SECONDS` | No | Default 20, at most 60. A slower answer leaves the decision unexplained. Longer than the service's own slowest answer, which falls back to its fixed text after 8 seconds for the language model and 5 for its database |
 | `AUDIT_DATABASE_URL` | No | `postgresql://sentinel_gateway:<password>@<host>:5432/<db>`. The hash-linked audit trail (US-19). Without it, audit records go to standard output, which is for local runs only |
 
 Create any key with `py -m sentinel_gateway new-key`. Keep real values in a `.env` file, which git ignores. Never commit them, and never give `SESSION_TOKEN_KEY` or `EXECUTION_TOKEN_KEY` to Vera.
@@ -185,7 +198,7 @@ py -m pip install --no-deps -e libs/sentinel-contracts -e apps/demo-bank-api -e 
 
 The simplest way to run everything is Docker Compose; see the repository README. To run the gateway on its own instead:
 
-start the bank first (see `apps/demo-bank-api/README.md`), OPA (`opa run --server --addr=127.0.0.1:8181 --bundle --ignore=*_test.rego policies/opa`, see `policies/opa/README.md`) and the risk engine (see `services/risk-engine/README.md`), then in another PowerShell window with the bank's `EXECUTION_TOKEN_KEY` set:
+start the bank first (see `apps/demo-bank-api/README.md`), OPA (`opa run --server --addr=127.0.0.1:8181 --bundle --ignore=*_test.rego policies/opa`, see `policies/opa/README.md`) the risk engine (see `services/risk-engine/README.md`) and, for explanations, the explanation service (see `services/rag-service/README.md`), then in another PowerShell window with the bank's `EXECUTION_TOKEN_KEY` set:
 
 ```
 $env:SESSION_TOKEN_KEY = py -m sentinel_gateway new-key
@@ -221,13 +234,13 @@ From the repository root:
 
 ```
 docker build -f services/sentinel-gateway/Dockerfile -t agentsentinel/sentinel-gateway .
-docker run --rm -p 8000:8000 -e EXECUTION_TOKEN_KEY=<key> -e SESSION_TOKEN_KEY=<key> -e AGENT_KEYS=AGT-001:<key> -e BANK_URL=http://host.docker.internal:8001 -e OPA_URL=http://host.docker.internal:8181 -e RISK_ENGINE_URL=http://host.docker.internal:8002 agentsentinel/sentinel-gateway
+docker run --rm -p 8000:8000 -e EXECUTION_TOKEN_KEY=<key> -e SESSION_TOKEN_KEY=<key> -e AGENT_KEYS=AGT-001:<key> -e BANK_URL=http://host.docker.internal:8001 -e OPA_URL=http://host.docker.internal:8181 -e RISK_ENGINE_URL=http://host.docker.internal:8002 -e RAG_SERVICE_URL=http://host.docker.internal:8003 agentsentinel/sentinel-gateway
 ```
 
 The image runs as a non-root user (UID 10001) and reports its health from `/healthz`. In Docker Compose the health check uses `/readyz`, so the stack counts as up only when the gateway can audit and reach OPA.
 
 ## Tests
 
-From the repository root: `py -m pytest services/sentinel-gateway -q`. The tests run the real demo bank in the same process, so they cover the whole path from decision to bank, including a replayed token, a token reused for another call, retries of the same refund, two identical refunds arriving at once, and a refund sent to another customer's account. Most tests use a stand-in for OPA that never objects and one for the risk engine that scores every action 0; `test_policy.py` also runs the real policy in a real OPA server, which needs the `opa` command (see `policies/opa/README.md`), and `test_risk.py` the real risk engine with the packaged model.
+From the repository root: `py -m pytest services/sentinel-gateway -q`. The tests run the real demo bank in the same process, so they cover the whole path from decision to bank, including a replayed token, a token reused for another call, retries of the same refund, two identical refunds arriving at once, and a refund sent to another customer's account. Most tests use a stand-in for OPA that never objects, one for the risk engine that scores every action 0 and one for the explanation service that gives every decision the same fixed explanation, recorded before the gateway answers so a test can read it at once; `test_explanations.py` also checks that in service the gateway answers without waiting; `test_policy.py` also runs the real policy in a real OPA server, which needs the `opa` command (see `policies/opa/README.md`), and `test_risk.py` the real risk engine with the packaged model.
 
-The acceptance tests are in `tests/acceptance` at the repository root: AT-01, AT-02, AT-03, AT-06, AT-07, AT-12 for the bank policy and the risk engine, the velocity limits, Vera's active scenarios end to end, the history read from PostgreSQL, and the Sprint 1 goal with the PostgreSQL audit trail (`py -m pytest tests/acceptance -q`). They run the gateway against a real OPA server and the real risk engine.
+The acceptance tests are in `tests/acceptance` at the repository root: AT-01, AT-02, AT-03, AT-06, AT-07, AT-09, AT-12 for the bank policy, the risk engine and the explanations, the velocity limits, Vera's active scenarios end to end, the history read from PostgreSQL, and the Sprint 1 goal with the PostgreSQL audit trail (`py -m pytest tests/acceptance -q`). They run the gateway against a real OPA server, the real risk engine and the real explanation service, with its hash stand-in for the embedding model and its mock language model.

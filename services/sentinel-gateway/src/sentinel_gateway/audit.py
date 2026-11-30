@@ -1,7 +1,9 @@
 """Where the gateway sends its audit records (FR-13, NFR-06).
 
 Every evaluated action produces action_received, decision_made and then one of
-action_executed, approval_requested or action_stopped.
+action_executed, approval_requested or action_stopped. A blocked, held or
+quarantined action may then get explanation_generated, written later by a worker
+thread (explanations.py).
 
 - With AUDIT_DATABASE_URL set, the records go to the hash-linked audit trail in
   PostgreSQL (``sentinel_audit.store.AuditStore``, US-19), written with the gateway's

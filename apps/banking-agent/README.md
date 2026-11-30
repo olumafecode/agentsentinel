@@ -82,8 +82,10 @@ A turn can forward emails or documents by ID (`attachments`). Each scripted call
 Against the Compose stack, from the repository root:
 
 ```
-docker compose run --rm vera
+docker compose run --rm --build vera
 ```
+
+`--build` rebuilds Vera's image first. `docker compose up --build` leaves it out, because Vera runs only on demand, so without it a changed scenario would run from the old image.
 
 Or from your machine against a running gateway, with the same values as in `.env`:
 

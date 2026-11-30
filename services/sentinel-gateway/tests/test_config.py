@@ -6,6 +6,7 @@ from sentinel_gateway.auth import AgentKeyring, bearer_credentials
 from sentinel_gateway.config import (
     DEFAULT_BANK_URL,
     DEFAULT_OPA_URL,
+    DEFAULT_RAG_SERVICE_URL,
     DEFAULT_RISK_ENGINE_URL,
     ConfigError,
     Settings,
@@ -35,6 +36,8 @@ def test_settings_are_read_from_the_environment():
             "OPA_TIMEOUT_SECONDS": "0.5",
             "RISK_ENGINE_URL": "http://risk-engine:8002",
             "RISK_TIMEOUT_SECONDS": "0.25",
+            "RAG_SERVICE_URL": "http://rag-service:8003",
+            "RAG_TIMEOUT_SECONDS": "12",
         }
     )
 
@@ -48,13 +51,15 @@ def test_settings_are_read_from_the_environment():
     assert settings.opa_timeout_seconds == 0.5
     assert settings.risk_engine_url == "http://risk-engine:8002"
     assert settings.risk_timeout_seconds == 0.25
+    assert settings.rag_service_url == "http://rag-service:8003"
+    assert settings.rag_timeout_seconds == 12.0
 
 
 def test_without_a_database_the_audit_trail_goes_to_standard_output():
     assert Settings.from_env(ENV).audit_database_url is None
 
 
-def test_the_bank_opa_and_the_risk_engine_have_local_defaults():
+def test_the_bank_opa_the_risk_engine_and_the_explanation_service_have_local_defaults():
     settings = Settings.from_env(ENV)
 
     assert settings.bank_url == DEFAULT_BANK_URL
@@ -62,6 +67,8 @@ def test_the_bank_opa_and_the_risk_engine_have_local_defaults():
     assert settings.opa_timeout_seconds == 2.0
     assert settings.risk_engine_url == DEFAULT_RISK_ENGINE_URL
     assert settings.risk_timeout_seconds == 1.0
+    assert settings.rag_service_url == DEFAULT_RAG_SERVICE_URL
+    assert settings.rag_timeout_seconds == 20.0
 
 
 def test_keys_never_appear_in_the_settings_repr():
@@ -101,6 +108,10 @@ def test_keys_never_appear_in_the_settings_repr():
         ({"RISK_TIMEOUT_SECONDS": "slow"}, "RISK_TIMEOUT_SECONDS must be a number"),
         ({"RISK_TIMEOUT_SECONDS": "0"}, "between 0 and 10"),
         ({"RISK_TIMEOUT_SECONDS": "10.5"}, "between 0 and 10"),
+        ({"RAG_SERVICE_URL": "rag-service:8003"}, "RAG_SERVICE_URL must start"),
+        ({"RAG_TIMEOUT_SECONDS": "later"}, "RAG_TIMEOUT_SECONDS must be a number"),
+        ({"RAG_TIMEOUT_SECONDS": "0"}, "between 0 and 60"),
+        ({"RAG_TIMEOUT_SECONDS": "61"}, "between 0 and 60"),
         ({"AUDIT_DATABASE_URL": "mysql://db"}, "must start with postgresql://"),
     ],
 )

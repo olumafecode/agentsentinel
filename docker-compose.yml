@@ -162,7 +162,10 @@ services:
       BANK_URL: http://demo-bank:8001
       OPA_URL: http://opa:8181
       RISK_ENGINE_URL: http://risk-engine:8002
+      RAG_SERVICE_URL: http://rag-service:8003
       AUDIT_DATABASE_URL: *gateway-url
+    # The explanation service is left out of depends_on on purpose: decisions never
+    # wait for it, and the gateway reports it in /readyz without depending on it.
     depends_on:
       audit:
         condition: service_completed_successfully

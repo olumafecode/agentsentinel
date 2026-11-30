@@ -43,6 +43,7 @@ def test_the_audit_trail_records_the_policy_version_and_the_rules_that_matched(s
         "action_received",
         "decision_made",
         "action_stopped",
+        "explanation_generated",
     ]
     decided = trail[1]
     assert decided.decision == "BLOCK"

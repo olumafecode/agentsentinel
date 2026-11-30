@@ -8,8 +8,11 @@
    with nothing executed.
 4. For ALLOW, sign an execution token for exactly this call and forward it to the bank.
 5. Write action_executed, approval_requested or action_stopped.
-6. Keep the outcome under the correlation ID, so a repeat gets the same answer and
-   the action runs at most once.
+6. Hand a decision that refused or held the action to the explanation recorder,
+   which asks for its explanation and records it without holding up the answer
+   (explanations.py, ADR-019).
+7. Keep the outcome under the correlation ID, so a repeat gets the same answer and
+   the action runs at most once. A repeat is not explained again.
 """
 
 import hashlib
@@ -47,6 +50,7 @@ from sentinel_gateway.bank import BankClient
 from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
 from sentinel_gateway.decisions import DecisionStore
+from sentinel_gateway.explanations import ExplanationRecorder, explain_request
 from sentinel_gateway.history import ActionHistory, Activity, NoHistory
 from sentinel_gateway.orchestrator import Orchestrator, Verdict, invalid_request_verdict
 from sentinel_gateway.provenance import sensitive_origins
@@ -105,6 +109,7 @@ class Gateway:
         audit: AuditSink,
         history: ActionHistory | None = None,
         approvals: ApprovalRequester | None = None,
+        explanations: ExplanationRecorder | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._settings = settings
@@ -116,6 +121,7 @@ class Gateway:
         self._audit = audit
         self._history = history or NoHistory()
         self._approvals = approvals
+        self._explanations = explanations
         self._clock = clock
 
     def evaluate(
@@ -223,6 +229,10 @@ class Gateway:
             agent_id,
             ", ".join(reason.value for reason in decision.reason_codes),
         )
+        if self._explanations is not None:
+            to_explain = explain_request(decision, request, verdict.records)
+            if to_explain is not None:
+                self._explanations.submit(to_explain)
         return outcome
 
     def _activity_loader(
