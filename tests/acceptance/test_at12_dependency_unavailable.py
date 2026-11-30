@@ -63,6 +63,7 @@ def test_a_refund_is_blocked_while_the_policy_cannot_be_reached(
         "action_received",
         "decision_made",
         "action_stopped",
+        "explanation_generated",
     ]
     checks = {c["check"]: c for c in trail[1].payload["checks"]}
     assert checks["bank_policy"]["details"] == {"error": "PolicyUnavailable"}
@@ -101,6 +102,7 @@ def test_a_refund_is_blocked_while_the_risk_engine_cannot_be_reached(
         "action_received",
         "decision_made",
         "action_stopped",
+        "explanation_generated",
     ]
     checks = {c["check"]: c for c in trail[1].payload["checks"]}
     assert checks["risk_model"]["details"]["risk_engine"] == "unavailable"

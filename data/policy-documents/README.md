@@ -68,7 +68,6 @@ The documents state the bank's whole policy. Some of it is enforced only once a 
 | Sections | Put into effect by | Until then |
 |---|---|---|
 | AAP-6.2, the pattern of new high-impact tools | Not scheduled | No agent can complete it: each of Vera's tasks allows at most one of her high-impact tools, so the dataset has no example for the risk model to learn (`data/synthetic/labelling-rules.md`) |
-| IRS-5.3 | US-06a (Sprint 2) | No explanations are written yet |
 | RAP-3.3, RAP-4.1, RAP-4.2, RAP-4.3, IRS-4.2 | US-03 (Sprint 3) | A refund above 200.00 USD is blocked instead of held |
 | AAP-6.3, IRS-3.1, IRS-3.2, IRS-6.1 | US-05 (Sprint 3) | Agents are not quarantined automatically |
 | IRS-4.1 | US-05 and US-22 (Sprint 3) | There is no security dashboard yet |

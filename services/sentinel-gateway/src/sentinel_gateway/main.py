@@ -35,6 +35,12 @@ from sentinel_gateway.bank import BankClient, BankOwnershipLookup
 from sentinel_gateway.checks import Check
 from sentinel_gateway.config import ConfigError, Settings
 from sentinel_gateway.decisions import CorrelationConflict, DecisionStore
+from sentinel_gateway.explanations import (
+    DEFAULT_WORKERS,
+    ExplanationRecorder,
+    ExplanationService,
+    RagClient,
+)
 from sentinel_gateway.history import history_for
 from sentinel_gateway.orchestrator import Orchestrator
 from sentinel_gateway.pipeline import default_checks
@@ -79,14 +85,19 @@ def create_app(
     risk: RiskEngine | None = None,
     risk_client: httpx2.Client | None = None,
     approvals: ApprovalRequester | None = None,
+    explainer: ExplanationService | None = None,
+    explainer_client: httpx2.Client | None = None,
+    explanation_workers: int = DEFAULT_WORKERS,
     clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     """Build the gateway. Reads settings from the environment when none are given.
 
     ``checks`` replaces the standard checks from pipeline.default_checks, ``policy``
-    replaces the OPA client at OPA_URL and ``risk`` the risk engine client at
-    RISK_ENGINE_URL, for tests. ``risk_client`` is an HTTP client for that engine,
-    such as a test client.
+    replaces the OPA client at OPA_URL, ``risk`` the risk engine client at
+    RISK_ENGINE_URL and ``explainer`` the explanation service client at
+    RAG_SERVICE_URL, for tests. ``risk_client`` and ``explainer_client`` are HTTP
+    clients for those services, such as test clients. With ``explanation_workers=0``
+    each explanation is recorded before the gateway answers, which the tests use.
     """
     settings = settings or Settings.from_env()
     agents = AgentRegistry.load() if agents is None else agents
@@ -131,6 +142,16 @@ def create_app(
             if settings.audit_database_url
             else JsonLinesAuditSink()
         )
+    owns_explainer = explainer is None
+    if explainer is None:
+        explainer = RagClient(
+            settings.rag_service_url,
+            timeout_seconds=settings.rag_timeout_seconds,
+            client=explainer_client,
+        )
+    explanations = ExplanationRecorder(
+        explainer, audit, workers=explanation_workers, clock=clock
+    )
     gateway = Gateway(
         settings=settings,
         agents=agents,
@@ -141,12 +162,16 @@ def create_app(
         audit=audit,
         history=history_for(audit),
         approvals=approvals,
+        explanations=explanations,
         clock=clock,
     )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        explanations.close(timeout=settings.rag_timeout_seconds)
+        if owns_explainer and isinstance(explainer, RagClient):
+            explainer.close()
         bank.close()
         if owns_policy and isinstance(policy, OpaClient):
             policy.close()
@@ -161,6 +186,7 @@ def create_app(
         description="Every protected action an agent proposes is decided here first.",
         lifespan=lifespan,
     )
+    app.state.explanations = explanations
 
     @app.exception_handler(GatewayError)
     async def gateway_error(_: Request, exc: GatewayError) -> JSONResponse:
@@ -198,10 +224,12 @@ def create_app(
         Answers HTTP 503 while either is unavailable, because every action would be
         refused or blocked until it is back. The risk engine is reported but does
         not decide readiness: without it, read-only lookups still go ahead (ADR-018).
+        Nor does the explanation service: decisions never wait for it (ADR-019).
         """
         audit_ready = sink_ready(audit)
         policy_ready = _policy_ready(policy)
         risk_ready = _risk_ready(risk)
+        explanations_ready = _explanations_ready(explainer)
         ready = audit_ready and policy_ready
         return JSONResponse(
             status_code=200 if ready else 503,
@@ -210,6 +238,7 @@ def create_app(
                 "audit": "ready" if audit_ready else "unavailable",
                 "policy": "ready" if policy_ready else "unavailable",
                 "risk": "ready" if risk_ready else "unavailable",
+                "explanations": "ready" if explanations_ready else "unavailable",
                 "agents": len(agents),
                 "tools": len(tools),
                 "checks": [check.name for check in orchestrator.checks],
@@ -322,6 +351,14 @@ def _risk_ready(risk: RiskEngine) -> bool:
         return bool(risk.ready())
     except Exception:
         log.exception("the risk engine readiness check failed")
+        return False
+
+
+def _explanations_ready(explainer: ExplanationService) -> bool:
+    try:
+        return bool(explainer.ready())
+    except Exception:
+        log.exception("the explanation service readiness check failed")
         return False
 
 

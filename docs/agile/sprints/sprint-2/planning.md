@@ -104,4 +104,4 @@ Changes from the suggested tasks:
 - [x] Every selected story meets the Definition of Ready (checked at the refinement on 19 November)
 - [x] Every task has an owner
 - [x] Ceremony checklist for this sprint moved to In progress
-- [x] Siyabonga has confirmed the task-to-tool table before US-02a.1 starts (23 November; recorded in ADR-015)
+- [x] Siyabonga has confirmed the task-to-tool table before US-02a.1 starts

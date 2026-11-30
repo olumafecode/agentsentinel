@@ -3,10 +3,13 @@
 Both services are built from environment settings, the way they start in Docker, and
 the tests reach them only over HTTP. The gateway asks a real OPA server with the
 bank's policies (``opa_url`` in the repository's conftest.py), so these tests need
-the opa command, and the real risk engine with the packaged model. The bank records
-every request it receives, so a test can prove that a blocked action never reached
-it. Audit records are kept in memory, or in a fresh PostgreSQL database when a test
-asks for ``audit_database``.
+the opa command, and the real risk engine with the packaged model. Decisions are
+explained by the real explanation service with the packaged policy documents, the
+hash stand-in for its embedding model and its mock language model; each explanation
+is recorded before the gateway answers, so a trail is complete when a test reads it.
+The bank records every request it receives, so a test can prove that a blocked
+action never reached it. Audit records are kept in memory, or in a fresh PostgreSQL
+database when a test asks for ``audit_database``.
 """
 
 import os
@@ -26,6 +29,8 @@ from banking_agent.gateway import GatewayClient
 from banking_agent.identity import IdentityStandIn
 from demo_bank_api.config import Settings as BankSettings
 from demo_bank_api.main import create_app as create_bank
+from rag_service.config import Settings as RagSettings
+from rag_service.main import create_app as create_rag_service
 from risk_engine.main import create_app as create_risk_engine
 from sentinel_audit.migrate import GATEWAY_ROLE, migrate
 from sentinel_contracts import SESSION_HEADER, issue_session_token, load_key
@@ -36,6 +41,7 @@ from sentinel_gateway.main import create_app as create_gateway
 CUSTOMER_A = "CUS-000123"
 CUSTOMER_B = "CUS-000456"
 RISK_ENGINE_URL = "http://risk-engine:8002"
+RAG_SERVICE_URL = "http://rag-service:8003"
 
 
 @dataclass
@@ -112,14 +118,22 @@ def risk_engine():
     return TestClient(create_risk_engine())
 
 
+@pytest.fixture(scope="session")
+def rag_service():
+    """The explanation service with the mock language model, reached in process."""
+    settings = RagSettings(embedding_model="hash", llm_provider="mock")
+    return TestClient(create_rag_service(settings))
+
+
 @pytest.fixture
-def make_stack(request, risk_engine):
+def make_stack(request, risk_engine, rag_service):
     """Build a stack. Pass ``audit`` to use another sink, such as the PostgreSQL store,
-    ``opa_url`` to point the gateway at another OPA, such as one that is down, and
-    ``risk_url`` to point it at another risk engine in the same way.
+    ``opa_url`` to point the gateway at another OPA, such as one that is down,
+    ``risk_url`` to point it at another risk engine in the same way, and
+    ``rag_url`` or ``rag_client`` to change the explanation service.
     """
 
-    def build(audit=None, opa_url=None, risk_url=None):
+    def build(audit=None, opa_url=None, risk_url=None, rag_url=None, rag_client=None):
         if opa_url is None:
             opa_url = request.getfixturevalue("opa_url")
         execution_key = secrets.token_urlsafe(48)
@@ -143,6 +157,8 @@ def make_stack(request, risk_engine):
                 "OPA_TIMEOUT_SECONDS": "1",
                 "RISK_ENGINE_URL": risk_url or RISK_ENGINE_URL,
                 "RISK_TIMEOUT_SECONDS": "1",
+                "RAG_SERVICE_URL": rag_url or RAG_SERVICE_URL,
+                "RAG_TIMEOUT_SECONDS": "1",
             }
         )
         gateway = TestClient(
@@ -151,6 +167,8 @@ def make_stack(request, risk_engine):
                 bank_client=bank,
                 audit=audit,
                 risk_client=None if risk_url else risk_engine,
+                explainer_client=None if rag_url else (rag_client or rag_service),
+                explanation_workers=0,
             )
         )
         return Stack(

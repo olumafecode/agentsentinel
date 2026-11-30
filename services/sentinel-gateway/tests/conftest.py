@@ -1,10 +1,14 @@
 """Shared fixtures: a gateway wired to an in-process demo bank, both on one fixed clock.
 
-The gateway's bank policy is a stand-in that never objects, and its risk engine one
-that scores every action 0, so these tests are about the gateway itself. The
+The gateway's bank policy is a stand-in that never objects, its risk engine one
+that scores every action 0, and its explanation service one that explains every
+decision with the same fixed text, so these tests are about the gateway itself. The
 policy's own rules are tested with ``opa test`` in policies/opa, and with a real OPA
 server in test_policy.py and tests/acceptance; the real risk engine is used in
-test_risk.py and tests/acceptance.
+test_risk.py and tests/acceptance, and the real explanation service in
+tests/acceptance. Explanations are recorded before the gateway answers
+(``explanation_workers=0``), so a trail is complete when a test reads it;
+test_explanations.py checks that in service the gateway does not wait for them.
 """
 
 import uuid
@@ -18,6 +22,10 @@ from demo_bank_api.main import create_app as create_bank
 from demo_bank_api.store import BankStore
 from sentinel_contracts import (
     SESSION_HEADER,
+    Explanation,
+    ExplanationEvidence,
+    ExplanationSource,
+    FallbackReason,
     RiskAssessment,
     RiskThresholds,
     issue_session_token,
@@ -89,6 +97,38 @@ class FixedRisk:
             thresholds=thresholds,
             top_features=[],
             assessed_at=request.action.requested_at,
+        )
+
+    def ready(self):
+        return True
+
+
+class ScriptedExplainer:
+    """Stands in for the explanation service: every decision gets the fixed fallback,
+    citing AAP-2.1. Remembers each request it was sent. Set ``failure`` to an
+    exception to make it fail instead."""
+
+    def __init__(self) -> None:
+        self.requests = []
+        self.failure: Exception | None = None
+
+    def explain(self, request):
+        self.requests.append(request)
+        if self.failure is not None:
+            raise self.failure
+        return Explanation(
+            evidence=ExplanationEvidence(
+                correlation_id=request.correlation_id,
+                plain_english_reason=f"The action was stopped. {request.summary} "
+                "The policy section behind this decision is AAP-2.1.",
+                evidence_ids=["AAP-2.1"],
+                provider_model_version="fallback-1.0",
+                generated_at=datetime.fromtimestamp(NOW, tz=UTC),
+            ),
+            source=ExplanationSource.FALLBACK,
+            fallback_reason=FallbackReason.LLM_NOT_CONFIGURED,
+            retrieved=[],
+            corpus_sha256="0" * 64,
         )
 
     def ready(self):
@@ -213,7 +253,12 @@ def risk():
 
 
 @pytest.fixture
-def make_gateway(settings, agents, bank, audit, policy, risk, clock):
+def explainer():
+    return ScriptedExplainer()
+
+
+@pytest.fixture
+def make_gateway(settings, agents, bank, audit, policy, risk, explainer, clock):
     """Build a gateway client; keyword arguments go to create_app."""
 
     def build(**overrides):
@@ -223,6 +268,8 @@ def make_gateway(settings, agents, bank, audit, policy, risk, clock):
             "audit": audit,
             "policy": policy,
             "risk": risk,
+            "explainer": explainer,
+            "explanation_workers": 0,
             "clock": clock,
         }
         return TestClient(create_app(settings, **{**params, **overrides}))

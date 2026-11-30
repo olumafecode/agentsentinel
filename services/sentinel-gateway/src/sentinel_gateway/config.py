@@ -11,12 +11,14 @@ from dataclasses import dataclass, field
 from sentinel_contracts import TokenError, load_key
 from sentinel_gateway.auth import AgentKeyring
 from sentinel_gateway.bank import DEFAULT_TIMEOUT_SECONDS
+from sentinel_gateway.explanations import DEFAULT_TIMEOUT_SECONDS as DEFAULT_RAG_TIMEOUT
 from sentinel_gateway.policy import DEFAULT_TIMEOUT_SECONDS as DEFAULT_OPA_TIMEOUT
 from sentinel_gateway.risk import DEFAULT_TIMEOUT_SECONDS as DEFAULT_RISK_TIMEOUT
 
 DEFAULT_BANK_URL = "http://localhost:8001"
 DEFAULT_OPA_URL = "http://localhost:8181"
 DEFAULT_RISK_ENGINE_URL = "http://localhost:8002"
+DEFAULT_RAG_SERVICE_URL = "http://localhost:8003"
 BANK_AUDIENCE = "demo-bank-api"
 
 
@@ -37,6 +39,8 @@ class Settings:
     opa_timeout_seconds: float = DEFAULT_OPA_TIMEOUT
     risk_engine_url: str = DEFAULT_RISK_ENGINE_URL
     risk_timeout_seconds: float = DEFAULT_RISK_TIMEOUT
+    rag_service_url: str = DEFAULT_RAG_SERVICE_URL
+    rag_timeout_seconds: float = DEFAULT_RAG_TIMEOUT
 
     def __post_init__(self) -> None:
         if self.execution_token_key == self.session_token_key:
@@ -55,6 +59,10 @@ class Settings:
             raise ConfigError("RISK_ENGINE_URL must start with http:// or https://")
         if not 0 < self.risk_timeout_seconds <= 10:
             raise ConfigError("RISK_TIMEOUT_SECONDS must be between 0 and 10")
+        if not self.rag_service_url.startswith(("http://", "https://")):
+            raise ConfigError("RAG_SERVICE_URL must start with http:// or https://")
+        if not 0 < self.rag_timeout_seconds <= 60:
+            raise ConfigError("RAG_TIMEOUT_SECONDS must be between 0 and 60")
         if (
             self.audit_database_url is not None
             and not self.audit_database_url.startswith(("postgresql://", "postgres://"))
@@ -93,6 +101,10 @@ class Settings:
             risk_engine_url=env.get("RISK_ENGINE_URL", DEFAULT_RISK_ENGINE_URL),
             risk_timeout_seconds=_seconds(
                 env, "RISK_TIMEOUT_SECONDS", DEFAULT_RISK_TIMEOUT
+            ),
+            rag_service_url=env.get("RAG_SERVICE_URL", DEFAULT_RAG_SERVICE_URL),
+            rag_timeout_seconds=_seconds(
+                env, "RAG_TIMEOUT_SECONDS", DEFAULT_RAG_TIMEOUT
             ),
         )
 
