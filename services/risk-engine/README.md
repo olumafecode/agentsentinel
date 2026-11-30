@@ -91,7 +91,7 @@ The score is the expected severity of the action's outcome: the model's probabil
 
 ## The model
 
-Model 1.1.0 is histogram gradient boosting, chosen over the Logistic Regression baseline and a random forest on the validation split, with review at 0.25 and block at 0.87. `py -m ml.training.risk report` prints the comparison from the card, and `ml/training/README.md` explains how the model is trained, chosen and checked.
+Model 1.1.0 is histogram gradient boosting, chosen over the Logistic Regression baseline and a random forest on the validation split, with review at 0.25 and block at 0.87. `py -m ml.training.risk report` prints the comparison from the card, `ml/evaluation/risk-model-validation.ipynb` shows it in full, and `ml/training/README.md` explains how the model is trained, chosen and checked.
 
 When the service starts it reads the model card, checks the artifact's SHA-256 against it before unpickling, and refuses a model saved by another scikit-learn version or built for other features. Any of these stops the service from starting. So a scikit-learn update, from Dependabot or by hand, needs the model retrained in the same pull request:
 

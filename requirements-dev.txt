@@ -5,6 +5,12 @@
 -r services/audit-service/requirements.txt
 -r services/risk-engine/requirements.txt
 -r services/sentinel-gateway/requirements.txt
+# The evaluation notebooks and the test that re-runs them (US-04.5). Development only:
+# no service image installs these.
+ipykernel==7.4.0
+matplotlib==3.11.2
+nbclient==0.11.0
+nbformat==5.11.1
 pre-commit==4.7.0
 pytest==9.2.0
 ruff==0.16.9

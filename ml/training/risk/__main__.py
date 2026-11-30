@@ -23,6 +23,7 @@ from data.synthetic.dataset import DatasetMismatch
 from data.synthetic.dataset.files import OUTPUT
 from ml.training.risk.train import (
     MODEL_VERSION,
+    SCORE_TOLERANCE,
     TrainingError,
     differences,
     train,
@@ -30,8 +31,6 @@ from ml.training.risk.train import (
 )
 from risk_engine.card import CARD_FILE, ModelCard, OperatingPoint
 from risk_engine.model import MODEL_DIR, ModelError, RiskModel
-
-SCORE_TOLERANCE = 1e-6
 
 REPORT_HEADER = (
     "| Model | Band agreement | Average precision, unsafe | Average precision, stop "
