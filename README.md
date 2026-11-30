@@ -54,7 +54,7 @@ py tools/dev/make_env.py
 docker compose up --build --wait
 ```
 
-The first command writes `.env` with random keys and passwords; git ignores it. The second builds the images, starts PostgreSQL, OPA, the demo bank, the risk engine and the Sentinel Gateway, and returns once every health check passes. Then:
+The first command writes `.env` with random keys and passwords; git ignores it. It keeps an existing `.env` unless given `--force`, so when `.env.example` gains a setting, copy the new line into yours with a value from `py -c "import secrets; print(secrets.token_urlsafe(32))"`. The second builds the images, starts PostgreSQL, OPA, the demo bank, the risk engine, the explanation service and the Sentinel Gateway, and returns once every health check passes. The explanation service uses a language model only when `GROQ_API_KEY` is set in `.env`; without it every explanation is the fixed fallback, which cites the bank's table of supporting sections. Then:
 
 ```
 docker compose run --rm vera                    # Vera's scenarios through the gateway
@@ -69,7 +69,7 @@ docker compose down                             # stop; add -v to delete the dat
 | Demo bank API | http://localhost:8001/docs |
 | OPA | http://localhost:8181/health |
 
-The risk engine publishes no port; only services inside the stack can reach it. See `services/risk-engine/README.md`.
+The risk engine and the explanation service publish no port; only services inside the stack can reach them. See `services/risk-engine/README.md` and `services/rag-service/README.md`.
 
 Each service's README explains how to run it on its own. For tests and the pre-commit hooks:
 

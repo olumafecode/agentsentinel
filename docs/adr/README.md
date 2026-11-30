@@ -22,6 +22,7 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-016](ADR-016-data-origin-labels.md) | Where data-origin labels come from, and what the gateway does with them | Accepted |
 | [ADR-017](ADR-017-risk-engine-model-and-scoring.md) | The risk engine: what it is trained on, how the model ships, and how it scores | Accepted |
 | [ADR-018](ADR-018-risk-check-history-and-velocity.md) | The gateway's risk check, the history it reads and the velocity limits | Accepted |
+| [ADR-019](ADR-019-explanation-service.md) | The explanation service: retrieval, the language model, citation checks and the fallback | Accepted |
 
 ## When to write a new ADR
 

@@ -17,6 +17,8 @@ DOCKERFILES = sorted(
 )
 EXAMPLE = (ROOT / ".env.example").read_text(encoding="utf-8")
 SETTINGS = re.findall(r"^([A-Z][A-Z0-9_]*)=", EXAMPLE, flags=re.MULTILINE)
+OPTIONAL = {"GROQ_API_KEY"}
+"""Settings the person fills in, such as a provider's key; the stack runs without them."""
 
 spec = importlib.util.spec_from_file_location(
     "make_env", ROOT / "tools" / "dev" / "make_env.py"
@@ -32,9 +34,18 @@ def test_compose_uses_every_setting_in_the_example_and_no_other():
 
 
 def test_the_example_values_are_placeholders_that_no_service_accepts():
-    values = re.findall(r"^[A-Z][A-Z0-9_]*=(.*)$", EXAMPLE, flags=re.MULTILINE)
+    values = dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", EXAMPLE, flags=re.MULTILINE))
 
-    assert set(values) == {"replace-me"}
+    assert {value for name, value in values.items() if name not in OPTIONAL} == {
+        "replace-me"
+    }
+    assert {name: values[name] for name in OPTIONAL} == dict.fromkeys(OPTIONAL, "")
+
+
+def test_an_optional_setting_has_a_default_in_compose():
+    for name in OPTIONAL:
+        assert f"${{{name}:-}}" in COMPOSE
+        assert f"${{{name}:?" not in COMPOSE
 
 
 def test_the_generator_fills_every_setting_with_a_long_random_value(tmp_path):
@@ -47,10 +58,12 @@ def test_the_generator_fills_every_setting_with_a_long_random_value(tmp_path):
         for line in output.read_text(encoding="utf-8").splitlines()
         if re.match(r"^[A-Z]", line)
     )
+    generated = {name: value for name, value in written.items() if name not in OPTIONAL}
     assert list(written) == SETTINGS
-    assert all(len(value) >= 32 for value in written.values())
-    assert all(re.fullmatch(r"[A-Za-z0-9_-]+", value) for value in written.values())
-    assert len(set(written.values())) == len(written)
+    assert all(len(value) >= 32 for value in generated.values())
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]+", value) for value in generated.values())
+    assert len(set(generated.values())) == len(generated)
+    assert {name: written[name] for name in OPTIONAL} == dict.fromkeys(OPTIONAL, "")
 
 
 def test_the_generator_never_overwrites_an_existing_file(tmp_path, capsys):
@@ -64,7 +77,7 @@ def test_the_generator_never_overwrites_an_existing_file(tmp_path, capsys):
 
 
 def test_every_dockerfile_is_built_scanned_and_watched():
-    assert len(DOCKERFILES) == 6
+    assert len(DOCKERFILES) == 7
     for dockerfile in DOCKERFILES:
         assert f"dockerfile: {dockerfile}" in IMAGES_WORKFLOW, dockerfile
         assert f"dockerfile: {dockerfile}" in COMPOSE, dockerfile

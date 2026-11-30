@@ -153,7 +153,7 @@
     "correlation_id": "3f2b8c1e-5a7d-4e9b-9c1a-2d4f6a8b0c1e",
     "plain_english_reason": "The refund was held because it is above the amount Vera may refund without a manager's approval.",
     "evidence_ids": [
-      "RAP-3.2"
+      "RAP-3.3"
     ],
     "provider_model_version": "mock-1.0",
     "generated_at": "2026-03-14T15:02:14Z"
