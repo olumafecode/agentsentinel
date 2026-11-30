@@ -8,7 +8,7 @@
 # are copied in, so the image also runs where a folder cannot be mounted (Railway,
 # Render, Kubernetes). OPA serves them as a bundle, so every decision carries the
 # bundle's revision from .manifest, and the health check waits for the bundle.
-FROM openpolicyagent/opa:1.22.4-static AS opa
+FROM openpolicyagent/opa:1.23.0-static AS opa
 
 FROM busybox:1.37.0-musl
 
