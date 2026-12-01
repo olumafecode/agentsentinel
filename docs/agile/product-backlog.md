@@ -10,8 +10,8 @@ IDs match the approved proposal: use cases UC-01 to UC-12, functional requiremen
 |---|---|---|---|---|
 | Sprint 0: Foundation | 9 Nov to 15 Nov 2026 | Board, repository rules, CI and the requirements baseline are in place, and milestone M1 is signed off. | US-12, US-13, US-14, US-10, US-15 | 15 |
 | Sprint 1: First protected call | 16 Nov to 22 Nov 2026 | One ALLOW and one BLOCK flow run end to end through the gateway and are fully audited (M2). | US-16, US-17, US-18, US-01, US-19, US-20 | 29 |
-| Sprint 2: Hybrid decision layer | 23 Nov to 13 Dec 2026 | OPA policy, data-origin checks, machine learning risk scoring and policy-cited explanations work together (M3). | US-02a, US-02b, US-21, US-04, US-06a | 34 |
-| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-03, US-05, US-06b, US-22, US-23, US-11a | 36 |
+| Sprint 2: Hybrid decision layer | 23 Nov to 13 Dec 2026 | OPA policy, data-origin checks, machine learning risk scoring and policy-cited explanations work together (M3). | US-02a, US-02b, US-21, US-04, US-06a, US-03 | 42 |
+| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-05, US-06b, US-22, US-23, US-11a | 28 |
 | Sprint 4: Evaluation and hardening | 4 Jan to 17 Jan 2027 | Security, utility, latency and resilience are measured against the targets; feature freeze at sprint end (M5, M6). | US-24, US-09, US-25, US-26, US-27, US-29 | 29 |
 | Sprint 5: Release | 18 Jan to 24 Jan 2027 | Submission package complete and submitted by Sunday 24 January (M7). | US-11b | 5 |
 | Contingency: Buffer only | 25 Jan to 30 Jan 2027 | No planned work. Used only if the 24 January submission slips; final cut-off 30 January. | None | 0 |
@@ -54,7 +54,7 @@ Must-have work totals 148 story points across 29 stories. Should and Could items
 | US-21 | Generate the labelled synthetic action dataset | F-05 | Must | 5 | Sprint 2 | M3 | UC-06 | FR-07 | NFR-08, NFR-14 |  |
 | US-04 | Score suspicious actions and sequences | F-05 | Must | 8 | Sprint 2 | M3 | UC-06 | FR-07, FR-08, FR-09, FR-13, FR-18 | NFR-02, NFR-03, NFR-06 | AT-07 |
 | US-06a | Explain blocked and held decisions with policy citations | F-07 | Must | 8 | Sprint 2 | M3 | UC-08 | FR-12, FR-13 | NFR-02, NFR-07 | AT-09 |
-| US-03 | Hold large refunds for human approval | F-06 | Must | 8 | Sprint 3 | M4 | UC-03 | FR-04, FR-08, FR-10, FR-11, FR-13 | NFR-01, NFR-06, NFR-12 | AT-04, AT-05 |
+| US-03 | Hold large refunds for human approval | F-06 | Must | 8 | Sprint 2 | M4 | UC-03 | FR-04, FR-08, FR-10, FR-11, FR-13 | NFR-01, NFR-06, NFR-12 | AT-04, AT-05 |
 | US-05 | Quarantine an agent after repeated violations | F-06 | Must | 5 | Sprint 3 | M4 | UC-07 | FR-08, FR-09, FR-16, FR-18, FR-20 | NFR-01, NFR-03, NFR-06 | AT-08 |
 | US-06b | Reconstruct an incident by correlation ID | F-07 | Must | 5 | Sprint 3 | M4 | UC-09 | FR-13, FR-14, FR-15 | NFR-06, NFR-11 | AT-10 |
 | US-22 | Show decisions and agent status on a security dashboard | F-08 | Must | 5 | Sprint 3 | M4 | UC-06 | FR-15, FR-20 | NFR-12 |  |
@@ -400,7 +400,7 @@ Suggested tasks (confirmed at sprint planning):
 
 ### US-03 Hold large refunds for human approval
 
-*Must | 8 points | Sprint 3 | F-06 Human approval and containment | Source: Proposal Appendix B, US-03*
+*Must | 8 points | Sprint 2 | F-06 Human approval and containment | Source: Proposal Appendix B, US-03*
 
 As a manager, I want large refunds held for approval, so that material financial actions remain under human control.
 

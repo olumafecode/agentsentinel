@@ -409,10 +409,10 @@
       "number": 33,
       "url": "https://github.com/olumafecode/agentsentinel/issues/33",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 8,
-        "sprint": "Sprint 3"
+        "sprint": "Sprint 2"
       },
       "item": "PVTI_lAHODk8qFc4BqwvGzhHCvDA"
     },
@@ -1393,6 +1393,56 @@
         "sprint": "Sprint 2"
       },
       "item": "PVTI_lAHODk8qFc4BqwvGzhLOL0c"
+    },
+    "task:US-03.1": {
+      "id": "I_kwDOVngxV88AAAABkAXWZQ",
+      "number": 180,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/180",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 2"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhNRiIM"
+    },
+    "task:US-03.2": {
+      "id": "I_kwDOVngxV88AAAABkAXdpw",
+      "number": 181,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/181",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 2"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhNRiPE"
+    },
+    "task:US-03.3": {
+      "id": "I_kwDOVngxV88AAAABkAXkkw",
+      "number": 182,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/182",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 2"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhNRiVE"
+    },
+    "task:US-03.4": {
+      "id": "I_kwDOVngxV88AAAABkAXsaw",
+      "number": 183,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/183",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 2"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhNRidQ"
+    },
+    "task:US-03.5": {
+      "id": "I_kwDOVngxV88AAAABkAXy2w",
+      "number": 184,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/184",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 2"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhNRiiE"
     }
   },
   "repo": {
