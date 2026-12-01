@@ -105,3 +105,17 @@ Changes from the suggested tasks:
 - [x] Every task has an owner
 - [x] Ceremony checklist for this sprint moved to In progress
 - [x] Siyabonga has confirmed the task-to-tool table before US-02a.1 starts
+
+
+
+## Added on [date]: US-03 started early
+
+All five Sprint 2 stories were merged by 30 November. As agreed under "Stories considered but not taken", US-03 starts early. It adds 8 points, so the sprint now holds 42. If it is not finished by the review on 13 December, it returns to Sprint 3 and is not closed.
+
+| Story | Task | Owner | Week |
+|---|---|---|---|
+| US-03 | [#180](https://github.com/olumafecode/agentsentinel/issues/180) US-03.1 Approval service: create, expire, approve and reject with maker-checker rules | Olusanya Mafe | 2 |
+| US-03 | [#181](https://github.com/olumafecode/agentsentinel/issues/181) US-03.2 Gateway HUMAN_REVIEW path that parks the action | Olusanya Mafe | 2 |
+| US-03 | [#182](https://github.com/olumafecode/agentsentinel/issues/182) US-03.3 Resume or end held actions under the same correlation ID | Olusanya Mafe | 3 |
+| US-03 | [#183](https://github.com/olumafecode/agentsentinel/issues/183) US-03.4 Approval screen with full context | Olusanya Mafe | 3 |
+| US-03 | [#184](https://github.com/olumafecode/agentsentinel/issues/184) US-03.5 Tests AT-04, AT-05 and the unauthorized approver case | Olusanya Mafe | 3 |
