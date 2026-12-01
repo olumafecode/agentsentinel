@@ -106,11 +106,9 @@ Changes from the suggested tasks:
 - [x] Ceremony checklist for this sprint moved to In progress
 - [x] Siyabonga has confirmed the task-to-tool table before US-02a.1 starts
 
+## Added on 30 November 2026: US-03 started early
 
-
-## Added on [date]: US-03 started early
-
-All five Sprint 2 stories were merged by 30 November. As agreed under "Stories considered but not taken", US-03 starts early. It adds 8 points, so the sprint now holds 42. If it is not finished by the review on 13 December, it returns to Sprint 3 and is not closed.
+All five Sprint 2 stories were merged by 30 November. As agreed under "Stories considered but not taken", US-03 starts early. It adds 8 points, so the sprint now holds 42, and `tools/board/backlog.json` lists it under Sprint 2. If it is not finished by the review on 13 December, it returns to Sprint 3 and is not closed.
 
 | Story | Task | Owner | Week |
 |---|---|---|---|

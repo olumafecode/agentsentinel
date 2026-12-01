@@ -81,8 +81,8 @@ Default rhythm (the team can move times, but keep the days so the board's ceremo
 |---|---|---|
 | Sprint 0 | US-12, US-13, US-14, US-10, US-15 | 15 |
 | Sprint 1 | US-16, US-17, US-18, US-01, US-19, US-20 | 29 |
-| Sprint 2 | US-02a, US-02b, US-21, US-04, US-06a | 34 |
-| Sprint 3 | US-03, US-05, US-06b, US-22, US-23, US-11a | 36 |
+| Sprint 2 | US-02a, US-02b, US-21, US-04, US-06a, US-03 | 42 |
+| Sprint 3 | US-05, US-06b, US-22, US-23, US-11a | 28 |
 | Sprint 4 | US-24, US-09, US-25, US-26, US-27, US-29 | 29 |
 | Sprint 5 | US-11b | 5 |
 | Contingency | None | 0 |
