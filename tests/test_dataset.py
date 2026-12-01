@@ -22,14 +22,17 @@ from data.synthetic.dataset import __main__ as cli
 from data.synthetic.dataset.files import (
     REVIEW_QUOTA,
     REVIEW_SAMPLE,
+    ROW_FORMAT_VERSION,
     DatasetMismatch,
     differences,
     freeze,
     jsonl,
     load_manifest,
     manifest,
+    parse_version,
     read_split,
     review_events,
+    same_row_format,
     write_splits,
 )
 from data.synthetic.dataset.generator import GENERATOR_VERSION, PLAN, SEED, generate
@@ -111,12 +114,25 @@ def test_the_manifest_records_the_seed_versions_and_a_checksum_per_split():
 
     assert frozen["seed"] == SEED == DEFAULT_SEED == 20261109
     assert frozen["generator_version"] == GENERATOR_VERSION
-    assert frozen["schema_version"] == SCHEMA_VERSION
+    assert same_row_format(frozen["schema_version"])
     assert re.fullmatch(r"\d+\.\d+\.\d+", frozen["policy_version"])
     assert set(frozen["splits"]) == {split.value for split in DatasetSplit}
     for entry in frozen["splits"].values():
         assert re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
     assert sum(e["rows"] for e in frozen["splits"].values()) == frozen["rows"]
+
+
+def test_data_frozen_with_an_earlier_schema_is_current_while_its_row_format_is(
+    dataset,
+):
+    frozen = load_manifest()
+
+    assert parse_version(ROW_FORMAT_VERSION) <= parse_version(SCHEMA_VERSION)
+    for version in (ROW_FORMAT_VERSION, SCHEMA_VERSION):
+        assert differences(dataset, frozen | {"schema_version": version}) == []
+    for version in ("0.9.0", "99.0.0", "1.0", None):
+        [found] = differences(dataset, frozen | {"schema_version": version})
+        assert "rows in today's format need" in found
 
 
 def test_the_splits_are_70_15_15(dataset, rows):
@@ -273,7 +289,9 @@ def test_a_frozen_version_cannot_be_frozen_again_with_other_data(dataset, tmp_pa
 def test_the_committed_manifest_is_the_one_freeze_writes(dataset):
     frozen = load_manifest()
     built = manifest(dataset)
+    # Both record what was in force when the data was frozen.
     built["policy_version"] = frozen["policy_version"]
+    built["schema_version"] = frozen["schema_version"]
 
     assert frozen == built
 

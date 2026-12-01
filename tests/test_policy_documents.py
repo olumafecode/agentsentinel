@@ -13,7 +13,12 @@ from pathlib import Path
 import pytest
 
 from demo_bank_api.tools import TOOLS
-from sentinel_contracts import ReasonCode, TaskType
+from sentinel_contracts import ReasonCode, StaffRole, TaskType
+from sentinel_contracts.approvals import (
+    MAX_LAPSE_MINUTES,
+    MIN_LAPSE_MINUTES,
+    REFUND_TOOL,
+)
 from sentinel_gateway.checks import MAX_REQUEST_AGE
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,3 +238,21 @@ def test_the_tools_named_in_the_policies_exist():
     named = set(re.findall(r"\b[a-z]+_[a-z_]+\b", ALL_RAW["AAP-3.2"]))
 
     assert named <= set(TOOLS)
+
+
+def test_the_lapse_time_matches_the_approval_service():
+    hours = MAX_LAPSE_MINUTES // 60
+    shortest = {1: "one minute"}[MIN_LAPSE_MINUTES]
+
+    assert f"not approved within {hours} hours of being held" in ALL_SECTIONS["RAP-4.4"]
+    assert f"down to {shortest}" in ALL_SECTIONS["RAP-4.4"]
+
+
+def test_the_approval_roles_are_the_ones_staff_are_given():
+    maker = StaffRole.APPROVAL_MAKER.value.replace("_", " ")
+    checker = StaffRole.APPROVAL_CHECKER.value.replace("_", " ")
+
+    assert f"{maker} role" in ALL_SECTIONS["RAP-4.1"]
+    assert f"{checker} role" in ALL_SECTIONS["RAP-4.1"]
+    assert f"{checker} role" in ALL_SECTIONS["AAP-6.1"]
+    assert REFUND_TOOL in TOOLS

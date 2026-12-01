@@ -66,8 +66,8 @@ The answer is an `Explanation`. `evidence` is the `ExplanationEvidence` the gate
   },
   "source": "fallback",
   "fallback_reason": "llm_not_configured",
-  "retrieved": ["RAP-3.2", "RAP-6.2", "RAP-6.3", "RAP-4.1", "RAP-3.3"],
-  "corpus_sha256": "88e82242e3a427b02025f4192bbba6417d97a613a81ee7ebbb3e8a27f9015057"
+  "retrieved": ["RAP-6.2", "RAP-3.2", "RAP-6.3", "RAP-4.1", "RAP-3.3"],
+  "corpus_sha256": "535fda05900e80540785a1b1b799922abd0da5c71befc772179a9dd74f895c06"
 }
 ```
 

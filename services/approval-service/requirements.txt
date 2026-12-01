@@ -1,0 +1,8 @@
+# Runtime dependencies of the approval service, pinned for reproducible builds (NFR-14).
+# The Dockerfile installs exactly these; requirements-dev.txt includes this file for tests.
+# Passwords are hashed with scrypt from Python's own hashlib, so no extra library is needed.
+fastapi==0.163.2
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+pydantic==2.14.3
+uvicorn==0.54.0

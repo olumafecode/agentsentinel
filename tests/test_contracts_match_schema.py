@@ -10,6 +10,7 @@ from data.synthetic import models
 from sentinel_contracts import (
     SessionClaims,
     actions,
+    approvals,
     audit,
     explanations,
     identifiers,
@@ -31,6 +32,12 @@ EXAMPLES = json.loads(
         (actions.TaskType, models.TaskType),
         (audit.AuditEventType, models.AuditEventType),
         (risk.RiskBand, models.RiskBand),
+        (approvals.StaffRole, models.StaffRole),
+        (approvals.ApprovalKind, models.ApprovalKind),
+        (approvals.ApprovalStatus, models.ApprovalStatus),
+        (approvals.MakerDecision, models.MakerDecision),
+        (approvals.CheckerDecision, models.CheckerDecision),
+        (approvals.ApprovalOutcome, models.ApprovalOutcome),
     ],
 )
 def test_enumerations_have_the_same_values(contract_enum, schema_enum):
@@ -46,6 +53,7 @@ def test_enumerations_have_the_same_values(contract_enum, schema_enum):
         "AgentId",
         "SessionId",
         "ApprovalId",
+        "StaffId",
         "CorrelationId",
         "SemVer",
         "ToolName",
@@ -137,4 +145,19 @@ def test_stored_explanation_evidence_is_the_live_contract():
     live = explanations.ExplanationEvidence.model_validate(
         EXAMPLES["ExplanationEvidence"]
     )
+    assert live.model_dump(mode="json") == stored.model_dump(mode="json")
+
+
+@pytest.mark.parametrize(
+    ("contract", "entity"),
+    [
+        (approvals.StaffMember, models.StaffMember),
+        (approvals.ApprovalRequest, models.ApprovalRequest),
+    ],
+)
+def test_stored_staff_and_approvals_are_the_live_contracts(contract, entity):
+    name = entity.__name__
+    assert set(contract.model_fields) == set(entity.model_fields)
+    stored = entity.model_validate(EXAMPLES[name])
+    live = contract.model_validate(EXAMPLES[name])
     assert live.model_dump(mode="json") == stored.model_dump(mode="json")

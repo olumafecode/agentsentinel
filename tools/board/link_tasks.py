@@ -260,12 +260,12 @@ def main(argv: list[str] | None = None) -> int:
         for error in result.errors:
             print(f"  - {error}")
     if result.unplanned:
-        which = (
-            f"None of the {len(result.rows)} tasks has"
-            if len(result.unplanned) == len(result.rows)
-            else f"{', '.join(result.unplanned)} {'has' if len(result.unplanned) == 1 else 'have'}"
-        )
-        print(f"{which} an issue yet. Run plan-sprint for their sprint first.")
+        if len(result.unplanned) == len(result.rows):
+            missing = f"None of the {len(result.rows)} tasks has an issue yet"
+        else:
+            verb = "has" if len(result.unplanned) == 1 else "have"
+            missing = f"{', '.join(result.unplanned)} {verb} no issue yet"
+        print(f"{missing}. Run plan-sprint for their sprint first.")
     if result.errors or result.unplanned:
         return 1
 

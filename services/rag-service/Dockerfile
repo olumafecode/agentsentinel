@@ -35,9 +35,10 @@ RUN pip install --no-deps ./libs/sentinel-contracts ./services/rag-service \
 
 # The policy documents the service retrieves from and cites, with their README,
 # which holds the table the fallback explanation uses.
+COPY data/policy-documents ./policy-documents
+
 # The download writes some cache files readable by root only; the service runs as
 # another user, so every file in the model folder is made readable.
-COPY data/policy-documents ./policy-documents
 RUN python -m rag_service download-model \
     && mkdir -p /srv/models \
     && chmod -R a+rX /srv/models \

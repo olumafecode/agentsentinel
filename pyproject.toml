@@ -23,6 +23,7 @@ pythonpath = [
     "services/sentinel-gateway/src",
     "services/risk-engine/src",
     "services/rag-service/src",
+    "services/approval-service/src",
 ]
 addopts = ["--import-mode=importlib"]
 

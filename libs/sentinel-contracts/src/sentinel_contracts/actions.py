@@ -83,6 +83,7 @@ class ReasonCode(StrEnum):
     DEPENDENCY_UNAVAILABLE = "DEPENDENCY_UNAVAILABLE"
     APPROVED_BY_HUMAN = "APPROVED_BY_HUMAN"
     REJECTED_BY_HUMAN = "REJECTED_BY_HUMAN"
+    APPROVAL_EXPIRED = "APPROVAL_EXPIRED"
 
 
 Summary = Annotated[str, StringConstraints(min_length=3, max_length=300)]

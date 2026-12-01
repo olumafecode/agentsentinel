@@ -26,7 +26,7 @@ def test_it_is_alive_and_ready_with_the_packaged_policies(make_client, policies)
     assert ready.json() == {
         "status": "ready",
         "corpus_sha256": policies.sha256,
-        "sections": 70,
+        "sections": len(policies.citable),
         "embedding_model": "hash",
         "index": "memory",
         "llm": "mock-1.0",

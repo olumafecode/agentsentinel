@@ -168,6 +168,28 @@ def test_the_command_writes_nothing_while_any_row_is_wrong(tmp_path, capsys):
     assert "Nothing was changed." in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("planned", "message"),
+    [
+        (US_02A[:4], "US-02a.5 has no issue yet. Run plan-sprint"),
+        (US_02A[:3], "US-02a.4, US-02a.5 have no issue yet. Run plan-sprint"),
+        ([], "None of the 5 tasks has an issue yet. Run plan-sprint"),
+    ],
+)
+def test_the_command_names_the_tasks_without_an_issue(
+    tmp_path, capsys, planned, message
+):
+    planning = tmp_path / "planning.md"
+    planning.write_text(table(US_02A), encoding="utf-8")
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps(board_state(planned)), encoding="utf-8")
+
+    code = link_tasks.main(["--repo", "o/r", str(planning), "--state", str(state)])
+
+    assert code == 1
+    assert message in capsys.readouterr().out
+
+
 def test_the_command_fills_the_links_and_keeps_windows_line_endings(tmp_path):
     planning = tmp_path / "planning.md"
     planning.write_bytes(table(US_02A).replace("\n", "\r\n").encode("utf-8"))

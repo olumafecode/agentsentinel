@@ -10,7 +10,9 @@ Everything AgentSentinel stores or tests with is invented. This folder defines t
 | `dataset/` | The labelled action dataset for the risk model (US-21): the generator, the labeller, the frozen manifest and the dataset card. |
 | `README.md` | This document: the rules, the entities and every field. |
 
-Schema version: **1.0.0** (`SCHEMA_VERSION` in `models.py`). A change to any entity goes through a pull request, bumps the version and updates this document. A test fails if a model field is missing from this page.
+Schema version: **1.1.0** (`SCHEMA_VERSION` in `models.py`). A change to any entity goes through a pull request, bumps the version and updates this document. A test fails if a model field is missing from this page.
+
+Version 1.1.0 (US-03) adds `StaffMember`, gives staff IDs the form of the usernames staff sign in with, such as `USRRAPP001`, and records an approval in two steps, a maker's and a checker's (RAP-4.1, ADR-020).
 
 ## Rules for synthetic data
 
@@ -41,6 +43,7 @@ erDiagram
     ToolDefinition ||--o{ ToolCall : "is requested by"
     ToolCall ||--o| RiskAssessment : "is scored by"
     ToolCall ||--o| ApprovalRequest : "may be held by"
+    StaffMember ||--o{ ApprovalRequest : "reviews or decides"
     ToolCall ||--|{ AuditEvent : "is recorded as"
     ToolCall ||--o| ExplanationEvidence : "is explained by"
     PolicyVersion ||--o{ AuditEvent : "was in force for"
@@ -177,21 +180,45 @@ The risk model's score for one action.
 | `top_features` | list of text | Features that contributed most, where the model supports it | `["threshold_proximity", "tool_category"]` |
 | `assessed_at` | date and time with time zone (UTC) | When the score was produced (UTC) | `2026-03-14T15:02:11Z` |
 
+### StaffMember
+
+A member of the bank's staff who signs in to the dashboard. Passwords are secrets kept in `.env` and stored only as hashes by the approval service; they are never part of the data.
+
+| Field | Type | Meaning | Example |
+|---|---|---|---|
+| `staff_id` | `USR`, 2 to 5 capital letters and 3 digits | Username the member of staff signs in with | `USRRAPP001` |
+| `display_name` | text, up to 80 characters | Invented name shown on screens | `Morgan Hale` |
+| `roles` | list of `approval_maker`, `approval_checker`, `analyst`, `administrator` | What the member of staff may do | `["approval_maker"]` |
+| `active` | true or false | False once an administrator disables the account | `true` |
+| `created_at` | date and time with time zone (UTC) | When the account was created (UTC) | `2026-03-01T09:00:00Z` |
+| `last_sign_in_at` | date and time with time zone (UTC), or empty | Last successful sign-in (UTC) | `2026-03-14T15:05:10Z` |
+
 ### ApprovalRequest
 
-A held action waiting for, or decided by, a human approver.
+A held action waiting for, or decided by, staff. A refund is decided in two steps: an approval maker reviews it and declines it, which ends it, or passes it on; an approval checker then approves or rejects it. Any other held action is decided by a checker alone. Each step carries the person, the decision, their reason and the time, and the same person never takes both steps (RAP-4.1, AAP-6.1).
 
 | Field | Type | Meaning | Example |
 |---|---|---|---|
 | `approval_id` | `APR-` and 6 digits | Approval request identifier | `APR-000007` |
 | `correlation_id` | UUID version 4 | Held action | `3f2b8c1e-5a7d-4e9b-9c1a-2d4f6a8b0c1e` |
 | `requested_by` | `AGT-` and 3 digits | Agent whose action is held | `AGT-001` |
+| `customer_id` | `CUS-` and 6 digits | Customer the held action is for | `CUS-000123` |
+| `tool_name` | lower-case name | Tool the held action calls | `issue_refund` |
+| `kind` | one of `refund`, `other` | refund: a maker, then a checker; other: a checker alone | `refund` |
 | `reason` | text, up to 300 characters | Why the action needs a person | `Refund of 750.00 USD is above the automatic limit of 200.00 USD` |
-| `status` | one of `pending`, `approved`, `rejected`, `expired` | pending, approved, rejected or expired | `approved` |
-| `approver_id` | `USR-` and 4 digits, or empty | Staff member who decided | `USR-0003` |
+| `status` | one of `pending_review`, `pending_approval`, `approved`, `rejected`, `expired` | Where the request stands | `approved` |
+| `maker_id` | staff ID, or empty | Approval maker who reviewed a refund | `USRRAPP001` |
+| `maker_decision` | one of `proceed`, `decline`, or empty | The maker's decision; a decline ends the request | `proceed` |
+| `maker_comment` | text, 3 to 500 characters, or empty | The maker's reason | `The purchase is on the customer's own account and the order was never delivered.` |
+| `made_at` | date and time with time zone (UTC), or empty | When the maker decided (UTC) | `2026-03-14T15:06:02Z` |
+| `checker_id` | staff ID, or empty | Approval checker who decided | `USRRAPP002` |
+| `checker_decision` | one of `approve`, `reject`, or empty | The checker's decision | `approve` |
+| `checker_comment` | text, 3 to 500 characters, or empty | The checker's reason | `Agreed: the amount matches the original purchase and the risk score is low.` |
+| `checked_at` | date and time with time zone (UTC), or empty | When the checker decided (UTC) | `2026-03-14T15:09:40Z` |
 | `created_at` | date and time with time zone (UTC) | When the request was raised (UTC) | `2026-03-14T15:02:12Z` |
 | `expires_at` | date and time with time zone (UTC) | When an undecided request lapses (UTC) | `2026-03-14T16:02:12Z` |
-| `decided_at` | date and time with time zone (UTC), or empty | When it was decided (UTC) | `2026-03-14T15:09:40Z` |
+| `outcome` | one of `executed`, `stopped`, or empty | What the gateway did once the request was settled | `executed` |
+| `closed_at` | date and time with time zone (UTC), or empty | When the gateway acted on the decision (UTC) | `2026-03-14T15:09:42Z` |
 
 ### AuditEvent
 
