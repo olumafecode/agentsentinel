@@ -15,6 +15,7 @@ DisputeId = Annotated[str, StringConstraints(pattern=r"^DSP-\d{6}$")]
 AgentId = Annotated[str, StringConstraints(pattern=r"^AGT-\d{3}$")]
 SessionId = Annotated[str, StringConstraints(pattern=r"^SES-\d{8}$")]
 ApprovalId = Annotated[str, StringConstraints(pattern=r"^APR-\d{6}$")]
+StaffId = Annotated[str, StringConstraints(pattern=r"^USR[A-Z]{2,5}\d{3}$")]
 CorrelationId = Annotated[
     str,
     StringConstraints(

@@ -7,7 +7,7 @@ Every row is one action that Vera proposes to the demo bank, labelled with what 
 | Version | 1.0.0 |
 | Seed | 20261109 |
 | Events | 3,556 in 1,130 sessions |
-| Row format | `LabelledActionEvent` in `data/synthetic/models.py`, schema version 1.0.0 |
+| Row format | `LabelledActionEvent` in `data/synthetic/models.py`, frozen with schema version 1.0.0; the row format is the same in every later 1.x schema so far (`ROW_FORMAT_VERSION` in `files.py`) |
 | Labels | The rules in [labelling-rules.md](../labelling-rules.md), applied by `labeller.py` |
 | Bank policy | Version 1.0.0 of `policies/opa`: the labels were frozen against it |
 | Story | US-21 (#30), tasks #153 to #156 |

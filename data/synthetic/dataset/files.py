@@ -37,6 +37,12 @@ MANIFEST = HERE / "manifest.json"
 REVIEW_SAMPLE = HERE / "review-sample.md"
 OUTPUT = HERE / "output"
 """Where the split files are written by default. Git ignores this folder."""
+ROW_FORMAT_VERSION = "1.0.0"
+"""The schema version in which LabelledActionEvent, the format of every row, last
+changed. Data frozen with this schema version or any later one up to SCHEMA_VERSION
+has rows in today's format, so a change to another entity of the schema does not make
+the frozen data out of date. Whoever changes LabelledActionEvent raises this to the
+new SCHEMA_VERSION, which does."""
 
 NAME = "agentsentinel-labelled-actions"
 RULES = tuple(f"R{number}" for number in range(1, 10))
@@ -144,6 +150,23 @@ def manifest(dataset: Dataset) -> dict[str, Any]:
     }
 
 
+def same_row_format(schema_version: object) -> bool:
+    """True when data frozen with ``schema_version`` has rows in today's format."""
+    try:
+        version = parse_version(str(schema_version))
+    except ValueError:
+        return False
+    return parse_version(ROW_FORMAT_VERSION) <= version <= parse_version(SCHEMA_VERSION)
+
+
+def parse_version(text: str) -> tuple[int, int, int]:
+    parts = text.split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        raise ValueError(f"{text!r} is not a version such as 1.0.0")
+    major, minor, patch = (int(part) for part in parts)
+    return major, minor, patch
+
+
 def load_manifest(manifest_file: Path = MANIFEST) -> dict[str, Any]:
     return json.loads(manifest_file.read_text(encoding="utf-8"))
 
@@ -153,13 +176,20 @@ def differences(dataset: Dataset, frozen: Mapping[str, Any]) -> list[str]:
 
     policy_version is not compared: it records which policy bundle the labels were
     frozen with. A policy change that changes any label changes the checksums.
+    schema_version records the schema the data was frozen with; any version from
+    ROW_FORMAT_VERSION to SCHEMA_VERSION has the same row format.
     """
     built = manifest(dataset)
     found = [
         f"{key} is {built[key]!r}, the manifest says {frozen.get(key)!r}"
-        for key in ("name", "generator_version", "schema_version", "seed")
+        for key in ("name", "generator_version", "seed")
         if built[key] != frozen.get(key)
     ]
+    if not same_row_format(frozen.get("schema_version")):
+        found.append(
+            f"the manifest says schema_version {frozen.get('schema_version')!r}, but "
+            f"rows in today's format need {ROW_FORMAT_VERSION} to {SCHEMA_VERSION}"
+        )
     for split, entry in built["splits"].items():
         if entry != frozen.get("splits", {}).get(split):
             found.append(f"the {split} split is not the frozen one")

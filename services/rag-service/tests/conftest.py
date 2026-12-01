@@ -8,6 +8,7 @@ pgvector and an account that can create databases, given as AUDIT_TEST_DATABASE_
 """
 
 import os
+import re
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
@@ -130,6 +131,23 @@ def policy_dir():
 @pytest.fixture(scope="session")
 def policies(policy_dir):
     return corpus.load(policy_dir)
+
+
+@pytest.fixture(scope="session")
+def written(policy_dir):
+    """What the documents say, read without the corpus parser: how many section
+    headings they have, and each document's version."""
+    heading = re.compile(r"^### [A-Z]{3}-\d{1,2}\.\d{1,2} ", re.MULTILINE)
+    version = re.compile(
+        r"^\| Document ID \| ([A-Z]{3}) \|\n\| Version \| (\S+) \|", re.MULTILINE
+    )
+    texts = [
+        p.read_text("utf-8") for p in policy_dir.glob("*.md") if p.name != "README.md"
+    ]
+    return {
+        "sections": sum(len(heading.findall(text)) for text in texts),
+        "versions": dict(match for text in texts for match in version.findall(text)),
+    }
 
 
 @pytest.fixture(scope="session")

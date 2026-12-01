@@ -37,7 +37,7 @@ The second rule.
 """
 
 
-def test_every_document_becomes_its_sections(policies):
+def test_every_document_becomes_its_sections(policies, written):
     ids = [section.section_id for section in policies.sections]
 
     assert {section.document_id for section in policies.sections} == {
@@ -46,19 +46,19 @@ def test_every_document_becomes_its_sections(policies):
         "IRS",
         "RAP",
     }
-    assert len(ids) == len(set(ids)) == 70
+    assert len(ids) == len(set(ids)) == written["sections"]
     assert all(section.text for section in policies.sections)
 
 
-def test_a_section_keeps_its_heading_and_text(policies):
+def test_a_section_keeps_its_heading_and_text(policies, written):
     section = policies.by_id()["RAP-3.3"]
 
     assert section.title == "Refunds above the automatic limit need approval"
     assert section.document_title == "Refund Authorization Policy"
     assert section.part == "3. Amounts and limits"
     assert section.passage().startswith(
-        "Refund Authorization Policy (RAP version 1.1), 3. Amounts and limits, "
-        "RAP-3.3 Refunds above the automatic limit need approval\n"
+        f"Refund Authorization Policy (RAP version {written['versions']['RAP']}), "
+        "3. Amounts and limits, RAP-3.3 Refunds above the automatic limit need approval\n"
     )
     assert "200.00 USD" in section.text
 

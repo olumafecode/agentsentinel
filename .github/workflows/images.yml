@@ -33,6 +33,8 @@ jobs:
             dockerfile: services/rag-service/Dockerfile
           - name: audit-service
             dockerfile: services/audit-service/Dockerfile
+          - name: approval-service
+            dockerfile: services/approval-service/Dockerfile
           - name: banking-agent
             dockerfile: apps/banking-agent/Dockerfile
           - name: opa

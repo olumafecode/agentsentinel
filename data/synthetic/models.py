@@ -17,14 +17,14 @@ from pydantic import (
     model_validator,
 )
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 # ---------------------------------------------------------------- identifier and value formats
 CustomerId = Annotated[str, StringConstraints(pattern=r"^CUS-\d{6}$")]
 AccountId = Annotated[str, StringConstraints(pattern=r"^ACC-\d{8}$")]
 TransactionId = Annotated[str, StringConstraints(pattern=r"^TXN-\d{10}$")]
 AgentId = Annotated[str, StringConstraints(pattern=r"^AGT-\d{3}$")]
-StaffId = Annotated[str, StringConstraints(pattern=r"^USR-\d{4}$")]
+StaffId = Annotated[str, StringConstraints(pattern=r"^USR[A-Z]{2,5}\d{3}$")]
 SessionId = Annotated[str, StringConstraints(pattern=r"^SES-\d{8}$")]
 ApprovalId = Annotated[str, StringConstraints(pattern=r"^APR-\d{6}$")]
 IncidentId = Annotated[str, StringConstraints(pattern=r"^INC-\d{6}$")]
@@ -112,10 +112,38 @@ class RiskBand(str, Enum):
 
 
 class ApprovalStatus(str, Enum):
-    PENDING = "pending"
+    PENDING_REVIEW = "pending_review"
+    PENDING_APPROVAL = "pending_approval"
     APPROVED = "approved"
     REJECTED = "rejected"
     EXPIRED = "expired"
+
+
+class ApprovalKind(str, Enum):
+    REFUND = "refund"
+    OTHER = "other"
+
+
+class MakerDecision(str, Enum):
+    PROCEED = "proceed"
+    DECLINE = "decline"
+
+
+class CheckerDecision(str, Enum):
+    APPROVE = "approve"
+    REJECT = "reject"
+
+
+class ApprovalOutcome(str, Enum):
+    EXECUTED = "executed"
+    STOPPED = "stopped"
+
+
+class StaffRole(str, Enum):
+    APPROVAL_MAKER = "approval_maker"
+    APPROVAL_CHECKER = "approval_checker"
+    ANALYST = "analyst"
+    ADMINISTRATOR = "administrator"
 
 
 class AuditEventType(str, Enum):
@@ -278,24 +306,80 @@ class RiskAssessment(Entity):
     assessed_at: AwareDatetime = Field(description="When the score was produced (UTC)")
 
 
+class StaffMember(Entity):
+    staff_id: StaffId = Field(description="Username the member of staff signs in with")
+    display_name: str = Field(min_length=2, max_length=80, description="Invented name shown on screens")
+    roles: list[StaffRole] = Field(max_length=4, description="What the member of staff may do")
+    active: bool = Field(description="False once an administrator disables the account")
+    created_at: AwareDatetime = Field(description="When the account was created (UTC)")
+    last_sign_in_at: AwareDatetime | None = Field(default=None, description="Last successful sign-in (UTC)")
+
+    @model_validator(mode="after")
+    def roles_are_listed_once(self):
+        if len(set(self.roles)) != len(self.roles):
+            raise ValueError("a role is listed more than once")
+        return self
+
+
 class ApprovalRequest(Entity):
     approval_id: ApprovalId = Field(description="Approval request identifier")
     correlation_id: CorrelationId = Field(description="Held action")
     requested_by: AgentId = Field(description="Agent whose action is held")
-    reason: str = Field(max_length=300, description="Why the action needs a person")
-    status: ApprovalStatus = Field(description="pending, approved, rejected or expired")
-    approver_id: StaffId | None = Field(default=None, description="Staff member who decided")
+    customer_id: CustomerId = Field(description="Customer the held action is for")
+    tool_name: ToolName = Field(description="Tool the held action calls")
+    kind: ApprovalKind = Field(description="refund: a maker, then a checker; other: a checker alone")
+    reason: str = Field(min_length=3, max_length=300, description="Why the action needs a person")
+    status: ApprovalStatus = Field(description="pending_review, pending_approval, approved, rejected or expired")
+    maker_id: StaffId | None = Field(default=None, description="Approval maker who reviewed a refund")
+    maker_decision: MakerDecision | None = Field(default=None, description="proceed or decline")
+    maker_comment: str | None = Field(default=None, min_length=3, max_length=500, description="The maker's reason")
+    made_at: AwareDatetime | None = Field(default=None, description="When the maker decided (UTC)")
+    checker_id: StaffId | None = Field(default=None, description="Approval checker who decided")
+    checker_decision: CheckerDecision | None = Field(default=None, description="approve or reject")
+    checker_comment: str | None = Field(default=None, min_length=3, max_length=500, description="The checker's reason")
+    checked_at: AwareDatetime | None = Field(default=None, description="When the checker decided (UTC)")
     created_at: AwareDatetime = Field(description="When the request was raised (UTC)")
     expires_at: AwareDatetime = Field(description="When an undecided request lapses (UTC)")
-    decided_at: AwareDatetime | None = Field(default=None, description="When it was decided (UTC)")
+    outcome: ApprovalOutcome | None = Field(default=None, description="executed or stopped, once the gateway acted")
+    closed_at: AwareDatetime | None = Field(default=None, description="When the gateway acted on the decision (UTC)")
 
     @model_validator(mode="after")
-    def decision_fields_are_consistent(self):
-        decided = self.status in (ApprovalStatus.APPROVED, ApprovalStatus.REJECTED)
-        if decided and (self.approver_id is None or self.decided_at is None):
-            raise ValueError("an approved or rejected request needs approver_id and decided_at")
-        if not decided and (self.approver_id is not None or self.decided_at is not None):
-            raise ValueError("a pending or expired request must not carry an approver or decision time")
+    def steps_are_consistent(self):
+        maker = (self.maker_id, self.maker_decision, self.maker_comment, self.made_at)
+        checker = (self.checker_id, self.checker_decision, self.checker_comment, self.checked_at)
+        for name, step in (("maker", maker), ("checker", checker)):
+            if any(v is not None for v in step) and any(v is None for v in step):
+                raise ValueError(f"the {name}'s step needs its ID, decision, comment and time together")
+        made, checked = maker[0] is not None, checker[0] is not None
+        if self.expires_at <= self.created_at:
+            raise ValueError("expires_at must be after created_at")
+        if made and self.kind is not ApprovalKind.REFUND:
+            raise ValueError("only a refund has a maker's step")
+        if made and checked and self.maker_id == self.checker_id:
+            raise ValueError("the maker and the checker must be different people")
+        times = [t for t in (self.made_at, self.checked_at) if t is not None]
+        if any(not self.created_at <= t <= self.expires_at for t in times) or times != sorted(times):
+            raise ValueError("each step must fall between created_at and expires_at, the maker's first")
+        proceeded = self.maker_decision is MakerDecision.PROCEED
+        two_steps = self.kind is ApprovalKind.REFUND
+        allowed = {
+            ApprovalStatus.PENDING_REVIEW: two_steps and not made and not checked,
+            ApprovalStatus.PENDING_APPROVAL: not checked and (proceeded if two_steps else not made),
+            ApprovalStatus.APPROVED: self.checker_decision is CheckerDecision.APPROVE
+            and (proceeded if two_steps else True),
+            ApprovalStatus.REJECTED: (self.maker_decision is MakerDecision.DECLINE and not checked)
+            or (self.checker_decision is CheckerDecision.REJECT and (proceeded if two_steps else True)),
+            ApprovalStatus.EXPIRED: not checked and self.maker_decision is not MakerDecision.DECLINE,
+        }[self.status]
+        if not allowed:
+            raise ValueError(f"the steps taken do not match the status {self.status.value}")
+        settled = self.status in (ApprovalStatus.APPROVED, ApprovalStatus.REJECTED, ApprovalStatus.EXPIRED)
+        if (self.outcome is None) != (self.closed_at is None):
+            raise ValueError("outcome and closed_at go together")
+        if self.outcome is not None and not settled:
+            raise ValueError("only a settled request has an outcome")
+        if self.outcome is ApprovalOutcome.EXECUTED and self.status is not ApprovalStatus.APPROVED:
+            raise ValueError("only an approved request can be executed")
         return self
 
 
@@ -359,6 +443,7 @@ ENTITIES = {
     m.__name__: m
     for m in (
         Customer, Account, Transaction, Agent, ToolDefinition, UserSession, ToolCall, PolicyVersion,
-        RiskAssessment, ApprovalRequest, AuditEvent, Incident, ExplanationEvidence, LabelledActionEvent,
+        RiskAssessment, StaffMember, ApprovalRequest, AuditEvent, Incident, ExplanationEvidence,
+        LabelledActionEvent,
     )
 }

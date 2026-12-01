@@ -76,8 +76,45 @@ def test_the_generator_never_overwrites_an_existing_file(tmp_path, capsys):
     assert make_env.main(["--output", str(output), "--force"]) == 0
 
 
+def test_the_generator_adds_only_the_missing_settings_to_an_existing_file(
+    tmp_path, capsys
+):
+    output = tmp_path / ".env"
+    assert make_env.main(["--output", str(output)]) == 0
+    full = output.read_text(encoding="utf-8")
+    kept = "\n".join(
+        line
+        for line in full.splitlines()
+        if not line.startswith(("APPROVAL_", "STAFF_"))
+    )
+    output.write_text(kept + "\n", encoding="utf-8")
+
+    assert make_env.main(["--output", str(output), "--update"]) == 0
+    assert "Added 7 setting(s)" in capsys.readouterr().out
+    updated = output.read_text(encoding="utf-8")
+    written = dict(
+        line.split("=", 1) for line in updated.splitlines() if re.match(r"^[A-Z]", line)
+    )
+    before = dict(
+        line.split("=", 1) for line in kept.splitlines() if re.match(r"^[A-Z]", line)
+    )
+    assert updated.startswith(kept)
+    assert set(written) == set(SETTINGS)
+    assert {name: written[name] for name in before} == before
+    assert all(len(written[name]) >= 32 for name in set(written) - set(before))
+
+    assert make_env.main(["--output", str(output), "--update"]) == 0
+    assert "already has every setting" in capsys.readouterr().out
+    assert output.read_text(encoding="utf-8") == updated
+
+
+def test_the_generator_updates_only_a_file_that_exists(tmp_path):
+    assert make_env.main(["--output", str(tmp_path / ".env"), "--update"]) == 1
+    assert not (tmp_path / ".env").exists()
+
+
 def test_every_dockerfile_is_built_scanned_and_watched():
-    assert len(DOCKERFILES) == 7
+    assert len(DOCKERFILES) == 8
     for dockerfile in DOCKERFILES:
         assert f"dockerfile: {dockerfile}" in IMAGES_WORKFLOW, dockerfile
         assert f"dockerfile: {dockerfile}" in COMPOSE, dockerfile

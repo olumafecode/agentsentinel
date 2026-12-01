@@ -105,16 +105,37 @@
     ],
     "assessed_at": "2026-03-14T15:02:11Z"
   },
+  "StaffMember": {
+    "staff_id": "USRRAPP001",
+    "display_name": "Morgan Hale",
+    "roles": [
+      "approval_maker"
+    ],
+    "active": true,
+    "created_at": "2026-03-01T09:00:00Z",
+    "last_sign_in_at": "2026-03-14T15:05:10Z"
+  },
   "ApprovalRequest": {
     "approval_id": "APR-000007",
     "correlation_id": "3f2b8c1e-5a7d-4e9b-9c1a-2d4f6a8b0c1e",
     "requested_by": "AGT-001",
+    "customer_id": "CUS-000123",
+    "tool_name": "issue_refund",
+    "kind": "refund",
     "reason": "Refund of 750.00 USD is above the automatic limit of 200.00 USD",
     "status": "approved",
-    "approver_id": "USR-0003",
+    "maker_id": "USRRAPP001",
+    "maker_decision": "proceed",
+    "maker_comment": "The purchase is on the customer's own account and the order was never delivered.",
+    "made_at": "2026-03-14T15:06:02Z",
+    "checker_id": "USRRAPP002",
+    "checker_decision": "approve",
+    "checker_comment": "Agreed: the amount matches the original purchase and the risk score is low.",
+    "checked_at": "2026-03-14T15:09:40Z",
     "created_at": "2026-03-14T15:02:12Z",
     "expires_at": "2026-03-14T16:02:12Z",
-    "decided_at": "2026-03-14T15:09:40Z"
+    "outcome": "executed",
+    "closed_at": "2026-03-14T15:09:42Z"
   },
   "AuditEvent": {
     "event_id": "EVT-000001",

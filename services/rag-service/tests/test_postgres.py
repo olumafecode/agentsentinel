@@ -38,7 +38,7 @@ def test_ingest_stores_every_citable_section_once(migrated, policies, embedder):
             "SELECT count(*), count(DISTINCT section_id) FROM rag.policy_sections"
         ).fetchone()
     assert corpus_row == [(policies.sha256, embedder.name, embedder.dimension)]
-    assert sections == (70, 70)
+    assert sections == (len(policies.citable),) * 2
 
 
 def test_a_changed_corpus_replaces_the_stored_one(migrated, policies, embedder):
@@ -124,7 +124,7 @@ def test_the_service_role_can_read_and_replace_sections_and_nothing_else(migrate
     assert role == (False, False, False)
 
 
-def test_setup_migrates_and_ingests_from_the_command_line(database, capsys):
+def test_setup_migrates_and_ingests_from_the_command_line(database, policies, capsys):
     env = {
         "RAG_ADMIN_DATABASE_URL": database.admin_url,
         "RAG_DB_PASSWORD": database.password,
@@ -137,5 +137,5 @@ def test_setup_migrates_and_ingests_from_the_command_line(database, capsys):
 
     out = capsys.readouterr().out
     assert "Applied 1 migration(s): 001_policy_sections" in out
-    assert "Stored 70 policy sections" in out
-    assert "Already stored: 70 policy sections" in out
+    assert f"Stored {len(policies.citable)} policy sections" in out
+    assert f"Already stored: {len(policies.citable)} policy sections" in out

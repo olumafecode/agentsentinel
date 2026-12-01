@@ -1,12 +1,14 @@
 # The whole AgentSentinel stack on one machine (US-20).
 #
 #   py tools/dev/make_env.py                  once: writes .env with random keys
+#   py tools/dev/make_env.py --update         when .env.example gains settings: adds only those
 #   docker compose up --build --wait          start and wait until every service is healthy
 #   docker compose run --rm vera              run Vera's active scenarios through the gateway
 #   docker compose run --rm audit verify-chain    check the audit hash chain
 #   docker compose down                       stop (add -v to delete the database too)
 #
-# Only the gateway, the bank and OPA publish ports, and only on 127.0.0.1.
+# Only the gateway, the bank, OPA and the approval service publish ports, and only on
+# 127.0.0.1.
 name: agentsentinel
 
 x-hardened: &hardened
@@ -19,6 +21,7 @@ x-database-urls:
   admin: &admin-url postgresql://agentsentinel:${POSTGRES_PASSWORD}@postgres:5432/agentsentinel
   gateway: &gateway-url postgresql://sentinel_gateway:${AUDIT_GATEWAY_DB_PASSWORD}@postgres:5432/agentsentinel
   rag: &rag-url postgresql://rag_service:${RAG_DB_PASSWORD}@postgres:5432/agentsentinel
+  approval: &approval-url postgresql://approval_service:${APPROVAL_DB_PASSWORD}@postgres:5432/agentsentinel
 
 services:
   postgres:
@@ -147,6 +150,54 @@ services:
       timeout: 3s
       retries: 20
       start_period: 30s
+    restart: unless-stopped
+
+  # One-shot: creates the approvals schema and the approval service's database role,
+  # then the four seeded members of staff with their first passwords from .env. Safe to
+  # run again: staff who already exist are left as they are.
+  approval-setup:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: services/approval-service/Dockerfile
+    image: agentsentinel/approval-service:local
+    command: ["python", "-m", "approval_service", "setup"]
+    environment:
+      APPROVAL_ADMIN_DATABASE_URL: *admin-url
+      APPROVAL_DB_PASSWORD: ${APPROVAL_DB_PASSWORD:?Set APPROVAL_DB_PASSWORD in .env}
+      APPROVAL_DATABASE_URL: *approval-url
+      STAFF_PASSWORD_USRRAPP001: ${STAFF_PASSWORD_USRRAPP001:?Set STAFF_PASSWORD_USRRAPP001 in .env}
+      STAFF_PASSWORD_USRRAPP002: ${STAFF_PASSWORD_USRRAPP002:?Set STAFF_PASSWORD_USRRAPP002 in .env}
+      STAFF_PASSWORD_USRRAV001: ${STAFF_PASSWORD_USRRAV001:?Set STAFF_PASSWORD_USRRAV001 in .env}
+      STAFF_PASSWORD_USRASA001: ${STAFF_PASSWORD_USRASA001:?Set STAFF_PASSWORD_USRASA001 in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Holds high-impact actions until staff approve or reject them (US-03, ADR-020). Staff
+  # sign in with their staff ID and the password in .env; try the API on
+  # http://127.0.0.1:8004/docs. Held actions lapse after 60 minutes here, for
+  # demonstrations (production uses 24 hours); an administrator can change it.
+  approval-service:
+    <<: *hardened
+    image: agentsentinel/approval-service:local
+    environment:
+      APPROVAL_DATABASE_URL: *approval-url
+      APPROVAL_SERVICE_KEY: ${APPROVAL_SERVICE_KEY:?Set APPROVAL_SERVICE_KEY in .env}
+      STAFF_TOKEN_KEY: ${STAFF_TOKEN_KEY:?Set STAFF_TOKEN_KEY in .env}
+      APPROVAL_LAPSE_MINUTES: "60"
+    depends_on:
+      approval-setup:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8004:8004"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/readyz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
     restart: unless-stopped
 
   gateway:

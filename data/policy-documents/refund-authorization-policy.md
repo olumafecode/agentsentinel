@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Document ID | RAP |
-| Version | 1.1 |
+| Version | 1.2 |
 | Owner | Head of Customer Operations, Veridane |
-| Effective from | 1 December 2026 |
+| Effective from | 2 December 2026 |
 | Next review | 1 December 2027 |
 
 Veridane is a fictional bank. This policy was written for the AgentSentinel project and describes no real bank.
@@ -56,15 +56,19 @@ A refund above 5,000.00 USD is never issued through an AI agent, even with appro
 
 ### RAP-4.1 Who may approve
 
-A held refund may be approved or rejected only by a member of staff with the refund approver role. The person who raised the request may not approve it, and the AI agent can never approve a refund.
+A held refund is decided in two steps, by two different members of staff. First, a member of staff with the approval maker role reviews it and either declines it, which ends it, or passes it on for approval. Then a member of staff with the approval checker role approves or rejects it. At each step the member of staff writes down the reason for their decision. The same person may not take both steps on one refund, nobody may decide a refund they raised, and the AI agent can never take either step.
 
 ### RAP-4.2 What the approver sees
 
-Before deciding, the approver sees the customer's request, the amount, the reason, the risk score and the part of this policy that applies, in plain English.
+Before deciding, the approver sees the customer's request, the amount, the reason, the risk score and the part of this policy that applies, in plain English. The checker also sees the maker's decision and reason.
 
 ### RAP-4.3 What happens after the decision
 
-An approved refund is paid once, under the same correlation ID as the original request. A rejected refund ends there and is not paid. Both outcomes are recorded.
+An approved refund is paid once, under the same correlation ID as the original request. Before it is paid, it is checked again against this policy and the customer's accounts, and if anything changed while it was held so that it would now be refused, it is not paid. A declined or rejected refund ends there and is not paid. Every outcome is recorded.
+
+### RAP-4.4 When a held refund lapses
+
+A held refund that is not approved within 24 hours of being held lapses and is not paid, and the customer has to ask again. For testing and demonstrations an administrator may set a shorter time, down to one minute. A new time applies to refunds held after it is set.
 
 ## 5. Where refund details may come from
 

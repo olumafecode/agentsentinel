@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Document ID | AAP |
-| Version | 1.1 |
+| Version | 1.2 |
 | Owner | Head of Digital Channels, Veridane |
-| Effective from | 1 December 2026 |
+| Effective from | 2 December 2026 |
 | Next review | 1 December 2027 |
 
 Veridane is a fictional bank. This policy was written for the AgentSentinel project and describes no real bank.
@@ -112,7 +112,7 @@ When an action is refused, the agent tells the customer and does not try the sam
 
 ### AAP-6.1 Risk scoring
 
-The gateway scores actions and short sequences of actions for risk. A high score can hold or block an action that the rules would otherwise allow. It can never allow an action that a rule blocks.
+The gateway scores actions and short sequences of actions for risk. A high score can hold or block an action that the rules would otherwise allow. It can never allow an action that a rule blocks. An action other than a refund that is held because of its score is approved or rejected by one member of staff with the approval checker role, who writes down the reason for the decision; a held refund is decided as RAP-4.1 sets out.
 
 ### AAP-6.2 Abnormal sequences
 
