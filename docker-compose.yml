@@ -7,8 +7,8 @@
 #   docker compose run --rm audit verify-chain    check the audit hash chain
 #   docker compose down                       stop (add -v to delete the database too)
 #
-# Only the gateway, the bank, OPA and the approval service publish ports, and only on
-# 127.0.0.1.
+# Staff sign in to the dashboard on http://localhost:8005. Only the gateway, the bank,
+# OPA, the approval service and the dashboard publish ports, and only on 127.0.0.1.
 name: agentsentinel
 
 x-hardened: &hardened
@@ -22,6 +22,7 @@ x-database-urls:
   gateway: &gateway-url postgresql://sentinel_gateway:${AUDIT_GATEWAY_DB_PASSWORD}@postgres:5432/agentsentinel
   rag: &rag-url postgresql://rag_service:${RAG_DB_PASSWORD}@postgres:5432/agentsentinel
   approval: &approval-url postgresql://approval_service:${APPROVAL_DB_PASSWORD}@postgres:5432/agentsentinel
+  audit-reader: &audit-reader-url postgresql://audit_reader:${AUDIT_READER_DB_PASSWORD}@postgres:5432/agentsentinel
 
 services:
   postgres:
@@ -39,7 +40,8 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # One-shot: creates the audit schema and the gateway's database role, then exits.
+  # One-shot: creates the audit schema, the gateway's database role and the read-only
+  # audit_reader role the dashboard uses (ADR-022), then exits.
   # Also runs the audit commands: docker compose run --rm audit verify-chain
   audit:
     <<: *hardened
@@ -51,6 +53,7 @@ services:
     environment:
       AUDIT_ADMIN_DATABASE_URL: *admin-url
       AUDIT_GATEWAY_DB_PASSWORD: ${AUDIT_GATEWAY_DB_PASSWORD:?Set AUDIT_GATEWAY_DB_PASSWORD in .env}
+      AUDIT_READER_DB_PASSWORD: ${AUDIT_READER_DB_PASSWORD:?Set AUDIT_READER_DB_PASSWORD in .env}
       AUDIT_DATABASE_URL: *gateway-url
     depends_on:
       postgres:
@@ -176,9 +179,9 @@ services:
     restart: "no"
 
   # Holds high-impact actions until staff approve or reject them (US-03, ADR-020). Staff
-  # sign in with their staff ID and the password in .env; try the API on
-  # http://127.0.0.1:8004/docs. Held actions lapse after 60 minutes here, for
-  # demonstrations (production uses 24 hours); an administrator can change it.
+  # use it through the dashboard; the API is on http://127.0.0.1:8004/docs. Held
+  # actions lapse after 60 minutes here, for demonstrations (production uses 24
+  # hours); an administrator can change it.
   approval-service:
     <<: *hardened
     image: agentsentinel/approval-service:local
@@ -236,6 +239,35 @@ services:
       - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  # Web screens for staff (US-03, ADR-022) on http://localhost:8005. Staff sign in with
+  # their staff ID and the password in .env. Cookies are sent over plain HTTP here,
+  # which is safe only on 127.0.0.1; behind HTTPS, set DASHBOARD_SECURE_COOKIES to true.
+  dashboard:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+    image: agentsentinel/dashboard:local
+    environment:
+      APPROVAL_SERVICE_URL: http://approval-service:8004
+      AUDIT_READER_DATABASE_URL: *audit-reader-url
+      DASHBOARD_SESSION_KEY: ${DASHBOARD_SESSION_KEY:?Set DASHBOARD_SESSION_KEY in .env}
+      DASHBOARD_SECURE_COOKIES: "false"
+    depends_on:
+      approval-service:
+        condition: service_healthy
+      audit:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8005:8005"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/readyz', timeout=2)"]
       interval: 5s
       timeout: 3s
       retries: 20

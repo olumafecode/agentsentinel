@@ -6,7 +6,9 @@ one transaction under a lock, so two migrators started together cannot clash and
 failed migration leaves the database as it was.
 
 Before the SQL runs, the gateway's login role is created, or its password updated:
-the password comes from configuration, so it cannot live in a SQL file.
+the password comes from configuration, so it cannot live in a SQL file. The
+read-only role ``audit_reader`` (ADR-022) is created the same way, and can log in
+only when a password is given for it.
 """
 
 from importlib.resources import files
@@ -15,6 +17,7 @@ import psycopg
 from psycopg import sql
 
 GATEWAY_ROLE = "sentinel_gateway"
+READER_ROLE = "audit_reader"
 MIN_PASSWORD_LENGTH = 16
 _MIGRATION_LOCK = 7_021_786_416_712_066_001
 
@@ -30,12 +33,23 @@ def pending_migrations() -> list[tuple[str, str]]:
     return scripts
 
 
-def migrate(admin_url: str, gateway_password: str) -> list[str]:
-    """Bring the audit schema up to date and return the versions applied now."""
+def migrate(
+    admin_url: str, gateway_password: str, reader_password: str | None = None
+) -> list[str]:
+    """Bring the audit schema up to date and return the versions applied now.
+
+    With ``reader_password`` the read-only role can log in with it; without, it
+    exists but cannot log in.
+    """
     if len(gateway_password) < MIN_PASSWORD_LENGTH:
         raise ValueError(
             f"the gateway's database password must be at least {MIN_PASSWORD_LENGTH} "
             "characters long"
+        )
+    if reader_password is not None and len(reader_password) < MIN_PASSWORD_LENGTH:
+        raise ValueError(
+            "the audit reader's database password must be at least "
+            f"{MIN_PASSWORD_LENGTH} characters long"
         )
     applied_now = []
     with psycopg.connect(admin_url) as conn, conn.transaction():
@@ -46,7 +60,8 @@ def migrate(admin_url: str, gateway_password: str) -> list[str]:
             " version text PRIMARY KEY,"
             " applied_at timestamptz NOT NULL DEFAULT now())"
         )
-        _ensure_gateway_role(conn, gateway_password)
+        _ensure_role(conn, GATEWAY_ROLE, gateway_password)
+        _ensure_role(conn, READER_ROLE, reader_password)
         done = {
             row[0]
             for row in conn.execute("SELECT version FROM audit.schema_migrations")
@@ -62,13 +77,19 @@ def migrate(admin_url: str, gateway_password: str) -> list[str]:
     return applied_now
 
 
-def _ensure_gateway_role(conn: psycopg.Connection, password: str) -> None:
+def _ensure_role(conn: psycopg.Connection, role: str, password: str | None) -> None:
+    """Create ``role`` or update it. Without a password it cannot log in."""
     exists = conn.execute(
-        "SELECT 1 FROM pg_roles WHERE rolname = %s", (GATEWAY_ROLE,)
+        "SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)
     ).fetchone()
     verb = "ALTER" if exists else "CREATE"
+    login = (
+        sql.SQL("LOGIN PASSWORD {}").format(sql.Literal(password))
+        if password is not None
+        else sql.SQL("NOLOGIN")
+    )
     conn.execute(
-        sql.SQL(
-            "{} ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {}"
-        ).format(sql.SQL(verb), sql.Identifier(GATEWAY_ROLE), sql.Literal(password))
+        sql.SQL("{} ROLE {} WITH {} NOSUPERUSER NOCREATEDB NOCREATEROLE").format(
+            sql.SQL(verb), sql.Identifier(role), login
+        )
     )

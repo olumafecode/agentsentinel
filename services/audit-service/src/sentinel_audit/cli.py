@@ -4,9 +4,10 @@ python -m sentinel_audit migrate        Create or update the audit schema and th
 python -m sentinel_audit verify-chain   Check every link in the hash chain
 python -m sentinel_audit completeness   Check that every action has a complete trail
 
-migrate reads AUDIT_ADMIN_DATABASE_URL and AUDIT_GATEWAY_DB_PASSWORD. The other two
-read AUDIT_DATABASE_URL and need only read access. Each exits with 1 when it finds a
-problem, so CI and scripts can rely on the exit code.
+migrate reads AUDIT_ADMIN_DATABASE_URL and AUDIT_GATEWAY_DB_PASSWORD, and
+AUDIT_READER_DB_PASSWORD if it is set, for the read-only role the dashboard uses. The
+other two read AUDIT_DATABASE_URL and need only read access. Each exits with 1 when it
+finds a problem, so CI and scripts can rely on the exit code.
 """
 
 import argparse
@@ -75,7 +76,9 @@ def _migrate() -> int:
         )
         return 2
     try:
-        applied = migrate(admin_url, password)
+        applied = migrate(
+            admin_url, password, os.environ.get("AUDIT_READER_DB_PASSWORD") or None
+        )
     except ValueError as exc:
         print(f"Cannot migrate: {exc}", file=sys.stderr)
         return 2

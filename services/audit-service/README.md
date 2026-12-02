@@ -7,7 +7,7 @@ Stores the hash-linked audit trail in PostgreSQL and checks it. The gateway writ
 | First built in | Sprint 1, extended in Sprint 3 |
 | Stories | US-19 (tasks US-19.1 to US-19.5); later US-06b |
 | Requirements | FR-13, FR-14; NFR-06, NFR-11 |
-| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md) |
+| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) (the reader role) |
 
 ## What is stored
 
@@ -24,13 +24,14 @@ Each event's hash follows the audit hash rule in `data/synthetic/README.md`: SHA
 ## Append-only
 
 - The gateway connects as `sentinel_gateway`, a role that can insert and read audit rows and nothing else. Updates, deletes, truncation and schema changes are refused with "permission denied".
+- The dashboard connects as `audit_reader`, a role that can only read `audit.events`. It cannot read the other tables or write anything. It can sign in only once `migrate` has given it a password; running `migrate` without `AUDIT_READER_DB_PASSWORD` takes the sign-in away again.
 - A trigger refuses updates, deletes and truncation for every role, the table owner included.
 - Someone who owns the tables can still switch the trigger off and edit a row. `verify-chain` then reports the exact event that was changed.
 
 ## Commands
 
 ```
-python -m sentinel_audit migrate        # create or update the schema and the gateway's role
+python -m sentinel_audit migrate        # create or update the schema and the two roles
 python -m sentinel_audit verify-chain   # check every link; exit code 1 if the chain is broken
 python -m sentinel_audit completeness   # check every action has received, decided and final events
 ```
@@ -39,6 +40,7 @@ python -m sentinel_audit completeness   # check every action has received, decid
 |---|---|---|
 | `AUDIT_ADMIN_DATABASE_URL` | `migrate` | An account that owns the schema, for example the PostgreSQL superuser |
 | `AUDIT_GATEWAY_DB_PASSWORD` | `migrate` | Password for `sentinel_gateway`, at least 16 characters |
+| `AUDIT_READER_DB_PASSWORD` | `migrate` | Password for `audit_reader`, at least 16 characters. Optional: without it the role cannot sign in |
 | `AUDIT_DATABASE_URL` | `verify-chain`, `completeness`, and the gateway | Connection as `sentinel_gateway` |
 
 A complete trail has `action_received`, one `decision_made` with its reasons, and the one final event that fits the decision: `action_executed` for ALLOW, `approval_requested` for HUMAN_REVIEW, `action_stopped` for BLOCK and QUARANTINE. A held action is complete while it waits. Once the gateway has settled it (US-03), it also needs one `approval_decided` with its reasons after `approval_requested`, then one `action_executed` for ALLOW or `action_stopped` for BLOCK and QUARANTINE. No other action may have `approval_decided`.

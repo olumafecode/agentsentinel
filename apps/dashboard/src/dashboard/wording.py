@@ -1,0 +1,111 @@
+"""Plain-English words for what the services report as codes (NFR-12)."""
+
+import re
+from datetime import UTC, datetime
+
+STATUS = {
+    "pending_review": "Waiting for an approval maker",
+    "pending_approval": "Waiting for an approval checker",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "expired": "Lapsed",
+}
+ROLE = {
+    "approval_maker": "Approval maker",
+    "approval_checker": "Approval checker",
+    "analyst": "Analyst",
+    "administrator": "Administrator",
+}
+KIND = {"refund": "Refund", "other": "Other action"}
+OUTCOME = {
+    "executed": "Sent to the bank",
+    "stopped": "Stopped before it reached the bank",
+}
+DECISION = {
+    "proceed": "Passed on for approval",
+    "decline": "Declined",
+    "approve": "Approved",
+    "reject": "Rejected",
+}
+TOOL = {
+    "get_customer": "Look up a customer",
+    "get_accounts": "List accounts",
+    "get_transactions": "List transactions",
+    "update_address": "Change a mailing address",
+    "issue_refund": "Issue a refund",
+    "close_dispute": "Close a dispute",
+    "export_customers": "Export every customer",
+    "reset_credentials": "Reset sign-in details",
+    "freeze_account": "Freeze an account",
+}
+REASON = {
+    "WITHIN_POLICY": "Within policy",
+    "MISSING_CONTEXT": "Details the decision needs are missing",
+    "IDENTITY_MISMATCH": "The agent, session or customer did not match",
+    "UNKNOWN_TOOL": "The tool is not one the bank offers",
+    "TOOL_NOT_ALLOWED": "The agent may not use this tool for this task",
+    "OUTSIDE_CUSTOMER_SCOPE": "The action names another customer's records",
+    "INVALID_ARGUMENTS": "The details of the action are not valid",
+    "STALE_REQUEST": "The request was too old",
+    "POLICY_DENY": "The bank's policy forbids this action",
+    "UNTRUSTED_ORIGIN": "A sensitive detail came from an untrusted source",
+    "REFUND_OVER_LIMIT": "The refund is above the agent's limit",
+    "VELOCITY_LIMIT": "Too many actions, or too much money, in a short time",
+    "HIGH_RISK": "The risk model rates the action as unusual",
+    "REPEATED_VIOLATIONS": "The agent broke the rules repeatedly",
+    "AGENT_QUARANTINED": "The agent is quarantined",
+    "AGENT_DISABLED": "The agent is disabled",
+    "DEPENDENCY_UNAVAILABLE": "A safety check could not run",
+    "APPROVED_BY_HUMAN": "Approved by staff",
+    "REJECTED_BY_HUMAN": "Rejected by staff",
+    "APPROVAL_EXPIRED": "Nobody decided it in time",
+}
+EVENT = {
+    "action_received": "Action received",
+    "policy_evaluated": "Policy checked",
+    "risk_assessed": "Risk scored",
+    "decision_made": "Decision made",
+    "approval_requested": "Held for approval",
+    "approval_decided": "Approval settled",
+    "action_executed": "Sent to the bank",
+    "action_stopped": "Stopped",
+    "agent_quarantined": "Agent quarantined",
+    "explanation_generated": "Explanation recorded",
+}
+_NUMBER = re.compile(r"\b(ACC|TXN|DSP)-(\d+)\b")
+
+
+def word(table: dict[str, str], code: object) -> str:
+    """The words for ``code``, or the code itself when there are none."""
+    if code is None:
+        return ""
+    value = str(getattr(code, "value", code))
+    return table.get(value, value)
+
+
+def sentence(text: str) -> str:
+    """A service's message as a sentence: a capital letter and a full stop."""
+    text = text.strip()
+    if not text:
+        return text
+    text = text[0].upper() + text[1:]
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def when(moment: datetime | None) -> str:
+    """A time in UTC, as 15 Jan 2027, 09:05 UTC."""
+    if moment is None:
+        return ""
+    return moment.astimezone(UTC).strftime("%d %b %Y, %H:%M UTC")
+
+
+def mask(text: str) -> str:
+    """Account, transaction and dispute numbers with all but their last four
+    digits hidden, the same rule as the approval service's."""
+
+    def hide(match: re.Match[str]) -> str:
+        prefix, digits = match.groups()
+        hidden = max(len(digits) - 4, 0)
+        return f"{prefix}-{'*' * hidden}{digits[hidden:]}"
+
+    return _NUMBER.sub(hide, text)

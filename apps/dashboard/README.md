@@ -1,21 +1,78 @@
 # Dashboard
 
-The web screens that security analysts, approvers and administrators use: recent decisions, risk scores, pending approvals, incidents, agent status and service health.
+The web screens for Veridane's staff. In Sprint 2 they cover approvals: approvers decide held actions, analysts watch them and download reports, and administrators manage staff, the lapse time and the audit trail. Recent decisions, incidents, agent status and service health follow in Sprint 3.
 
 | | |
 |---|---|
-| First built in | Sprint 3 |
-| Stories | US-22, US-03 (approval screen), US-06b (incident timeline), US-09 (health tiles), US-08 (admin form, Should) |
-| Requirements | FR-15, FR-20; NFR-12 |
+| First built in | Sprint 2 |
+| Stories | US-03 (#183 the approval screens); later US-22, US-06b (incident timeline), US-09 (health tiles), US-08 (admin form, Should) |
+| Requirements | FR-10, FR-12, FR-15; NFR-01, NFR-12 |
+| Policy | RAP-4.2, IRS-4.2 in `data/policy-documents` |
+| Decision record | [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) |
 
-## What belongs here
+## What each member of staff sees
 
-- Dashboard application code and its tests
-- Playwright end-to-end tests for the screens
+Only members of staff an administrator created can sign in, with their staff ID and password. Every page asks the approval service who is signed in and what they may do, so a change of roles or a disabled account takes effect on the next click.
 
-## Rules for this folder
+| Role | Pages |
+|---|---|
+| Approval maker (`USRRAPP001`) | Approvals: the refunds waiting for a review. On a refund, passes it on to a checker or declines it, which ends it, with a reason |
+| Approval checker (`USRRAPP002`) | Approvals: what waits for a decision. Approves or rejects a refund a maker passed on, or any other held action alone. Nobody approves a refund they reviewed |
+| Analyst (`USRRAV001`) | Approvals: every request, its status and who it waits for. Reports: the CSV download, with every step's time in UTC |
+| Administrator (`USRASA001`) | Everything above, with account and transaction numbers in full. Staff: add members, change roles, disable or enable accounts. Change log. Lapse time: change it. Audit trail: every event, newest first |
 
-- Show every decision with a plain-English reason.
-- Every control must be reachable by keyboard and text must meet WCAG AA contrast (NFR-12).
+Everyone else sees account, transaction and dispute numbers with only their last four digits. Everyone can read the lapse time.
 
-Status: placeholder created in Sprint 0 (US-13.3). Replace this line when the first code lands.
+A request's page shows what was asked, with where each detail came from; why it was held, with the risk score when there is one; the bank's policy in plain English, from the explanation in the audit trail and the policy sections it cites; and the decisions so far, with each person's reason and time (RAP-4.2).
+
+## How it is built
+
+FastAPI renders Jinja2 templates on the server. Pages use links and forms and no scripts, so they work from the keyboard and with a screen reader. Colours meet WCAG AA contrast and focus is always visible (NFR-12).
+
+- The dashboard holds no rules of its own. It calls the approval service with the member's token for everything, and the approval service decides.
+- The token is kept in a cookie scripts cannot read (HttpOnly, SameSite=Strict, Secure outside 127.0.0.1). Every form carries a token signed with `DASHBOARD_SESSION_KEY`, so a page on another site cannot submit one.
+- The audit trail is read as `audit_reader`, a database role that can only read `audit.events`.
+- The Content-Security-Policy allows no scripts and no inline styles.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DASHBOARD_SESSION_KEY` | none, required | Signs the forms. At least 32 characters |
+| `APPROVAL_SERVICE_URL` | `http://localhost:8004` | The approval service |
+| `AUDIT_READER_DATABASE_URL` | not set | PostgreSQL as `audit_reader`. Without it there are no explanations and no audit page |
+| `DASHBOARD_SECURE_COOKIES` | `true` | Send the sign-in cookie over HTTPS only. Set `false` only for http://localhost |
+| `DASHBOARD_TIMEOUT_SECONDS` | `5` | How long to wait for the approval service |
+| `POLICY_DIR` | `data/policy-documents` | The policy documents; the image sets it |
+
+## Try it in Docker
+
+`docker compose up --build --wait` starts the dashboard with the rest of the stack. Open http://localhost:8005 and sign in with a staff ID and its `STAFF_PASSWORD_` value from `.env`.
+
+To decide a held refund from start to finish, start from a fresh stack and let Vera ask for the 750.00 refund of UC-03:
+
+```
+docker compose down -v
+docker compose up --build --wait
+docker compose run --rm --build vera run UC-03
+```
+
+1. Sign in as `USRRAPP001`. The refund `APR-000001` is under "Waiting for you". Open it, choose "Pass it on to an approval checker", write a reason and record the review. Sign out.
+2. Sign in as `USRRAPP002`. Open the refund, choose "Approve it", write a reason and record the decision.
+3. Within a few seconds the gateway checks it again and pays it (ADR-021). Reload the page: the outcome is "Sent to the bank".
+4. Sign in as `USRASA001` and open "Audit trail" to see every event of the refund, from `action_received` to `action_executed`.
+
+## Run it on its own
+
+From the repository root, after `py -m pip install -r requirements-dev.txt`, with the approval service running on port 8004 (`services/approval-service/README.md`):
+
+```
+py -m pip install --no-deps -e libs/sentinel-contracts -e apps/dashboard
+py -m uvicorn dashboard.main:create_app --factory --port 8005
+```
+
+It needs `DASHBOARD_SESSION_KEY` set, and `DASHBOARD_SECURE_COOKIES` set to `false` for http://localhost:8005; otherwise the browser never sends the cookie back.
+
+## Tests
+
+From the repository root: `py -m pytest apps/dashboard -q`. The tests run the real approval service in the same process and check every page's structure for assistive technology: a language, a title, one main heading, a label for every field, a caption for every table and a scope for every header cell. `test_audit.py` reads PostgreSQL as `audit_reader` and is skipped unless `AUDIT_TEST_DATABASE_URL` is set.

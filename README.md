@@ -54,7 +54,7 @@ py tools/dev/make_env.py
 docker compose up --build --wait
 ```
 
-The first command writes `.env` with random keys and passwords; git ignores it. It keeps an existing `.env` unless given `--force`. When `.env.example` gains settings, `py tools/dev/make_env.py --update` adds just those to your `.env`, with new random values, and keeps every value it already has. The second builds the images, starts PostgreSQL, OPA, the demo bank, the risk engine, the explanation service, the approval service and the Sentinel Gateway, and returns once every health check passes. The explanation service uses a language model only when `GROQ_API_KEY` is set in `.env`; without it every explanation is the fixed fallback, which cites the bank's table of supporting sections. Then:
+The first command writes `.env` with random keys and passwords; git ignores it. It keeps an existing `.env` unless given `--force`. When `.env.example` gains settings, `py tools/dev/make_env.py --update` adds just those to your `.env`, with new random values, and keeps every value it already has. The second builds the images, starts PostgreSQL, OPA, the demo bank, the risk engine, the explanation service, the approval service, the dashboard and the Sentinel Gateway, and returns once every health check passes. The explanation service uses a language model only when `GROQ_API_KEY` is set in `.env`; without it every explanation is the fixed fallback, which cites the bank's table of supporting sections. Then:
 
 ```
 docker compose run --rm --build vera            # Vera's scenarios through the gateway
@@ -71,8 +71,9 @@ Vera runs only on demand, so `docker compose up --build` does not build her imag
 | Demo bank API | http://localhost:8001/docs |
 | OPA | http://localhost:8181/health |
 | Approval service | http://localhost:8004/docs |
+| Dashboard | http://localhost:8005 |
 
-Staff sign in to the approval service with a staff ID and the matching `STAFF_PASSWORD_` value in `.env`: `USRRAPP001` (approval maker), `USRRAPP002` (approval checker), `USRRAV001` (analyst) and `USRASA001` (administrator). See `services/approval-service/README.md`.
+Staff sign in to the dashboard with a staff ID and the matching `STAFF_PASSWORD_` value in `.env`: `USRRAPP001` (approval maker), `USRRAPP002` (approval checker), `USRRAV001` (analyst) and `USRASA001` (administrator). A refund Vera asks for above 200.00 USD waits there for the maker and then the checker. See `apps/dashboard/README.md` and `services/approval-service/README.md`.
 
 The risk engine and the explanation service publish no port; only services inside the stack can reach them. See `services/risk-engine/README.md` and `services/rag-service/README.md`.
 

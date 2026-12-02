@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Staff{% endblock %}
+{% block content %}
+<h1>Staff</h1>
+<p>Only the people listed here can sign in. A change to someone's roles, or disabling their account, takes effect on their next click; disabling also signs them out.</p>
+<table>
+  <caption>{{ staff | length }} member{% if staff | length != 1 %}s{% endif %} of staff</caption>
+  <thead>
+    <tr><th scope="col">Staff ID</th><th scope="col">Name</th><th scope="col">Roles</th><th scope="col">Account</th><th scope="col">Last signed in</th></tr>
+  </thead>
+  <tbody>
+    {% for member in staff %}
+    {% set own = member.staff_id == visit.member.staff_id %}
+    <tr>
+      <td>{{ member.staff_id }}</td>
+      <td>{{ member.display_name }}</td>
+      <td>
+        {% if own %}
+        {% for role in member.roles %}{{ word(ROLE, role) }}{% if not loop.last %}, {% endif %}{% endfor %}
+        <br><span class="hint">Your own account; another administrator can change it.</span>
+        {% else %}
+        <form method="post" action="/admin/staff/{{ member.staff_id }}" class="inline">
+          <input type="hidden" name="form_token" value="{{ visit.form_token }}">
+          <input type="hidden" name="change" value="roles">
+          <fieldset>
+            <legend class="visually-hidden">Roles of {{ member.display_name }}</legend>
+            {% for role in roles %}
+            <label class="choice"><input type="checkbox" name="roles" value="{{ role }}"{% if role in member.roles %} checked{% endif %}> {{ word(ROLE, role) }}</label>
+            {% endfor %}
+          </fieldset>
+          <button type="submit" class="quiet">Save roles<span class="visually-hidden"> of {{ member.display_name }}</span></button>
+        </form>
+        {% endif %}
+      </td>
+      <td>
+        {{ "Active" if member.active else "Disabled" }}
+        {% if not own %}
+        <form method="post" action="/admin/staff/{{ member.staff_id }}" class="inline">
+          <input type="hidden" name="form_token" value="{{ visit.form_token }}">
+          <input type="hidden" name="change" value="{{ 'disable' if member.active else 'enable' }}">
+          <button type="submit" class="quiet">{{ "Disable" if member.active else "Enable" }}<span class="visually-hidden"> {{ member.display_name }}</span></button>
+        </form>
+        {% endif %}
+      </td>
+      <td>{{ when(member.last_sign_in_at) if member.last_sign_in_at else "Never" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2 id="new">Add a member of staff</h2>
+<form method="post" action="/admin/staff" class="stack narrow" aria-labelledby="new">
+  <input type="hidden" name="form_token" value="{{ visit.form_token }}">
+  <label for="staff_id">Staff ID, such as USRRAPP003</label>
+  <input id="staff_id" name="staff_id" required maxlength="10" pattern="[Uu][Ss][Rr][A-Za-z]{2,5}[0-9]{3}" value="{{ entered.get('staff_id', '') }}" spellcheck="false" autocapitalize="characters">
+  <label for="display_name">Name</label>
+  <input id="display_name" name="display_name" required minlength="2" maxlength="80" value="{{ entered.get('display_name', '') }}">
+  <fieldset>
+    <legend>Roles</legend>
+    {% for role in roles %}
+    <label class="choice"><input type="checkbox" name="roles" value="{{ role }}"{% if role in entered.get('roles', []) %} checked{% endif %}> {{ word(ROLE, role) }}</label>
+    {% endfor %}
+  </fieldset>
+  <label for="password">First password, 12 to 200 characters</label>
+  <input id="password" name="password" type="password" required minlength="12" maxlength="200" autocomplete="new-password">
+  <p class="hint">Give it to them in person. They sign in with their staff ID and this password.</p>
+  <button type="submit">Add them</button>
+</form>
+{% endblock %}

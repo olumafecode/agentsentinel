@@ -1,0 +1,888 @@
+"""The dashboard's pages, against the real approval service (US-03 #183)."""
+
+import uuid
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from approval_service.staff import SEED_STAFF
+from dashboard.config import Settings
+from dashboard.main import create_app
+from dashboard.security import HEADERS, SESSION_COOKIE, SIGN_IN_COOKIE
+from dashboard.staff_api import ApiError, StaffApi
+
+MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+
+
+def explanation(correlation_id, reason, evidence_ids=("RAP-3.3", "RAP-4.1")):
+    return {
+        "evidence": {
+            "correlation_id": correlation_id,
+            "plain_english_reason": reason,
+            "evidence_ids": list(evidence_ids),
+            "provider_model_version": "mock",
+            "generated_at": "2027-01-15T09:00:00Z",
+        },
+        "source": "llm",
+        "fallback_reason": None,
+        "retrieved": list(evidence_ids),
+        "corpus_sha256": "0" * 64,
+    }
+
+
+class TestSigningIn:
+    def test_the_sign_in_page_sets_a_form_token_cookie(self, browser):
+        page = browser.get("/sign-in")
+        assert page.status_code == 200
+        assert "<h1>Sign in</h1>" in page.text
+        assert browser.client.cookies[SIGN_IN_COOKIE] == browser.token_in(page.text)
+        cookie = page.headers["set-cookie"].lower()
+        assert "httponly" in cookie
+        assert "samesite=strict" in cookie
+
+    def test_signing_in_keeps_the_token_in_a_cookie_scripts_cannot_read(self, browser):
+        response = browser.sign_in(MAKER)
+        assert response.status_code == 303
+        assert response.headers["location"] == "/approvals"
+        cookies = response.headers.get_list("set-cookie")
+        session = next(c for c in cookies if c.startswith(SESSION_COOKIE))
+        assert "HttpOnly" in session
+        assert "SameSite=strict" in session
+        assert "Secure" not in session
+        assert "Max-Age=28" in session  # about 8 hours, as long as the token
+        assert any(c.startswith(f'{SIGN_IN_COOKIE}=""') for c in cookies)
+        page = browser.get("/approvals")
+        assert "Signed in as <strong>Morgan Hale</strong> (USRRAPP001)" in page.text
+
+    def test_the_cookie_is_secure_by_default(self, make_app, open_browser):
+        browser = open_browser(make_app(Settings(session_key="k" * 32)), https=True)
+        response = browser.sign_in(ANALYST)
+        session = next(
+            c
+            for c in response.headers.get_list("set-cookie")
+            if c.startswith(SESSION_COOKIE)
+        )
+        assert "Secure" in session
+
+    def test_a_wrong_password_is_refused_on_the_page(self, browser):
+        response = browser.sign_in(MAKER, "not-the-password")
+        assert response.status_code == 401
+        assert "The staff ID or the password is wrong." in response.text
+        assert 'value="USRRAPP001"' in response.text
+        assert SESSION_COOKIE not in browser.client.cookies
+
+    def test_empty_fields_are_explained(self, browser):
+        page = browser.get("/sign-in")
+        response = browser.client.post(
+            "/sign-in",
+            data={
+                "staff_id": "",
+                "password": "",
+                "form_token": browser.token_in(page.text),
+            },
+        )
+        assert response.status_code == 422
+        assert "Enter your staff ID and password." in response.text
+
+    def test_five_wrong_passwords_lock_the_account(self, browser):
+        for _ in range(4):
+            assert browser.sign_in(CHECKER, "wrong-password").status_code == 401
+        locked = browser.sign_in(CHECKER, "wrong-password")
+        assert locked.status_code == 429
+        assert "Too many wrong passwords; try again in 15 minutes." in locked.text
+        assert browser.sign_in(CHECKER).status_code == 429
+
+    def test_a_sign_in_without_the_form_token_is_refused(self, browser):
+        response = browser.sign_in(MAKER, token="not-the-token")
+        assert response.status_code == 400
+        assert "The sign-in form had expired." in response.text
+        assert SESSION_COOKIE not in browser.client.cookies
+
+    def test_a_signed_in_visitor_skips_the_sign_in_page(self, signed_in):
+        response = signed_in(MAKER).get("/sign-in")
+        assert response.status_code == 303
+        assert response.headers["location"] == "/approvals"
+
+
+class TestSignedOut:
+    @pytest.mark.parametrize(
+        "path", ["/", "/approvals", "/approvals/APR-000001", "/reports", "/settings"]
+    )
+    def test_pages_ask_for_a_sign_in(self, browser, path):
+        response = browser.get(path)
+        if path == "/":
+            response = browser.get(response.headers["location"])
+        assert response.status_code == 303
+        assert response.headers["location"] == "/sign-in"
+
+    def test_an_unknown_token_ends_the_session(self, browser):
+        browser.client.cookies.set(SESSION_COOKIE, "st1.forged")
+        response = browser.get("/approvals")
+        assert response.status_code == 303
+        assert response.headers["location"] == "/sign-in?ended=1"
+        assert f'{SESSION_COOKIE}=""' in response.headers["set-cookie"]
+        page = browser.get("/sign-in?ended=1")
+        assert "Your session has ended. Please sign in again." in page.text
+
+    def test_signing_out_revokes_the_token(self, signed_in):
+        maker = signed_in(MAKER)
+        token = maker.client.cookies[SESSION_COOKIE]
+        response = maker.submit("/approvals", "/sign-out", {})
+        assert response.status_code == 303
+        assert response.headers["location"] == "/sign-in"
+        assert SESSION_COOKIE not in maker.client.cookies
+        maker.client.cookies.set(SESSION_COOKIE, token)
+        assert maker.get("/approvals").headers["location"] == "/sign-in?ended=1"
+
+    def test_signing_out_needs_the_form_token(self, signed_in):
+        maker = signed_in(MAKER)
+        response = maker.client.post("/sign-out", data={"form_token": "x"})
+        assert response.status_code == 400
+        assert "The form has expired; open the page again." in response.text
+        assert maker.get("/approvals").status_code == 200
+
+
+class TestQueue:
+    def test_a_refund_waits_for_the_maker_first(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        maker = signed_in(MAKER).get("/approvals")
+        assert 'aria-current="page">Waiting for you</a>' in maker.text
+        assert f'href="/approvals/{approval_id}"' in maker.text
+        assert "Waiting for an approval maker" in maker.text
+        checker = signed_in(CHECKER).get("/approvals")
+        assert "Nothing is waiting for you." in checker.text
+        everything = signed_in(CHECKER).get("/approvals?view=open")
+        assert f'href="/approvals/{approval_id}"' in everything.text
+
+    def test_any_other_action_goes_straight_to_a_checker(self, desk, signed_in):
+        approval_id, _ = desk.hold("update_address", ("HIGH_RISK",))
+        assert approval_id in signed_in(CHECKER).get("/approvals").text
+        assert approval_id not in signed_in(MAKER).get("/approvals").text
+
+    def test_analysts_see_open_requests_and_have_no_queue_of_their_own(
+        self, desk, signed_in
+    ):
+        approval_id, _ = desk.hold()
+        page = signed_in(ANALYST).get("/approvals")
+        assert 'aria-current="page">Open</a>' in page.text
+        assert "view=mine" not in page.text
+        assert approval_id in page.text
+        assert "Open: 1 request</caption>" in page.text
+
+    def test_a_lapsed_request_is_settled(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        desk.ahead = timedelta(minutes=61)
+        analyst = signed_in(ANALYST)
+        assert approval_id not in analyst.get("/approvals?view=open").text
+        settled = analyst.get("/approvals?view=settled")
+        assert approval_id in settled.text
+        assert "Lapsed" in settled.text
+
+    def test_an_unknown_view_falls_back_to_the_default(self, desk, signed_in):
+        page = signed_in(MAKER).get("/approvals?view=everything")
+        assert 'aria-current="page">Waiting for you</a>' in page.text
+
+
+class TestRequestPage:
+    def test_numbers_are_masked_for_everyone_but_administrators(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        maker = signed_in(MAKER).get(f"/approvals/{approval_id}")
+        assert maker.status_code == 200
+        assert "ACC-****0123" in maker.text
+        assert "TXN-******4567" in maker.text
+        assert "ACC-00000123" not in maker.text
+        assert "only an administrator sees them in full" in maker.text
+        admin = signed_in(ADMIN).get(f"/approvals/{approval_id}")
+        assert "ACC-00000123" in admin.text
+        assert "TXN-0000004567" in admin.text
+        assert "only an administrator sees them in full" not in admin.text
+
+    def test_the_page_says_what_was_asked_and_why_it_was_held(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = signed_in(MAKER).get(f"/approvals/{approval_id}")
+        assert f"<h1>{approval_id}: issue a refund for CUS-000123</h1>" in page.text
+        assert '<dd>750.00 <span class="hint">from the bank&#39;s records</span>' in (
+            page.text
+        )
+        assert "Refunds above 200.00 USD need a person&#39;s approval." in page.text
+        assert "The refund is above the agent&#39;s limit" in page.text
+        assert "Nobody has decided it yet." in page.text
+        assert "No risk score was recorded with this request." in page.text
+
+    def test_without_an_explanation_the_policy_gives_the_sections(
+        self, desk, signed_in
+    ):
+        approval_id, _ = desk.hold()
+        page = signed_in(MAKER).get(f"/approvals/{approval_id}")
+        assert "No explanation has been recorded yet" in page.text
+        assert "<summary>RAP-3.3 " in page.text
+        assert "<summary>RAP-4.1 " in page.text
+        assert page.text.index("RAP-3.3") < page.text.index("RAP-4.1")
+
+    def test_the_explanation_is_shown_and_masked(self, desk, audit, signed_in):
+        approval_id, correlation_id = desk.hold()
+        reason = "The refund of 750.00 on ACC-00000123 is above the limit (RAP-3.3)."
+        audit.add(
+            1,
+            correlation_id,
+            "explanation_generated",
+            explanation(correlation_id, reason, ("RAP-3.3",)),
+            actor="rag-service",
+        )
+        maker = signed_in(MAKER).get(f"/approvals/{approval_id}")
+        assert "is above the limit (RAP-3.3)." in maker.text
+        assert "ACC-****0123" in maker.text
+        assert "ACC-00000123" not in maker.text
+        assert "checked against them" in maker.text
+        assert "<summary>RAP-3.3 " in maker.text
+        assert "<summary>RAP-4.1 " not in maker.text
+        admin = signed_in(ADMIN).get(f"/approvals/{approval_id}")
+        assert "on ACC-00000123 is above" in admin.text
+
+    def test_an_unreadable_audit_trail_still_shows_the_request(
+        self, desk, make_app, open_browser, failing_audit
+    ):
+        approval_id, _ = desk.hold()
+        browser = open_browser(make_app(audit=failing_audit))
+        browser.sign_in(MAKER)
+        page = browser.get(f"/approvals/{approval_id}")
+        assert page.status_code == 200
+        assert "could not be read from the audit trail just now" in page.text
+        assert "<summary>RAP-3.3 " in page.text
+
+    def test_an_unknown_request_is_not_found(self, signed_in):
+        maker = signed_in(MAKER)
+        assert maker.get("/approvals/APR-999999").status_code == 404
+        missing = maker.get("/approvals/not-an-id")
+        assert missing.status_code == 404
+        assert "<h1>Page not found</h1>" in missing.text
+
+
+class TestDeciding:
+    def test_a_refund_passes_from_the_maker_to_the_checker(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        maker = signed_in(MAKER)
+        assert "Pass this refund on, or decline it?" in maker.get(page).text
+        response = maker.submit(
+            page,
+            f"{page}/review",
+            {"decision": "proceed", "comment": "Order confirmed as lost."},
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == f"{page}?done=review"
+        after = maker.get(response.headers["location"])
+        assert "Your review was recorded." in after.text
+        assert "Waiting for an approval checker" in after.text
+        assert "Passed on for approval" in after.text
+        assert "Record my review" not in after.text
+
+        checker = signed_in(CHECKER)
+        assert approval_id in checker.get("/approvals").text
+        response = checker.submit(
+            page, f"{page}/decision", {"decision": "approve", "comment": "Agreed."}
+        )
+        assert response.headers["location"] == f"{page}?done=decision"
+        decided = checker.get(response.headers["location"])
+        assert "Your decision was recorded." in decided.text
+        assert "<strong>Approved</strong>" in decided.text
+        assert "The gateway is settling it" in decided.text
+
+        desk.close(approval_id, "executed", ["APPROVED_BY_HUMAN"])
+        settled = checker.get(page)
+        assert "Outcome: <strong>Sent to the bank</strong>" in settled.text
+        assert "(approved by staff)" in settled.text
+        assert "The gateway is settling it" not in settled.text
+
+    def test_the_makers_decline_ends_the_request(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        maker = signed_in(MAKER)
+        maker.submit(
+            page, f"{page}/review", {"decision": "decline", "comment": "Duplicate."}
+        )
+        after = maker.get(page)
+        assert "<strong>Rejected</strong>" in after.text
+        assert "<strong>Declined</strong>" in after.text
+        assert approval_id not in signed_in(CHECKER).get("/approvals").text
+
+    def test_a_checker_approves_any_other_action_alone(self, desk, signed_in):
+        approval_id, _ = desk.hold("update_address", ("HIGH_RISK",))
+        page = f"/approvals/{approval_id}"
+        checker = signed_in(CHECKER)
+        assert "Approve or reject?" in checker.get(page).text
+        checker.submit(
+            page, f"{page}/decision", {"decision": "reject", "comment": "Unusual."}
+        )
+        assert "<strong>Rejected</strong>" in checker.get(page).text
+
+    def test_a_short_reason_is_explained_and_the_form_kept(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        response = signed_in(MAKER).submit(
+            page, f"{page}/review", {"decision": "proceed", "comment": "ok"}
+        )
+        assert response.status_code == 422
+        assert (
+            "Choose a decision and write a reason of 3 to 500 characters."
+            in response.text
+        )
+        assert 'value="proceed" required checked' in response.text
+        assert ">ok</textarea>" in response.text
+
+    def test_the_maker_cannot_decide(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        maker = signed_in(MAKER)
+        response = maker.submit(
+            page, f"{page}/decision", {"decision": "approve", "comment": "Fine."}
+        )
+        assert response.status_code == 403
+        assert 'role="alert"' in response.text
+        assert "Waiting for an approval maker" in maker.get(page).text
+
+    def test_a_second_review_is_refused(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        maker = signed_in(MAKER)
+        form = maker.get(page)
+        maker.client.post(
+            f"{page}/review",
+            data={
+                "decision": "proceed",
+                "comment": "First.",
+                "form_token": maker.token_in(form.text),
+            },
+        )
+        again = maker.client.post(
+            f"{page}/review",
+            data={
+                "decision": "decline",
+                "comment": "Second.",
+                "form_token": maker.token_in(form.text),
+            },
+        )
+        assert again.status_code == 409
+        assert f"{approval_id} is waiting for an approval checker." in again.text
+
+    def test_a_lapsed_request_cannot_be_decided(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        maker = signed_in(MAKER)
+        form = maker.get(page)
+        desk.ahead = timedelta(minutes=61)
+        response = maker.client.post(
+            f"{page}/review",
+            data={
+                "decision": "proceed",
+                "comment": "Too late.",
+                "form_token": maker.token_in(form.text),
+            },
+        )
+        assert response.status_code == 409
+        assert "lapsed before anyone decided it" in response.text
+        assert "Nobody decided it before it lapsed." in response.text
+
+    def test_a_form_without_the_token_is_refused(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        maker = signed_in(MAKER)
+        response = maker.client.post(
+            f"/approvals/{approval_id}/review",
+            data={"decision": "proceed", "comment": "Looks fine."},
+        )
+        assert response.status_code == 400
+        assert "The form has expired; open the page again." in response.text
+        page = maker.get(f"/approvals/{approval_id}")
+        assert "Nobody has decided it yet." in page.text
+
+    def test_another_members_form_token_is_refused(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        analyst = signed_in(ANALYST)
+        stolen = analyst.token_in(analyst.get(page).text)
+        response = signed_in(MAKER).client.post(
+            f"{page}/review",
+            data={"decision": "proceed", "comment": "Forged.", "form_token": stolen},
+        )
+        assert response.status_code == 400
+
+    def test_whoever_reviewed_a_refund_cannot_also_approve_it(self, desk, signed_in):
+        admin = signed_in(ADMIN)
+        admin.submit(
+            "/admin/staff",
+            "/admin/staff",
+            {
+                "staff_id": "USRRAPP003",
+                "display_name": "Sam Ortiz",
+                "roles": ["approval_maker", "approval_checker"],
+                "password": "both-roles-password",
+            },
+        )
+        both = admin.another()
+        assert both.sign_in("USRRAPP003", "both-roles-password").status_code == 303
+        approval_id, _ = desk.hold()
+        page = f"/approvals/{approval_id}"
+        both.submit(
+            page, f"{page}/review", {"decision": "proceed", "comment": "Checked."}
+        )
+        after = both.get(page)
+        assert "another approval checker must decide it" in after.text
+        assert "Record my decision" not in after.text
+        assert approval_id not in both.get("/approvals").text
+        assert "Record my decision" in signed_in(CHECKER).get(page).text
+
+
+class TestRiskScore:
+    def test_a_held_score_is_explained(self, desk, signed_in):
+        risk = {
+            "correlation_id": None,
+            "model_version": "1.0.0",
+            "feature_schema_version": "1.0.0",
+            "risk_score": 0.62,
+            "risk_band": "medium",
+            "thresholds": {"review_threshold": 0.5, "block_threshold": 0.8},
+            "top_features": ["amount_vs_history"],
+            "assessed_at": "2027-01-15T09:00:00Z",
+        }
+        approval_id, _ = desk.hold("update_address", ("HIGH_RISK",), risk=risk)
+        page = signed_in(CHECKER).get(f"/approvals/{approval_id}")
+        assert "Risk score <strong>0.62</strong> (medium" in page.text
+        assert "held from 0.50, blocked from 0.80" in page.text
+        assert "raised most by amount vs history" in page.text
+
+
+class TestReports:
+    def test_analysts_download_the_csv(self, desk, signed_in):
+        desk.hold()
+        analyst = signed_in(ANALYST)
+        assert "Download the CSV" in analyst.get("/reports").text
+        response = analyst.get("/reports/approvals.csv")
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "text/csv; charset=utf-8"
+        assert "attachment" in response.headers["content-disposition"]
+        assert ".csv" in response.headers["content-disposition"]
+        assert "APR-000001" in response.text
+        assert "ACC-****0123" in response.text
+        assert "ACC-00000123" not in response.text
+
+    def test_the_filters_reach_the_approval_service(self, desk, signed_in):
+        first, _ = desk.hold()
+        second, _ = desk.hold("update_address", ("HIGH_RISK",))
+        analyst = signed_in(ANALYST)
+        refunds = analyst.get(
+            "/reports/approvals.csv?kind=refund&status=pending_review"
+        )
+        assert first in refunds.text
+        assert second not in refunds.text
+        none = analyst.get("/reports/approvals.csv?status=approved")
+        assert first not in none.text
+
+    def test_administrators_see_the_numbers_in_full(self, desk, signed_in):
+        desk.hold()
+        response = signed_in(ADMIN).get("/reports/approvals.csv")
+        assert "ACC-00000123" in response.text
+
+    def test_bad_days_are_explained_and_the_form_kept(self, signed_in):
+        response = signed_in(ANALYST).get(
+            "/reports/approvals.csv"
+            "?status=approved&kind=refund&created_from=2027-02-01&created_to=2027-01-01"
+        )
+        assert response.status_code == 422
+        assert "Enter the days as YYYY-MM-DD" in response.text
+        assert 'value="approved" checked' in response.text
+        assert 'value="refund" selected' in response.text
+        assert 'value="2027-02-01"' in response.text
+
+    @pytest.mark.parametrize("staff_id", [MAKER, CHECKER])
+    def test_approvers_have_no_reports(self, signed_in, staff_id):
+        browser = signed_in(staff_id)
+        assert 'href="/reports"' not in browser.get("/approvals").text
+        for path in ("/reports", "/reports/approvals.csv"):
+            response = browser.get(path)
+            assert response.status_code == 403
+            assert "<h1>Not for your role</h1>" in response.text
+
+
+class TestLapseTime:
+    def test_everyone_reads_it_and_only_administrators_change_it(self, signed_in):
+        maker = signed_in(MAKER)
+        page = maker.get("/settings")
+        assert '<p class="big">60 minutes</p>' in page.text
+        assert "The service's default" in page.text
+        assert "Save the lapse time" not in page.text
+        refused = maker.client.post(
+            "/settings",
+            data={"lapse_minutes": "5", "form_token": maker.token_in(page.text)},
+        )
+        assert refused.status_code == 403
+
+        admin = signed_in(ADMIN)
+        response = admin.submit("/settings", "/settings", {"lapse_minutes": "90"})
+        assert response.headers["location"] == "/settings?done=lapse"
+        saved = admin.get(response.headers["location"])
+        assert "The lapse time was saved." in saved.text
+        assert '<p class="big">90 minutes</p>' in saved.text
+        assert "Set by USRASA001 on" in saved.text
+        assert '<p class="big">90 minutes</p>' in maker.get("/settings").text
+
+    @pytest.mark.parametrize("minutes", ["0", "1441", "ninety", ""])
+    def test_a_bad_lapse_time_is_explained(self, signed_in, minutes):
+        response = signed_in(ADMIN).submit(
+            "/settings", "/settings", {"lapse_minutes": minutes}
+        )
+        assert response.status_code == 422
+        assert "Enter the lapse time as a whole number of minutes" in response.text
+        assert '<p class="big">60 minutes</p>' in response.text
+
+
+class TestStaff:
+    def test_an_administrator_adds_a_member_who_can_then_sign_in(self, signed_in):
+        admin = signed_in(ADMIN)
+        response = admin.submit(
+            "/admin/staff",
+            "/admin/staff",
+            {
+                "staff_id": "usrrav002",
+                "display_name": "Avery Lane",
+                "roles": ["analyst"],
+                "password": "first-password-1",
+            },
+        )
+        assert response.headers["location"] == "/admin/staff?done=created"
+        listed = admin.get(response.headers["location"])
+        assert "The member of staff was created." in listed.text
+        assert "<td>USRRAV002</td>" in listed.text
+        new = admin.another()
+        assert new.sign_in("USRRAV002", "first-password-1").status_code == 303
+        assert "Signed in as <strong>Avery Lane</strong>" in new.get("/approvals").text
+
+    def test_a_refused_member_keeps_the_form(self, signed_in):
+        response = signed_in(ADMIN).submit(
+            "/admin/staff",
+            "/admin/staff",
+            {
+                "staff_id": "USRRAPP001",
+                "display_name": "Someone Else",
+                "roles": ["approval_maker"],
+                "password": "first-password-1",
+            },
+        )
+        assert response.status_code == 409
+        assert "There is already a member of staff USRRAPP001." in response.text
+        assert 'value="Someone Else"' in response.text
+
+    def test_a_short_password_is_explained(self, signed_in):
+        response = signed_in(ADMIN).submit(
+            "/admin/staff",
+            "/admin/staff",
+            {
+                "staff_id": "USRRAV003",
+                "display_name": "Avery Lane",
+                "roles": ["analyst"],
+                "password": "short",
+            },
+        )
+        assert response.status_code == 422
+        assert "a first password of 12 to 200 characters" in response.text
+        assert 'value="analyst" checked' in response.text
+
+    def test_a_role_change_applies_on_the_next_click(self, signed_in):
+        analyst = signed_in(ANALYST)
+        assert analyst.get("/reports").status_code == 200
+        admin = signed_in(ADMIN)
+        response = admin.submit(
+            "/admin/staff",
+            f"/admin/staff/{ANALYST}",
+            {"change": "roles", "roles": ["approval_checker"]},
+        )
+        assert response.headers["location"] == "/admin/staff?done=changed"
+        assert "The change was saved." in admin.get(response.headers["location"]).text
+        assert analyst.get("/reports").status_code == 403
+        assert "approval checker" in analyst.get("/approvals").text
+
+    def test_disabling_signs_the_member_out(self, signed_in):
+        maker = signed_in(MAKER)
+        signed_in(ADMIN).submit(
+            "/admin/staff", f"/admin/staff/{MAKER}", {"change": "disable"}
+        )
+        assert maker.get("/approvals").headers["location"] == "/sign-in?ended=1"
+        refused = maker.sign_in(MAKER)
+        assert refused.status_code == 403
+        assert "This account is disabled; ask an administrator." in refused.text
+        page = signed_in(ADMIN).get("/admin/staff")
+        assert "Disabled" in page.text
+        signed_in(ADMIN).submit(
+            "/admin/staff", f"/admin/staff/{MAKER}", {"change": "enable"}
+        )
+        assert maker.sign_in(MAKER).status_code == 303
+
+    def test_administrators_have_no_forms_for_their_own_account(self, signed_in):
+        page = signed_in(ADMIN).get("/admin/staff")
+        assert f'action="/admin/staff/{ADMIN}"' not in page.text
+        assert f'action="/admin/staff/{MAKER}"' in page.text
+        assert "Your own account; another administrator can change it." in page.text
+
+    def test_a_change_must_say_what_it_changes(self, signed_in):
+        response = signed_in(ADMIN).submit(
+            "/admin/staff", f"/admin/staff/{MAKER}", {"change": "delete"}
+        )
+        assert response.status_code == 400
+
+    def test_an_unknown_member_is_not_found(self, signed_in):
+        admin = signed_in(ADMIN)
+        assert (
+            admin.submit(
+                "/admin/staff", "/admin/staff/USRZZ999", {"change": "disable"}
+            ).status_code
+            == 404
+        )
+        assert (
+            admin.submit(
+                "/admin/staff", "/admin/staff/not-staff", {"change": "disable"}
+            ).status_code
+            == 404
+        )
+
+    def test_the_change_log_lists_every_change(self, signed_in):
+        admin = signed_in(ADMIN)
+        assert (
+            "No administrator has changed anything yet."
+            in admin.get("/admin/changes").text
+        )
+        admin.submit("/settings", "/settings", {"lapse_minutes": "30"})
+        admin.submit("/admin/staff", f"/admin/staff/{MAKER}", {"change": "disable"})
+        page = admin.get("/admin/changes")
+        assert "2 changes</caption>" in page.text
+        assert page.text.index("Disabled the account of USRRAPP001.") < page.text.index(
+            "Changed the lapse time from 60 to 30 minutes."
+        )
+
+    @pytest.mark.parametrize("staff_id", [MAKER, CHECKER, ANALYST])
+    def test_only_administrators_manage_staff(self, signed_in, staff_id):
+        browser = signed_in(staff_id)
+        assert 'href="/admin/staff"' not in browser.get("/approvals").text
+        for path in ("/admin/staff", "/admin/changes", "/admin/audit"):
+            assert browser.get(path).status_code == 403
+        page = browser.get("/approvals")
+        response = browser.client.post(
+            "/admin/staff",
+            data={
+                "staff_id": "USRRAV009",
+                "display_name": "Nobody",
+                "roles": ["administrator"],
+                "password": "first-password-1",
+                "form_token": browser.token_in(page.text),
+            },
+        )
+        assert response.status_code == 403
+
+
+class TestAuditTrail:
+    def test_events_are_shown_newest_first(self, audit, signed_in):
+        correlation_id = str(uuid.uuid4())
+        audit.add(1, correlation_id, "action_received")
+        audit.add(2, correlation_id, "decision_made", decision="HUMAN_REVIEW")
+        audit.add(3, correlation_id, "approval_requested", {"approval_id": "APR-1"})
+        page = signed_in(ADMIN).get("/admin/audit")
+        assert page.status_code == 200
+        assert "3 events</caption>" in page.text
+        assert page.text.index("EVT-000003") < page.text.index("EVT-000001")
+        assert "Held for approval" in page.text
+        assert "HUMAN_REVIEW" in page.text
+        assert "&#34;approval_id&#34;: &#34;APR-1&#34;" in page.text
+        assert "15 Jan 2027, 09:00 UTC" in page.text
+
+    def test_the_filters_narrow_the_events(self, audit, signed_in):
+        first, second = str(uuid.uuid4()), str(uuid.uuid4())
+        audit.add(1, first, "action_received")
+        audit.add(2, second, "action_received")
+        audit.add(3, second, "decision_made", decision="ALLOW")
+        admin = signed_in(ADMIN)
+        one = admin.get(f"/admin/audit?correlation_id={second.upper()}")
+        assert f"2 events of {second}</caption>" in one.text
+        assert "EVT-000001" not in one.text
+        decisions = admin.get("/admin/audit?event_type=decision_made")
+        assert "1 event</caption>" in decisions.text
+        assert '<option value="decision_made" selected>' in decisions.text
+        unknown = admin.get("/admin/audit?event_type=deleted")
+        assert "3 events</caption>" in unknown.text
+
+    def test_older_events_are_a_page_away(self, audit, signed_in):
+        correlation_id = str(uuid.uuid4())
+        for position in range(1, 61):
+            audit.add(position, correlation_id, "action_received")
+        admin = signed_in(ADMIN)
+        page = admin.get("/admin/audit")
+        assert "50 events</caption>" in page.text
+        assert "EVT-000060" in page.text
+        assert "EVT-000010" not in page.text
+        assert "before=11" in page.text
+        older = admin.get("/admin/audit?correlation_id=&event_type=&before=11")
+        assert "10 events</caption>" in older.text
+        assert "EVT-000010" in older.text
+        assert "Older events" not in older.text
+
+    def test_no_events_match(self, signed_in):
+        assert "No events match." in signed_in(ADMIN).get("/admin/audit").text
+
+    def test_a_bad_position_is_refused(self, signed_in):
+        response = signed_in(ADMIN).get("/admin/audit?before=latest")
+        assert response.status_code == 400
+        assert "Part of the address is not valid." in response.text
+
+    def test_without_a_reader_the_page_says_how_to_connect_one(
+        self, make_app, open_browser
+    ):
+        browser = open_browser(make_app(audit=None))
+        browser.sign_in(ADMIN)
+        page = browser.get("/admin/audit")
+        assert page.status_code == 503
+        assert "set AUDIT_READER_DATABASE_URL" in page.text
+
+    def test_an_unreadable_trail_is_reported(
+        self, make_app, open_browser, failing_audit
+    ):
+        browser = open_browser(make_app(audit=failing_audit))
+        browser.sign_in(ADMIN)
+        page = browser.get("/admin/audit")
+        assert page.status_code == 503
+        assert "The audit trail could not be read." in page.text
+
+
+class TestService:
+    def test_every_response_carries_the_security_headers(self, browser, signed_in):
+        responses = [
+            browser.get("/sign-in"),
+            browser.get("/approvals"),
+            browser.get("/static/style.css"),
+            browser.get("/nowhere"),
+            signed_in(ADMIN).get("/admin/staff"),
+            browser.get("/healthz"),
+        ]
+        for response in responses:
+            for name, value in HEADERS.items():
+                assert response.headers[name] == value
+        assert "script-src" not in HEADERS["Content-Security-Policy"]
+        assert "default-src 'none'" in HEADERS["Content-Security-Policy"]
+
+    def test_the_style_sheet_is_served(self, browser):
+        response = browser.get("/static/style.css")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/css")
+
+    def test_an_unknown_page_is_not_found(self, browser):
+        response = browser.get("/nowhere")
+        assert response.status_code == 404
+        assert "<h1>Page not found</h1>" in response.text
+
+    def test_a_large_form_is_refused(self, signed_in):
+        maker = signed_in(MAKER)
+        response = maker.client.post(
+            "/sign-out", data={"form_token": "x", "padding": "a" * 20_000}
+        )
+        assert response.status_code == 400
+        assert "The form is too large." in response.text
+
+    def test_health_and_readiness(self, browser):
+        assert browser.get("/healthz").json() == {"status": "ok"}
+        ready = browser.get("/readyz")
+        assert ready.status_code == 200
+        assert ready.json() == {
+            "status": "ready",
+            "approvals": "ready",
+            "audit": "ready",
+        }
+
+    def test_readiness_reports_the_audit_trail_without_needing_it(
+        self, make_app, failing_audit
+    ):
+        failing = TestClient(make_app(audit=failing_audit)).get("/readyz")
+        assert failing.status_code == 200
+        assert failing.json()["audit"] == "unavailable"
+        missing = TestClient(make_app(audit=None)).get("/readyz")
+        assert missing.json()["audit"] == "not_configured"
+
+    def test_without_the_approval_service_nothing_is_shown(
+        self, settings, audit, open_browser
+    ):
+        app = create_app(
+            settings,
+            api=StaffApi("http://127.0.0.1:9", timeout_seconds=1.0),
+            audit=audit,
+        )
+        browser = open_browser(app)
+        ready = browser.get("/readyz")
+        assert ready.status_code == 503
+        assert ready.json()["approvals"] == "unavailable"
+        browser.client.cookies.set(SESSION_COOKIE, "st1.anything")
+        page = browser.get("/approvals")
+        assert page.status_code == 503
+        assert "The approval service is not available" in page.text
+        refused = browser.sign_in(MAKER)
+        assert refused.status_code == 503
+
+
+class TestRefusals:
+    """Refusals from the approval service that no page handles itself."""
+
+    @pytest.fixture
+    def refusing(self, desk, make_app, open_browser):
+        def build(status_code, code, message):
+            class RefusingApi(StaffApi):
+                def approvals(self, token, **_):
+                    raise ApiError(status_code, code, message)
+
+            app = make_app(api=RefusingApi("http://testserver", client=desk.client))
+            browser = open_browser(app)
+            browser.sign_in(ANALYST)
+            return browser
+
+        return build
+
+    def test_a_member_without_roles_is_told_to_ask(self, signed_in):
+        signed_in(ADMIN).submit(
+            "/admin/staff", f"/admin/staff/{ANALYST}", {"change": "roles"}
+        )
+        page = signed_in(ANALYST).get("/approvals")
+        assert page.status_code == 403
+        assert "<h1>Not for your role</h1>" in page.text
+        assert "no role yet" in page.text
+
+    def test_a_token_that_stops_working_ends_the_session(self, refusing):
+        response = refusing(401, "staff_token_expired", "the token expired").get(
+            "/approvals"
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/sign-in?ended=1"
+
+    def test_a_missing_request_is_not_found(self, refusing):
+        response = refusing(404, "not_found", "gone").get("/approvals")
+        assert response.status_code == 404
+        assert "<h1>Page not found</h1>" in response.text
+
+    def test_any_other_refusal_says_why(self, refusing):
+        response = refusing(409, "conflict", "the queue is busy").get("/approvals")
+        assert response.status_code == 409
+        assert "<h1>Request refused</h1>" in response.text
+        assert "The queue is busy." in response.text
+
+    def test_without_an_audit_trail_requests_still_show_their_policy(
+        self, desk, make_app, open_browser
+    ):
+        approval_id, _ = desk.hold()
+        browser = open_browser(make_app(audit=None))
+        browser.sign_in(MAKER)
+        page = browser.get(f"/approvals/{approval_id}")
+        assert page.status_code == 200
+        assert "No explanation has been recorded yet" not in page.text
+        assert "<summary>RAP-3.3 " in page.text
+
+    def test_a_form_that_is_not_text_is_refused(self, signed_in):
+        response = signed_in(MAKER).client.post(
+            "/sign-out",
+            content=b"form_token=\xff\xfe",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert response.status_code == 400
+        assert "The form is not text." in response.text

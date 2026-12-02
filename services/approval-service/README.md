@@ -103,6 +103,8 @@ Refusals have the same form as the other services' errors, `{"error": {"code": .
 
 ## Try it in Docker
 
+Staff use this service through the dashboard on http://localhost:8005 (`apps/dashboard/README.md`). The steps below call the API directly, which is how the gateway and the tests use it.
+
 `docker compose up --build --wait` starts the service with the rest of the stack, after the one-shot `approval-setup` has created the schema and the four members of staff. Open http://localhost:8004/docs, and:
 
 1. Under `POST /v1/staff/sign-in` choose "Try it out", enter `{"staff_id": "USRASA001", "password": "<STAFF_PASSWORD_USRASA001 from .env>"}` and choose "Execute".

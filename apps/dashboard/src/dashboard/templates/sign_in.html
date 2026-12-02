@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<h1>Sign in</h1>
+{% if ended %}<p class="notice" role="status">Your session has ended. Please sign in again.</p>{% endif %}
+<p>Sign in with the staff ID and password an administrator gave you.</p>
+<form method="post" action="/sign-in" class="stack narrow">
+  <input type="hidden" name="form_token" value="{{ form_token }}">
+  <label for="staff_id">Staff ID</label>
+  <input id="staff_id" name="staff_id" value="{{ staff_id }}" autocomplete="username" required maxlength="40" spellcheck="false" autocapitalize="characters">
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="200">
+  <button type="submit">Sign in</button>
+</form>
+<p class="hint">Five wrong passwords in a row lock the account for 15 minutes.</p>
+{% endblock %}

@@ -9,6 +9,7 @@ updates:
     directories:
       - "/"
       - "/apps/banking-agent"
+      - "/apps/dashboard"
       - "/apps/demo-bank-api"
       - "/services/approval-service"
       - "/services/audit-service"
@@ -28,6 +29,7 @@ updates:
   - package-ecosystem: "docker"
     directories:
       - "/apps/banking-agent"
+      - "/apps/dashboard"
       - "/apps/demo-bank-api"
       - "/policies/opa"
       - "/services/approval-service"
