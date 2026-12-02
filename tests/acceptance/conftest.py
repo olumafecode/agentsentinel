@@ -14,9 +14,12 @@ database when a test asks for ``audit_database``.
 Held actions go to the real approval service, kept in memory, with the four seeded
 members of staff. Its clock can be moved forward, so a test can let a request lapse.
 The gateway settles what staff have decided when a test calls ``stack.settle()``.
+Staff can also use the real dashboard (``stack.screens(staff_id)``), which reads the
+gateway's audit records as it would read the trail in PostgreSQL.
 """
 
 import os
+import re
 import secrets
 import uuid
 from dataclasses import dataclass, field
@@ -34,6 +37,9 @@ from approval_service.staff import SEED_STAFF
 from banking_agent.agent import Vera
 from banking_agent.gateway import GatewayClient
 from banking_agent.identity import IdentityStandIn
+from dashboard.audit import AuditRow, MemoryAuditReader
+from dashboard.config import Settings as DashboardSettings
+from dashboard.main import create_app as create_dashboard
 from demo_bank_api.config import Settings as BankSettings
 from demo_bank_api.main import create_app as create_bank
 from rag_service.config import Settings as RagSettings
@@ -54,6 +60,7 @@ MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
 STAFF_PASSWORDS = {
     person.staff_id: f"{person.staff_id.lower()}-acceptance-pw" for person in SEED_STAFF
 }
+FORM_TOKEN = re.compile(r'name="form_token" value="([^"]+)"')
 
 
 class ApprovalClock:
@@ -64,6 +71,58 @@ class ApprovalClock:
 
     def __call__(self) -> datetime:
         return datetime.now(UTC) + self.ahead
+
+
+class GatewayTrail(MemoryAuditReader):
+    """The gateway's in-memory audit records, as the dashboard reads the trail."""
+
+    def __init__(self, sink: InMemoryAuditSink) -> None:
+        self._sink = sink
+
+    @property
+    def rows(self) -> list[AuditRow]:
+        return [
+            AuditRow(
+                position=position,
+                event_id=f"EVT-{position:06d}",
+                correlation_id=event.correlation_id,
+                event_type=event.event_type.value,
+                actor=event.actor,
+                decision=event.decision.value if event.decision else None,
+                policy_version=event.policy_version,
+                model_version=event.model_version,
+                payload=event.payload,
+                created_at=event.created_at,
+            )
+            for position, event in enumerate(self._sink.events, start=1)
+        ]
+
+
+class Screens:
+    """One member of staff's browser on the dashboard."""
+
+    def __init__(self, app, staff_id) -> None:
+        self.client = TestClient(app, follow_redirects=False)
+        page = self.client.get("/sign-in")
+        response = self.client.post(
+            "/sign-in",
+            data={
+                "staff_id": staff_id,
+                "password": STAFF_PASSWORDS[staff_id],
+                "form_token": FORM_TOKEN.search(page.text).group(1),
+            },
+        )
+        assert response.status_code == 303, response.text
+
+    def open(self, path):
+        response = self.client.get(path)
+        assert response.status_code == 200, response.text
+        return response.text
+
+    def submit(self, page_path, action, fields):
+        """Fill in and send the form on ``page_path``, as a browser would."""
+        token = FORM_TOKEN.search(self.open(page_path)).group(1)
+        return self.client.post(action, data={**fields, "form_token": token})
 
 
 @dataclass
@@ -78,6 +137,22 @@ class Stack:
     service_key: str
     bank_requests: list = field(default_factory=list)
     _staff_tokens: dict = field(default_factory=dict)
+    _screens: dict = field(default_factory=dict)
+    _dashboard: object = None
+
+    def screens(self, staff_id):
+        """The dashboard, signed in as a seeded member of staff."""
+        if self._dashboard is None:
+            self._dashboard = create_dashboard(
+                DashboardSettings(
+                    session_key=secrets.token_urlsafe(48), secure_cookies=False
+                ),
+                api_client=self.approvals,
+                audit=GatewayTrail(self.audit),
+            )
+        if staff_id not in self._screens:
+            self._screens[staff_id] = Screens(self._dashboard, staff_id)
+        return self._screens[staff_id]
 
     def staff(self, staff_id):
         """Headers that sign in as a seeded member of staff."""

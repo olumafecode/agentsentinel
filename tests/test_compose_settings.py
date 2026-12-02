@@ -114,7 +114,7 @@ def test_the_generator_updates_only_a_file_that_exists(tmp_path):
 
 
 def test_every_dockerfile_is_built_scanned_and_watched():
-    assert len(DOCKERFILES) == 8
+    assert len(DOCKERFILES) == 9
     for dockerfile in DOCKERFILES:
         assert f"dockerfile: {dockerfile}" in IMAGES_WORKFLOW, dockerfile
         assert f"dockerfile: {dockerfile}" in COMPOSE, dockerfile

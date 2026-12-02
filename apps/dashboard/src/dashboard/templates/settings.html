@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Lapse time{% endblock %}
+{% block content %}
+<h1>Lapse time</h1>
+<p>A held action that nobody settles within this time lapses and is not carried out; the customer has to ask again (RAP-4.4).</p>
+<p class="big">{{ lapse.lapse_minutes }} minute{% if lapse.lapse_minutes != 1 %}s{% endif %}</p>
+<p class="hint">{% if lapse.updated_by %}Set by {{ lapse.updated_by }} on {{ when(lapse.updated_at) }}.{% else %}The service's default; no administrator has changed it.{% endif %}</p>
+{% if visit.admin %}
+<form method="post" action="/settings" class="stack narrow">
+  <input type="hidden" name="form_token" value="{{ visit.form_token }}">
+  <label for="lapse_minutes">New lapse time in minutes, from 1 to 1440 (24 hours)</label>
+  <input id="lapse_minutes" name="lapse_minutes" type="number" min="1" max="1440" step="1" required value="{{ lapse.lapse_minutes }}">
+  <p class="hint">It applies to actions held from now on; requests already waiting keep their time.</p>
+  <button type="submit">Save the lapse time</button>
+</form>
+{% endif %}
+{% endblock %}

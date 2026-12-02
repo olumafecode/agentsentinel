@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} | AgentSentinel</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the main content</a>
+  <header class="top">
+    <p class="brand">AgentSentinel <span>Veridane staff dashboard</span></p>
+    {% if visit %}
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="/approvals"{% if section == "approvals" %} aria-current="page"{% endif %}>Approvals</a></li>
+        {% if visit.has("analyst", "administrator") %}
+        <li><a href="/reports"{% if section == "reports" %} aria-current="page"{% endif %}>Reports</a></li>
+        {% endif %}
+        <li><a href="/settings"{% if section == "settings" %} aria-current="page"{% endif %}>Lapse time</a></li>
+        {% if visit.admin %}
+        <li><a href="/admin/staff"{% if section == "staff" %} aria-current="page"{% endif %}>Staff</a></li>
+        <li><a href="/admin/changes"{% if section == "changes" %} aria-current="page"{% endif %}>Change log</a></li>
+        <li><a href="/admin/audit"{% if section == "audit" %} aria-current="page"{% endif %}>Audit trail</a></li>
+        {% endif %}
+      </ul>
+    </nav>
+    <div class="who">
+      <p>Signed in as <strong>{{ visit.member.display_name }}</strong> ({{ visit.member.staff_id }}),
+        {% for role in visit.member.roles %}{{ word(ROLE, role) | lower }}{% if not loop.last %}, {% endif %}{% else %}no role yet{% endfor %}</p>
+      <form method="post" action="/sign-out">
+        <input type="hidden" name="form_token" value="{{ visit.form_token }}">
+        <button type="submit" class="quiet">Sign out</button>
+      </form>
+    </div>
+    {% endif %}
+  </header>
+  <main id="main" tabindex="-1">
+    {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+    {% if error %}<p class="problem" role="alert">{{ error }}</p>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

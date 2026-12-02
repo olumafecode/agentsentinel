@@ -11,13 +11,16 @@ from itertools import pairwise
 import psycopg
 import pytest
 from psycopg import errors
+from psycopg.conninfo import make_conninfo
 
 from sentinel_audit.cli import main
 from sentinel_audit.events import GENESIS_HASH
-from sentinel_audit.migrate import migrate
+from sentinel_audit.migrate import READER_ROLE, migrate
 from sentinel_audit.store import AuditStore
 from sentinel_audit.verify import verify_chain
 from sentinel_contracts import AuditEventType
+
+READER_PASSWORD = "reader-password-for-tests-only"
 
 
 def request_payload(correlation_id, **changes):
@@ -40,6 +43,7 @@ class TestMigrations:
         assert migrate(database.admin_url, database.password) == [
             "001_audit_trail",
             "002_history_indexes",
+            "003_audit_reader",
         ]
         assert migrate(database.admin_url, database.password) == []
 
@@ -61,6 +65,36 @@ class TestMigrations:
     def test_migrate_refuses_a_short_gateway_password(self, database):
         with pytest.raises(ValueError, match="at least 16"):
             migrate(database.admin_url, "short")
+        with pytest.raises(ValueError, match="reader's database password"):
+            migrate(database.admin_url, database.password, "short")
+
+    def test_the_reader_can_sign_in_only_once_it_has_a_password(
+        self, database, store, record
+    ):
+        reader_url = make_conninfo(
+            database.admin_url, user=READER_ROLE, password=READER_PASSWORD
+        )
+        with pytest.raises(psycopg.OperationalError):
+            psycopg.connect(reader_url).close()
+
+        migrate(database.admin_url, database.password, READER_PASSWORD)
+        store.record(record())
+
+        with psycopg.connect(reader_url, autocommit=True) as conn:
+            assert conn.execute("SELECT count(*) FROM audit.events").fetchone()[0] == 1
+            for statement in (
+                "SELECT * FROM audit.tool_calls",
+                "INSERT INTO audit.events SELECT * FROM audit.events",
+                "UPDATE audit.events SET actor = 'someone-else'",
+                "DELETE FROM audit.events",
+                "SELECT * FROM audit.schema_migrations",
+            ):
+                with pytest.raises(errors.InsufficientPrivilege):
+                    conn.execute(statement)
+
+        migrate(database.admin_url, database.password)
+        with pytest.raises(psycopg.OperationalError):
+            psycopg.connect(reader_url).close()
 
     def test_the_migrate_command_reads_its_settings_from_the_environment(
         self, database, monkeypatch, capsys
@@ -71,7 +105,10 @@ class TestMigrations:
         assert main(["migrate"]) == 0
         assert main(["migrate"]) == 0
         out = capsys.readouterr().out
-        assert "Applied 2 migration(s): 001_audit_trail, 002_history_indexes" in out
+        assert (
+            "Applied 3 migration(s): 001_audit_trail, 002_history_indexes, "
+            "003_audit_reader" in out
+        )
         assert "already up to date" in out
 
 

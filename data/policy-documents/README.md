@@ -1,6 +1,6 @@
 # Synthetic bank policy documents
 
-The fictional bank's written policies, which the explanation service retrieves and cites when it explains a blocked or held decision (US-06a, AT-09).
+The fictional bank's written policies, which the explanation service retrieves and cites when it explains a blocked or held decision (US-06a, AT-09). The dashboard shows approvers the sections that apply to a held action (US-03, ADR-022).
 
 | | |
 |---|---|
@@ -21,7 +21,7 @@ Veridane is fictional. The documents were written by the team for this project, 
 
 ## Format
 
-The explanation service splits each document into sections and cites them by ID, so the format is fixed:
+The explanation service and the dashboard split each document into sections and cite them by ID, so the format is fixed:
 
 - Each numbered part is a level-2 heading, such as `## 3. Amounts and limits`.
 - Each citable section is a level-3 heading that starts with its ID, such as `### RAP-3.2 Refunds up to the automatic limit`. The ID is the document ID, the part number and the section number.
@@ -35,7 +35,7 @@ The explanation service splits each document into sections and cites them by ID,
 
 ## Which sections support which decision
 
-The sections an explanation should cite for each reason code. This is also the answer key for the citation sample in NFR-07 and US-26.
+The sections an explanation should cite for each reason code. This is also the answer key for the citation sample in NFR-07 and US-26, and the dashboard shows an approver these sections until the held action's explanation is recorded. Both read the table, so its rows keep this format.
 
 | Reason code | Decision | Sections |
 |---|---|---|
@@ -69,7 +69,6 @@ The documents state the bank's whole policy. Some of it is enforced only once a 
 | Sections | Put into effect by | Until then |
 |---|---|---|
 | AAP-6.2, the pattern of new high-impact tools | Not scheduled | No agent can complete it: each of Vera's tasks allows at most one of her high-impact tools, so the dataset has no example for the risk model to learn (`data/synthetic/labelling-rules.md`) |
-| RAP-4.2, IRS-4.2 | US-03, the approval screens (Sprint 2) | Staff see a held refund and its reasons through the approval service's API, not on a screen |
 | AAP-6.3, IRS-3.1, IRS-3.2, IRS-6.1 | US-05 (Sprint 3) | Agents are not quarantined automatically |
-| IRS-4.1 | US-05 and US-22 (Sprint 3) | There is no security dashboard yet |
+| IRS-4.1 | US-05 and US-22 (Sprint 3) | The dashboard shows approvals only, with no incidents or notifications yet |
 | IRS-5.2 | US-06b (Sprint 3) | `verify-chain` and the audit tables are the evidence |

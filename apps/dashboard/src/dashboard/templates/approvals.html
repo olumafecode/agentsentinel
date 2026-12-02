@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Approvals{% endblock %}
+{% block content %}
+<h1>Approvals</h1>
+<p>Actions the gateway held for a person to decide. A refund needs an approval maker's review and then an approval checker's decision; anything else needs a checker only.</p>
+<nav aria-label="Which requests" class="tabs">
+  <ul>
+    {% for key, label in views.items() %}
+    <li><a href="/approvals?view={{ key }}"{% if key == view %} aria-current="page"{% endif %}>{{ label }}</a></li>
+    {% endfor %}
+  </ul>
+</nav>
+{% if requests %}
+<table>
+  <caption>{{ views[view] }}: {{ requests | length }} request{% if requests | length != 1 %}s{% endif %}</caption>
+  <thead>
+    <tr>
+      <th scope="col">Request</th>
+      <th scope="col">Status</th>
+      <th scope="col">Action</th>
+      <th scope="col">Customer</th>
+      <th scope="col">Amount</th>
+      <th scope="col">Held</th>
+      <th scope="col">Lapses</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in requests %}
+    {% set held = item.approval %}
+    <tr>
+      <td><a href="/approvals/{{ held.approval_id }}">{{ held.approval_id }}</a></td>
+      <td>{{ word(STATUS, held.status) }}{% if item.pending_with %}<br><span class="hint">{{ item.pending_with | join(", ") }}</span>{% endif %}{% if held.outcome %}<br><span class="hint">{{ word(OUTCOME, held.outcome) }}</span>{% endif %}</td>
+      <td>{{ word(TOOL, held.tool_name) }}</td>
+      <td>{{ held.customer_id }}</td>
+      <td>{{ item.call.arguments.get("amount", "") }}</td>
+      <td>{{ when(held.created_at) }}</td>
+      <td>{% if held.status.open %}{{ when(held.expires_at) }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">{% if view == "mine" %}Nothing is waiting for you.{% else %}There are no requests here.{% endif %}</p>
+{% endif %}
+{% endblock %}

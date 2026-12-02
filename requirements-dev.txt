@@ -1,6 +1,7 @@
 # Tools every developer and the CI pipeline use. Versions are pinned for reproducible runs (NFR-14).
 # Each service's runtime dependencies are included from its own requirements.txt.
 -r apps/banking-agent/requirements.txt
+-r apps/dashboard/requirements.txt
 -r apps/demo-bank-api/requirements.txt
 -r services/approval-service/requirements.txt
 -r services/audit-service/requirements.txt

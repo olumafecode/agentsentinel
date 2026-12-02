@@ -24,6 +24,7 @@ pythonpath = [
     "services/risk-engine/src",
     "services/rag-service/src",
     "services/approval-service/src",
+    "apps/dashboard/src",
 ]
 addopts = ["--import-mode=importlib"]
 

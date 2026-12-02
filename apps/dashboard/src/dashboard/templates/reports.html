@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<h1>Reports</h1>
+<p>Download every held action that matches, oldest first, as a CSV file a spreadsheet can open. Each row has every step and its time in UTC.{% if not visit.admin %} Account and transaction numbers show their last four digits.{% endif %}</p>
+<form method="get" action="/reports/approvals.csv" class="stack">
+  <fieldset>
+    <legend>Status (leave all unticked for every status)</legend>
+    {% for status in ("pending_review", "pending_approval", "approved", "rejected", "expired") %}
+    <label class="choice"><input type="checkbox" name="status" value="{{ status }}"{% if status in entered.status %} checked{% endif %}> {{ word(STATUS, status) }}</label>
+    {% endfor %}
+  </fieldset>
+  <label for="kind">Kind</label>
+  <select id="kind" name="kind">
+    <option value="">Every kind</option>
+    <option value="refund"{% if entered.kind == "refund" %} selected{% endif %}>Refunds</option>
+    <option value="other"{% if entered.kind == "other" %} selected{% endif %}>Other actions</option>
+  </select>
+  <label for="created_from">Held from (UTC day, included)</label>
+  <input id="created_from" name="created_from" type="date" value="{{ entered.created_from }}">
+  <label for="created_to">Held up to (UTC day, included)</label>
+  <input id="created_to" name="created_to" type="date" value="{{ entered.created_to }}">
+  <button type="submit">Download the CSV</button>
+</form>
+{% endblock %}

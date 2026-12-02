@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}{{ held.approval_id }}{% endblock %}
+{% block content %}
+{% set call = detail.call %}
+<p><a href="/approvals">Back to the approvals</a></p>
+<h1>{{ held.approval_id }}: {{ word(TOOL, held.tool_name) | lower }} for {{ held.customer_id }}</h1>
+<p class="status status-{{ held.status.value }}"><strong>{{ word(STATUS, held.status) }}</strong>{% if detail.pending_with %}: {{ detail.pending_with | join(", ") }}{% endif %}{% if held.status.open %}. It lapses at {{ when(held.expires_at) }}{% endif %}.</p>
+{% if detail.masked %}<p class="hint">Account, transaction and dispute numbers show their last four digits; only an administrator sees them in full.</p>{% endif %}
+
+<section aria-labelledby="request">
+  <h2 id="request">What was asked</h2>
+  <dl class="facts">
+    <dt>Action</dt><dd>{{ word(TOOL, call.tool_name) }} (<code>{{ call.tool_name }}</code>)</dd>
+    {% for name, value in call.arguments.items() %}
+    <dt>{{ name | replace("_", " ") | capitalize }}</dt>
+    <dd>{{ value }}{% if call.provenance_labels.get(name) %} <span class="hint">from {{ {"system": "the bank's records", "trusted_user_input": "the customer", "untrusted_content": "a forwarded email or document"}.get(call.provenance_labels[name], call.provenance_labels[name]) }}</span>{% endif %}</dd>
+    {% endfor %}
+    <dt>Customer</dt><dd>{{ call.customer_id }}</dd>
+    <dt>Asked by</dt><dd>Agent {{ call.agent_id }}, in session {{ call.session_id }}, at {{ when(call.requested_at) }}</dd>
+    <dt>Held</dt><dd>{{ when(held.created_at) }}</dd>
+  </dl>
+</section>
+
+<section aria-labelledby="why">
+  <h2 id="why">Why it was held</h2>
+  <p>{{ held.reason }}</p>
+  <ul>
+    {% for code in detail.reason_codes %}
+    <li>{{ word(REASON, code) }} <span class="hint">({{ code.value }})</span></li>
+    {% endfor %}
+  </ul>
+  {% if detail.risk %}
+  <p>Risk score <strong>{{ "%.2f" | format(detail.risk.risk_score) }}</strong> ({{ detail.risk.risk_band.value }}; held from {{ "%.2f" | format(detail.risk.thresholds.review_threshold) }}, blocked from {{ "%.2f" | format(detail.risk.thresholds.block_threshold) }}){% if detail.risk.top_features %}, raised most by {{ detail.risk.top_features | join(", ") | replace("_", " ") }}{% endif %}.</p>
+  {% else %}
+  <p class="hint">No risk score was recorded with this request.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="policy">
+  <h2 id="policy">What the bank's policy says</h2>
+  {% if explanations %}
+  <p class="explanation">{{ explanations[0].evidence.plain_english_reason }}</p>
+  <p class="hint">{% if explanations[0].source == "llm" %}Written by the explanation service's language model from the sections below, and checked against them.{% else %}The explanation service's fixed wording for these reasons.{% endif %}</p>
+  {% elif audit_error %}
+  <p class="problem" role="alert">{{ audit_error }}</p>
+  {% elif audit_on %}
+  <p class="hint">No explanation has been recorded yet; the sections below are the ones the policy gives for these reasons.</p>
+  {% endif %}
+  {% for section in sections %}
+  <details{% if loop.first %} open{% endif %}>
+    <summary>{{ section.section_id }} {{ section.title }} <span class="hint">({{ section.document_title }})</span></summary>
+    <div class="policy-text">{{ section.text }}</div>
+  </details>
+  {% else %}
+  <p class="hint">No policy section is recorded for these reasons.</p>
+  {% endfor %}
+</section>
+
+<section aria-labelledby="steps">
+  <h2 id="steps">Decisions so far</h2>
+  {% if held.maker_id or held.checker_id %}
+  <dl class="facts">
+    {% if held.maker_id %}
+    <dt>Approval maker</dt>
+    <dd>{{ held.maker_id }}: <strong>{{ word(DECISION, held.maker_decision) }}</strong>, {{ when(held.made_at) }}<br>“{{ held.maker_comment }}”</dd>
+    {% endif %}
+    {% if held.checker_id %}
+    <dt>Approval checker</dt>
+    <dd>{{ held.checker_id }}: <strong>{{ word(DECISION, held.checker_decision) }}</strong>, {{ when(held.checked_at) }}<br>“{{ held.checker_comment }}”</dd>
+    {% endif %}
+  </dl>
+  {% elif held.status.value == "expired" %}
+  <p>Nobody decided it before it lapsed.</p>
+  {% else %}
+  <p>Nobody has decided it yet.</p>
+  {% endif %}
+  {% if held.outcome %}
+  <p>Outcome: <strong>{{ word(OUTCOME, held.outcome) }}</strong>, {{ when(held.closed_at) }}{% if detail.outcome_reason_codes %} ({% for code in detail.outcome_reason_codes %}{{ word(REASON, code) | lower }}{% if not loop.last %}; {% endif %}{% endfor %}){% endif %}.</p>
+  {% if explanations | length > 1 %}<p class="explanation">{{ explanations[-1].evidence.plain_english_reason }}</p>{% endif %}
+  {% elif held.status.value in ("approved", "rejected", "expired") %}
+  <p class="hint">The gateway is settling it; refresh the page in a few seconds.</p>
+  {% endif %}
+</section>
+
+{% if can_review or can_decide %}
+<section aria-labelledby="yours">
+  <h2 id="yours">{% if can_review %}Your review{% else %}Your decision{% endif %}</h2>
+  <form method="post" action="/approvals/{{ held.approval_id }}/{% if can_review %}review{% else %}decision{% endif %}" class="stack">
+    <input type="hidden" name="form_token" value="{{ visit.form_token }}">
+    <fieldset>
+      <legend>{% if can_review %}Pass this refund on, or decline it?{% else %}Approve or reject?{% endif %}</legend>
+      {% if can_review %}
+      <label class="choice"><input type="radio" name="decision" value="proceed" required{% if entered.get("decision") == "proceed" %} checked{% endif %}> Pass it on to an approval checker</label>
+      <label class="choice"><input type="radio" name="decision" value="decline"{% if entered.get("decision") == "decline" %} checked{% endif %}> Decline it, which ends the request</label>
+      {% else %}
+      <label class="choice"><input type="radio" name="decision" value="approve" required{% if entered.get("decision") == "approve" %} checked{% endif %}> Approve it, so the gateway checks it again and pays it</label>
+      <label class="choice"><input type="radio" name="decision" value="reject"{% if entered.get("decision") == "reject" %} checked{% endif %}> Reject it, which ends the request</label>
+      {% endif %}
+    </fieldset>
+    <label for="comment">Your reason, 3 to 500 characters</label>
+    <textarea id="comment" name="comment" rows="4" required minlength="3" maxlength="500">{{ entered.get("comment", "") }}</textarea>
+    <button type="submit">{% if can_review %}Record my review{% else %}Record my decision{% endif %}</button>
+  </form>
+</section>
+{% elif own_review %}
+<p class="notice" role="note">You reviewed this refund as its approval maker, so another approval checker must decide it.</p>
+{% endif %}
+{% endblock %}

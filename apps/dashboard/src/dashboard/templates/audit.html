@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Audit trail{% endblock %}
+{% block content %}
+<h1>Audit trail</h1>
+<p>Every event the gateway recorded, newest first, with the time it was written in UTC. The trail is hash-linked and nobody can change it; this page only reads it.</p>
+<form method="get" action="/admin/audit" class="filters">
+  <label for="correlation_id">Correlation ID</label>
+  <input id="correlation_id" name="correlation_id" value="{{ correlation_id }}" maxlength="36" spellcheck="false">
+  <label for="event_type">Event</label>
+  <select id="event_type" name="event_type">
+    <option value="">Every event</option>
+    {% for kind in event_types %}
+    <option value="{{ kind }}"{% if kind == event_type %} selected{% endif %}>{{ word(EVENT, kind) }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit">Show</button>
+  {% if correlation_id or event_type %}<a href="/admin/audit">Show everything</a>{% endif %}
+</form>
+{% if events %}
+<table>
+  <caption>{{ events | length }} event{% if events | length != 1 %}s{% endif %}{% if correlation_id %} of {{ correlation_id }}{% endif %}</caption>
+  <thead>
+    <tr><th scope="col">Event</th><th scope="col">Written</th><th scope="col">What</th><th scope="col">By</th><th scope="col">Decision</th><th scope="col">Action</th><th scope="col">Details</th></tr>
+  </thead>
+  <tbody>
+    {% for event in events %}
+    <tr>
+      <td>{{ event.event_id }}</td>
+      <td>{{ when(event.created_at) }}</td>
+      <td>{{ word(EVENT, event.event_type) }}</td>
+      <td>{{ event.actor }}</td>
+      <td>{{ event.decision or "" }}</td>
+      <td><a href="/admin/audit?correlation_id={{ event.correlation_id }}">{{ event.correlation_id[:8] }}<span class="visually-hidden"> {{ event.correlation_id }}</span></a></td>
+      <td><details><summary>Show<span class="visually-hidden"> the details of {{ event.event_id }}</span></summary><pre>{{ event.payload | pretty }}</pre></details></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if older %}<p><a href="/admin/audit?correlation_id={{ correlation_id }}&amp;event_type={{ event_type }}&amp;before={{ older }}">Older events</a></p>{% endif %}
+{% elif not error %}
+<p class="empty">No events match.</p>
+{% endif %}
+{% endblock %}

@@ -72,7 +72,7 @@ Service boundaries exist only where security, scaling, testing or ownership diff
 | Approval service | Creates, authorizes, expires, approves or rejects held actions | FastAPI, PostgreSQL | `services/approval-service` |
 | RAG explanation service | Retrieves policy passages and writes a plain-English explanation after the decision | Embeddings, pgvector, external LLM adapter | `services/rag-service` |
 | Audit and incident service | Stores hash-linked events, correlation IDs, policy and model versions, incident timelines | PostgreSQL | `services/audit-service` |
-| Dashboard | Shows actions, approvals, incidents, agent state and health | React or server-rendered UI | `apps/dashboard` |
+| Dashboard | Shows actions, approvals, incidents, agent state and health | FastAPI, server-rendered Jinja2 pages without scripts (ADR-022) | `apps/dashboard` |
 | Demo bank API | Synthetic customers, accounts, transactions, refunds and admin tools; accepts only gateway-signed requests | FastAPI | `apps/demo-bank-api` |
 | Observability | Metrics, logs and traces | OpenTelemetry; Prometheus and Grafana in the Kubernetes profile | `k8s/` |
 
