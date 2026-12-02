@@ -4,6 +4,7 @@ import pytest
 
 from sentinel_gateway.auth import AgentKeyring, bearer_credentials
 from sentinel_gateway.config import (
+    DEFAULT_APPROVAL_SERVICE_URL,
     DEFAULT_BANK_URL,
     DEFAULT_OPA_URL,
     DEFAULT_RAG_SERVICE_URL,
@@ -16,6 +17,7 @@ EXECUTION = "execution-key-from-the-environment-0123456789"
 SESSION = "session-key-from-the-environment-0123456789ab"
 VERA = "vera-key-from-the-environment-0123456789abcd"
 ATLAS = "atlas-key-from-the-environment-0123456789abc"
+APPROVALS = "approval-key-from-the-environment-0123456789"
 
 ENV = {
     "EXECUTION_TOKEN_KEY": EXECUTION,
@@ -38,6 +40,10 @@ def test_settings_are_read_from_the_environment():
             "RISK_TIMEOUT_SECONDS": "0.25",
             "RAG_SERVICE_URL": "http://rag-service:8003",
             "RAG_TIMEOUT_SECONDS": "12",
+            "APPROVAL_SERVICE_URL": "http://approval-service:8004",
+            "APPROVAL_SERVICE_KEY": APPROVALS,
+            "APPROVAL_TIMEOUT_SECONDS": "1.5",
+            "SETTLEMENT_INTERVAL_SECONDS": "5",
         }
     )
 
@@ -53,13 +59,17 @@ def test_settings_are_read_from_the_environment():
     assert settings.risk_timeout_seconds == 0.25
     assert settings.rag_service_url == "http://rag-service:8003"
     assert settings.rag_timeout_seconds == 12.0
+    assert settings.approval_service_url == "http://approval-service:8004"
+    assert settings.approval_service_key == APPROVALS
+    assert settings.approval_timeout_seconds == 1.5
+    assert settings.settlement_interval_seconds == 5.0
 
 
 def test_without_a_database_the_audit_trail_goes_to_standard_output():
     assert Settings.from_env(ENV).audit_database_url is None
 
 
-def test_the_bank_opa_the_risk_engine_and_the_explanation_service_have_local_defaults():
+def test_every_service_the_gateway_calls_has_a_local_default():
     settings = Settings.from_env(ENV)
 
     assert settings.bank_url == DEFAULT_BANK_URL
@@ -69,17 +79,28 @@ def test_the_bank_opa_the_risk_engine_and_the_explanation_service_have_local_def
     assert settings.risk_timeout_seconds == 1.0
     assert settings.rag_service_url == DEFAULT_RAG_SERVICE_URL
     assert settings.rag_timeout_seconds == 20.0
+    assert settings.approval_service_url == DEFAULT_APPROVAL_SERVICE_URL
+    assert settings.approval_service_key is None
+    assert settings.approval_timeout_seconds == 3.0
+    assert settings.settlement_interval_seconds == 2.0
 
 
 def test_keys_never_appear_in_the_settings_repr():
     text = repr(
-        Settings.from_env({**ENV, "AUDIT_DATABASE_URL": "postgresql://u:dbsecret@h/d"})
+        Settings.from_env(
+            {
+                **ENV,
+                "AUDIT_DATABASE_URL": "postgresql://u:dbsecret@h/d",
+                "APPROVAL_SERVICE_KEY": APPROVALS,
+            }
+        )
     )
 
     assert EXECUTION not in text
     assert SESSION not in text
     assert VERA not in text
     assert "dbsecret" not in text
+    assert APPROVALS not in text
     assert "AGT-001" in text
 
 
@@ -113,6 +134,12 @@ def test_keys_never_appear_in_the_settings_repr():
         ({"RAG_TIMEOUT_SECONDS": "0"}, "between 0 and 60"),
         ({"RAG_TIMEOUT_SECONDS": "61"}, "between 0 and 60"),
         ({"AUDIT_DATABASE_URL": "mysql://db"}, "must start with postgresql://"),
+        ({"APPROVAL_SERVICE_URL": "approvals:8004"}, "APPROVAL_SERVICE_URL must start"),
+        ({"APPROVAL_SERVICE_KEY": "short"}, "at least 32 characters"),
+        ({"APPROVAL_TIMEOUT_SECONDS": "0"}, "between 0 and 10"),
+        ({"APPROVAL_TIMEOUT_SECONDS": "never"}, "must be a number"),
+        ({"SETTLEMENT_INTERVAL_SECONDS": "0.1"}, "between 0.5 and 60"),
+        ({"SETTLEMENT_INTERVAL_SECONDS": "nan"}, "between 0.5 and 60"),
     ],
 )
 def test_missing_or_unsafe_settings_stop_the_gateway(change, message):

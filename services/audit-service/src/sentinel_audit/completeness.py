@@ -8,8 +8,14 @@ A complete trail for one correlation ID has, in this order:
    ``approval_requested`` for HUMAN_REVIEW, ``action_stopped`` for BLOCK and
    QUARANTINE.
 
+A held action (HUMAN_REVIEW) is complete while it waits for a person. Once the
+gateway has settled it (US-03, ADR-021), it also has, after ``approval_requested``,
+exactly one ``approval_decided`` with a decision and at least one reason code, then
+exactly one event that fits that decision: ``action_executed`` for ALLOW and
+``action_stopped`` for BLOCK and QUARANTINE. No other action has either.
+
 The check works on stored events and on the gateway's AuditRecords alike, so the
-scenario evaluation in US-26 can reuse it. US-03 extends the rule for approvals.
+scenario evaluation in US-26 can reuse it.
 """
 
 from collections.abc import Collection, Iterable
@@ -18,6 +24,8 @@ from typing import Any, Protocol
 
 RECEIVED = "action_received"
 DECIDED = "decision_made"
+APPROVAL_DECIDED = "approval_decided"
+HELD = "HUMAN_REVIEW"
 FINAL_EVENT = {
     "ALLOW": "action_executed",
     "HUMAN_REVIEW": "approval_requested",
@@ -102,9 +110,46 @@ def _problems(trail: list[AuditedEvent]) -> list[str]:
 
     final = FINAL_EVENT[decision]
     after = kinds[kinds.index(DECIDED) + 1 :]
+    if decision == HELD:
+        return problems + _settlement_problems(trail, kinds, after)
     finals = [kind for kind in kinds if kind in FINAL_EVENT.values()]
     if after.count(final) != 1 or len(finals) != 1:
         problems.append(f"expected one {final} after the {decision} decision")
+    if APPROVAL_DECIDED in kinds:
+        problems.append(f"approval_decided follows a {decision} decision")
+    return problems
+
+
+def _settlement_problems(
+    trail: list[AuditedEvent], kinds: list[Any], after: list[Any]
+) -> list[str]:
+    """What is wrong with a held action's events after its decision_made."""
+    requested = FINAL_EVENT[HELD]
+    if after.count(requested) != 1 or kinds.count(requested) != 1:
+        return [f"expected one {requested} after the {HELD} decision"]
+    settled = [event for event in trail if _value(event.event_type) == APPROVAL_DECIDED]
+    outcomes = [
+        kind for kind in kinds if kind in FINAL_EVENT.values() and kind != requested
+    ]
+    if not settled:
+        if outcomes:
+            return [f"{outcomes[0]} comes before approval_decided"]
+        return []
+    if len(settled) != 1:
+        return [f"expected one approval_decided, found {len(settled)}"]
+    problems = []
+    if kinds.index(APPROVAL_DECIDED) < kinds.index(requested):
+        problems.append("approval_decided comes before approval_requested")
+    resolved = _value(settled[0].decision)
+    if resolved not in FINAL_EVENT or resolved == HELD:
+        problems.append("approval_decided has no ALLOW, BLOCK or QUARANTINE decision")
+        return problems
+    if not (settled[0].payload or {}).get("reason_codes"):
+        problems.append("approval_decided has no reason codes")
+    outcome = FINAL_EVENT[resolved]
+    later = kinds[kinds.index(APPROVAL_DECIDED) + 1 :]
+    if later.count(outcome) != 1 or len(outcomes) != 1:
+        problems.append(f"expected one {outcome} after the approval was decided")
     return problems
 
 

@@ -128,10 +128,15 @@ sequenceDiagram
         B-->>G: Result
         G-->>V: ALLOW and result
     else HUMAN_REVIEW
-        G->>A: Create approval request
+        G->>A: Hold the action (HeldAction)
+        A-->>G: Approval ID
         G-->>V: HUMAN_REVIEW (held)
-        A-->>G: Approved or rejected by an authorized person
-        G->>B: Tool call with token, only if approved
+        Note over A: An approval maker reviews a refund, then an approval checker decides
+        G->>A: Collect settled requests (every few seconds)
+        A-->>G: Approved, rejected or lapsed, with the held call
+        G->>G: Check an approved call again before paying
+        G->>B: Tool call with token, only if approved and still allowed
+        G->>A: Report the outcome (executed or stopped)
     else BLOCK or QUARANTINE
         G-->>V: Refused with reason codes
     end

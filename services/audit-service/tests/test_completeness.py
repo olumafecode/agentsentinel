@@ -107,3 +107,86 @@ def test_no_actions_counts_as_complete():
 
     assert report.ok
     assert report.ratio == 1.0
+
+
+def settled(resolved="ALLOW", outcome=None, *, cid=None):
+    """A held action that the gateway settled: approval_decided, then its outcome."""
+    events = trail("HUMAN_REVIEW", cid=cid)
+    cid = events[0].correlation_id
+    outcome = outcome or {"ALLOW": "action_executed"}.get(resolved, "action_stopped")
+    reasons = {"ALLOW": ["APPROVED_BY_HUMAN"]}.get(resolved, ["REJECTED_BY_HUMAN"])
+    return [
+        *events,
+        Event(cid, "approval_decided", resolved, {"reason_codes": reasons}),
+        Event(cid, outcome, resolved, {}),
+    ]
+
+
+@pytest.mark.parametrize("resolved", ["ALLOW", "BLOCK", "QUARANTINE"])
+def test_a_held_action_is_complete_while_waiting_and_once_settled(resolved):
+    events = settled(resolved)
+    explained = [*events, Event(events[0].correlation_id, "explanation_generated")]
+
+    assert check_completeness(trail("HUMAN_REVIEW")).ok
+    assert check_completeness(events).ok
+    assert check_completeness(explained).ok
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (
+            lambda t: t[:4],
+            "expected one action_executed after the approval was decided",
+        ),
+        (
+            lambda t: [*t, t[4]],
+            "expected one action_executed after the approval was decided",
+        ),
+        (lambda t: [*t[:3], t[4]], "action_executed comes before approval_decided"),
+        (lambda t: [*t[:4], t[4], t[3]], "expected one approval_decided, found 2"),
+        (
+            lambda t: [t[0], t[1], t[3], t[2], t[4]],
+            "approval_decided comes before approval_requested",
+        ),
+        (lambda t: [t[0], t[1], t[3], t[4]], "expected one approval_requested"),
+        (
+            lambda t: [
+                *t[:3],
+                Event(t[0].correlation_id, "approval_decided", "ALLOW", {}),
+                t[4],
+            ],
+            "approval_decided has no reason codes",
+        ),
+        (
+            lambda t: [
+                *t[:3],
+                Event(t[0].correlation_id, "approval_decided", "HUMAN_REVIEW", {}),
+                t[4],
+            ],
+            "approval_decided has no ALLOW, BLOCK or QUARANTINE decision",
+        ),
+    ],
+)
+def test_a_gap_in_a_settled_trail_is_reported(change, problem):
+    report = check_completeness(change(settled()))
+
+    assert not report.ok
+    assert any(found.startswith(problem) for found in report.incomplete[0].problems)
+
+
+def test_a_settled_outcome_must_fit_the_decision_made_after_the_approval():
+    report = check_completeness(settled("BLOCK", outcome="action_executed"))
+
+    assert report.incomplete[0].problems == (
+        "expected one action_stopped after the approval was decided",
+    )
+
+
+def test_only_a_held_action_has_an_approval_decision():
+    events = trail("BLOCK")
+    events.insert(2, Event(events[0].correlation_id, "approval_decided", "BLOCK", {}))
+
+    report = check_completeness(events)
+
+    assert "approval_decided follows a BLOCK decision" in report.incomplete[0].problems

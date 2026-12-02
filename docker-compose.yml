@@ -214,10 +214,16 @@ services:
       OPA_URL: http://opa:8181
       RISK_ENGINE_URL: http://risk-engine:8002
       RAG_SERVICE_URL: http://rag-service:8003
+      APPROVAL_SERVICE_URL: http://approval-service:8004
+      APPROVAL_SERVICE_KEY: ${APPROVAL_SERVICE_KEY}
       AUDIT_DATABASE_URL: *gateway-url
     # The explanation service is left out of depends_on on purpose: decisions never
     # wait for it, and the gateway reports it in /readyz without depending on it.
+    # The approval service is waited for, so the demonstration can hold a refund
+    # from the start; while it is down, the gateway blocks what it would hold.
     depends_on:
+      approval-service:
+        condition: service_healthy
       audit:
         condition: service_completed_successfully
       demo-bank:

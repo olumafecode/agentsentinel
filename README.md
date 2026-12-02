@@ -63,7 +63,7 @@ docker compose run --rm audit completeness      # every action is fully audited
 docker compose down                             # stop; add -v to delete the database
 ```
 
-Vera runs only on demand, so `docker compose up --build` does not build her image; `--build` on the first line rebuilds it, so the scenarios are always the ones in your checkout.
+Vera runs only on demand, so `docker compose up --build` does not build her image; `--build` on the first line rebuilds it, so the scenarios are always the ones in your checkout. The scenarios expect a fresh stack: the risk check reads the customer's earlier actions from the audit trail, so a second run on the same database fails UC-06. To run them again, start from an empty database with `docker compose down -v`, then `docker compose up --build --wait` (see `apps/banking-agent/README.md`).
 
 | Service | Address on your machine |
 |---|---|

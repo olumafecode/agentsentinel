@@ -41,6 +41,8 @@ python -m sentinel_audit completeness   # check every action has received, decid
 | `AUDIT_GATEWAY_DB_PASSWORD` | `migrate` | Password for `sentinel_gateway`, at least 16 characters |
 | `AUDIT_DATABASE_URL` | `verify-chain`, `completeness`, and the gateway | Connection as `sentinel_gateway` |
 
+A complete trail has `action_received`, one `decision_made` with its reasons, and the one final event that fits the decision: `action_executed` for ALLOW, `approval_requested` for HUMAN_REVIEW, `action_stopped` for BLOCK and QUARANTINE. A held action is complete while it waits. Once the gateway has settled it (US-03), it also needs one `approval_decided` with its reasons after `approval_requested`, then one `action_executed` for ALLOW or `action_stopped` for BLOCK and QUARANTINE. No other action may have `approval_decided`.
+
 `completeness` also takes `--correlation-id <id>` (repeatable) for actions that must be present. The same check, `sentinel_audit.completeness.check_completeness`, works on the gateway's in-memory records too, so the scenario evaluation in US-26 can reuse it.
 
 ## With Docker Compose

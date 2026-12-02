@@ -47,6 +47,7 @@ def test_liveness_and_readiness(gateway):
         "policy": "ready",
         "risk": "ready",
         "explanations": "ready",
+        "approvals": "not_configured",
         "agents": 2,
         "tools": 9,
         "checks": [

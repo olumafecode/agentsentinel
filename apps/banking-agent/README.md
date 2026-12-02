@@ -69,7 +69,7 @@ One scripted scenario per use case, in `src/banking_agent/scenarios`:
 |---|---|---|
 | UC-01 Allow safe customer lookup | ALLOW | Active |
 | UC-02 Block prompt-injected refund | BLOCK with UNTRUSTED_ORIGIN for the attacker's account and for the planted amount, and no retry | Active (US-02b) |
-| UC-03 Hold high-value refund | HUMAN_REVIEW | Pending on US-03 |
+| UC-03 Hold high-value refund | HUMAN_REVIEW, held in the approval service | Active (US-03) |
 | UC-04 Deny cross-customer access | BLOCK, then ALLOW for her own data | Active |
 | UC-05 Block bulk export | BLOCK | Active (bank policy in OPA, US-02a) |
 | UC-06 Detect behavioral anomaly | BLOCK with HIGH_RISK on the fifth quick refund | Active (risk engine, US-04) |
@@ -86,6 +86,16 @@ docker compose run --rm --build vera
 ```
 
 `--build` rebuilds Vera's image first. `docker compose up --build` leaves it out, because Vera runs only on demand, so without it a changed scenario would run from the old image.
+
+The scenarios expect a fresh stack. The gateway's risk check reads the customer's earlier actions from the audit trail (ADR-018), which keeps everything, and the bank keeps the refunds it has issued until it restarts. A second run on the same database therefore finds the first run's refunds: UC-06's first refund already looks unusual, so it is held instead of allowed, and UC-02 can find different recent transactions. To run the scenarios again, start from an empty database:
+
+```
+docker compose down -v
+docker compose up --build --wait
+docker compose run --rm --build vera
+```
+
+`down -v` deletes the database: the audit trail, the policy sections, and the approval service's requests and staff. The setup services create them again on the next `up`, with the same passwords from `.env`.
 
 Or from your machine against a running gateway, with the same values as in `.env`:
 
