@@ -3,7 +3,9 @@
 POST /v1/actions/evaluate is the only way an agent's action reaches a bank tool. The
 agent proves who it is with its API key and sends the customer's session token; the
 gateway decides, and forwards an allowed action to the bank with a single-use
-execution token (ADR-001, ADR-010, ADR-012).
+execution token (ADR-001, ADR-010, ADR-012). An action held for a person waits in the
+approval service; a worker thread pays or stops it once staff have settled it
+(ADR-020, ADR-021).
 
 Run with:  uvicorn sentinel_gateway.main:create_app --factory --port 8000
 """
@@ -23,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from sentinel_audit.store import AuditStore
 from sentinel_contracts import SESSION_HEADER, ActionOutcome, ProtectedActionRequest
 from sentinel_gateway import __version__
+from sentinel_gateway.approvals import ApprovalClient, ApprovalDesk
 from sentinel_gateway.audit import (
     AuditSink,
     AuditUnavailable,
@@ -43,11 +46,12 @@ from sentinel_gateway.explanations import (
 )
 from sentinel_gateway.history import history_for
 from sentinel_gateway.orchestrator import Orchestrator
-from sentinel_gateway.pipeline import default_checks
+from sentinel_gateway.pipeline import default_checks, payment_checks
 from sentinel_gateway.policy import OpaClient, PolicyEngine
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
 from sentinel_gateway.risk import RiskClient, RiskEngine
 from sentinel_gateway.service import ApprovalRequester, Gateway
+from sentinel_gateway.settlement import Settlement, SettlementWorker, trail_for
 
 MAX_BODY_BYTES = 64 * 1024
 CORRELATION_HEADER = "X-Correlation-ID"
@@ -85,6 +89,8 @@ def create_app(
     risk: RiskEngine | None = None,
     risk_client: httpx2.Client | None = None,
     approvals: ApprovalRequester | None = None,
+    approvals_client: httpx2.Client | None = None,
+    settle_in_background: bool = True,
     explainer: ExplanationService | None = None,
     explainer_client: httpx2.Client | None = None,
     explanation_workers: int = DEFAULT_WORKERS,
@@ -98,6 +104,13 @@ def create_app(
     RAG_SERVICE_URL, for tests. ``risk_client`` and ``explainer_client`` are HTTP
     clients for those services, such as test clients. With ``explanation_workers=0``
     each explanation is recorded before the gateway answers, which the tests use.
+
+    ``approvals`` replaces the approval service client, which is built only when
+    APPROVAL_SERVICE_KEY is set, and ``approvals_client`` is an HTTP client for it.
+    When the approvals object can also hand back settled requests, settled actions
+    are paid or stopped by ``app.state.settlement``, every
+    SETTLEMENT_INTERVAL_SECONDS while the app runs unless ``settle_in_background``
+    is False; tests call ``app.state.settlement.run_once()`` themselves.
     """
     settings = settings or Settings.from_env()
     agents = AgentRegistry.load() if agents is None else agents
@@ -126,13 +139,13 @@ def create_app(
             timeout_seconds=settings.risk_timeout_seconds,
             client=risk_client,
         )
+    ownership = BankOwnershipLookup(
+        bank,
+        key=settings.execution_token_key,
+        audience=settings.bank_audience,
+        clock=clock,
+    )
     if checks is None:
-        ownership = BankOwnershipLookup(
-            bank,
-            key=settings.execution_token_key,
-            audience=settings.bank_audience,
-            clock=clock,
-        )
         checks = default_checks(ownership=ownership, policy=policy, risk=risk)
     orchestrator = Orchestrator(checks)
     owns_audit = audit is None
@@ -152,6 +165,38 @@ def create_app(
     explanations = ExplanationRecorder(
         explainer, audit, workers=explanation_workers, clock=clock
     )
+    owns_approvals = approvals is None
+    if approvals is None and settings.approval_service_key:
+        approvals = ApprovalClient(
+            settings.approval_service_url,
+            service_key=settings.approval_service_key,
+            timeout_seconds=settings.approval_timeout_seconds,
+            client=approvals_client,
+            clock=clock,
+        )
+    settlement = None
+    if isinstance(approvals, ApprovalDesk):
+        settlement = Settlement(
+            approvals=approvals,
+            orchestrator=Orchestrator(
+                payment_checks(ownership=ownership, policy=policy)
+            ),
+            agents=agents,
+            tools=tools,
+            bank=bank,
+            audit=audit,
+            trail=trail_for(audit),
+            settings=settings,
+            explanations=explanations,
+            clock=clock,
+        )
+    worker = (
+        SettlementWorker(
+            settlement, interval_seconds=settings.settlement_interval_seconds
+        )
+        if settlement is not None and settle_in_background
+        else None
+    )
     gateway = Gateway(
         settings=settings,
         agents=agents,
@@ -168,7 +213,13 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if worker is not None:
+            worker.start()
         yield
+        if worker is not None:
+            worker.stop(timeout=settings.bank_timeout_seconds * 2)
+        if owns_approvals and isinstance(approvals, ApprovalClient):
+            approvals.close()
         explanations.close(timeout=settings.rag_timeout_seconds)
         if owns_explainer and isinstance(explainer, RagClient):
             explainer.close()
@@ -187,6 +238,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.explanations = explanations
+    app.state.settlement = settlement
 
     @app.exception_handler(GatewayError)
     async def gateway_error(_: Request, exc: GatewayError) -> JSONResponse:
@@ -225,11 +277,14 @@ def create_app(
         refused or blocked until it is back. The risk engine is reported but does
         not decide readiness: without it, read-only lookups still go ahead (ADR-018).
         Nor does the explanation service: decisions never wait for it (ADR-019).
+        Nor does the approval service: without it, an action that needs a person
+        is blocked instead of held (ADR-020).
         """
         audit_ready = sink_ready(audit)
         policy_ready = _policy_ready(policy)
         risk_ready = _risk_ready(risk)
         explanations_ready = _explanations_ready(explainer)
+        approvals_state = _approvals_state(approvals)
         ready = audit_ready and policy_ready
         return JSONResponse(
             status_code=200 if ready else 503,
@@ -239,6 +294,7 @@ def create_app(
                 "policy": "ready" if policy_ready else "unavailable",
                 "risk": "ready" if risk_ready else "unavailable",
                 "explanations": "ready" if explanations_ready else "unavailable",
+                "approvals": approvals_state,
                 "agents": len(agents),
                 "tools": len(tools),
                 "checks": [check.name for check in orchestrator.checks],
@@ -352,6 +408,19 @@ def _risk_ready(risk: RiskEngine) -> bool:
     except Exception:
         log.exception("the risk engine readiness check failed")
         return False
+
+
+def _approvals_state(approvals: ApprovalRequester | None) -> str:
+    if approvals is None:
+        return "not_configured"
+    ready = getattr(approvals, "ready", None)
+    if not callable(ready):
+        return "ready"
+    try:
+        return "ready" if ready() else "unavailable"
+    except Exception:
+        log.exception("the approval service readiness check failed")
+        return "unavailable"
 
 
 def _explanations_ready(explainer: ExplanationService) -> bool:

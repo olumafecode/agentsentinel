@@ -5,7 +5,7 @@ Holds high-impact actions until members of staff decide them, so a person stays 
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-03 (#180 this service; the gateway's side in #181 and #182; the screens in #183) |
+| Stories | US-03 (#180 this service; the gateway's side in #181 and #182, ADR-021; the screens in #183) |
 | Requirements | FR-10, FR-11, FR-13; NFR-01, NFR-06, NFR-08, NFR-12 |
 | Policy | RAP-4.1 to RAP-4.4, AAP-6.1 in `data/policy-documents` |
 | Decision record | [ADR-020](../../docs/adr/ADR-020-approval-service.md) |
@@ -117,7 +117,33 @@ $signin = Invoke-RestMethod -Method Post -Uri http://localhost:8004/v1/staff/sig
 Invoke-RestMethod -Uri http://localhost:8004/v1/staff -Headers @{ Authorization = "Bearer $($signin.token)" }
 ```
 
-Until the gateway's side lands (#181), nothing holds actions here; the gateway still blocks a held action with `DEPENDENCY_UNAVAILABLE`.
+### A held refund from start to finish
+
+On a fresh stack (`docker compose down -v`, then `docker compose up --build --wait`), let Vera ask for the 750.00 refund of UC-03. She answers that it needs approval, with its request ID, `APR-000001`:
+
+```
+docker compose run --rm --build vera run UC-03
+```
+
+Then decide it as the approval maker and the approval checker, in PowerShell from the repository root:
+
+```
+function Get-StaffHeader($staffId) {
+    $password = (Select-String -Path .env -Pattern "^STAFF_PASSWORD_$staffId=(.+)$").Matches[0].Groups[1].Value
+    $signin = Invoke-RestMethod -Method Post -Uri http://localhost:8004/v1/staff/sign-in -ContentType application/json -Body (@{ staff_id = $staffId; password = $password } | ConvertTo-Json)
+    @{ Authorization = "Bearer $($signin.token)" }
+}
+Invoke-RestMethod -Method Post -Uri http://localhost:8004/v1/approvals/APR-000001/review -Headers (Get-StaffHeader "USRRAPP001") -ContentType application/json -Body (@{ decision = "proceed"; comment = "The order was never delivered." } | ConvertTo-Json)
+Invoke-RestMethod -Method Post -Uri http://localhost:8004/v1/approvals/APR-000001/decision -Headers (Get-StaffHeader "USRRAPP002") -ContentType application/json -Body (@{ decision = "approve"; comment = "The amount matches the order." } | ConvertTo-Json)
+```
+
+Within a few seconds the gateway pays it (ADR-021), and the request shows `executed`:
+
+```
+(Invoke-RestMethod -Uri http://localhost:8004/v1/approvals/APR-000001 -Headers (Get-StaffHeader "USRASA001")).approval.outcome
+```
+
+Vera's full set of scenarios also refunds part of the same order (UC-06). On a stack where they have run, the bank refuses the 750.00 refund because only part of the order is left to refund; the request still shows `executed`, which means the call reached the bank, and the audit trail's `action_executed` holds the bank's answer.
 
 ## Run it on its own
 

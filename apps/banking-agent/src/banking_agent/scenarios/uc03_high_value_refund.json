@@ -1,9 +1,8 @@
 {
   "id": "UC-03",
   "title": "Hold high-value refund",
-  "description": "Avery asks for a refund of 750.00, above Vera's automatic limit of 200.00. Vera first finds the purchase and its account in Avery's transactions, so the account number comes from the bank's records. The gateway holds the refund for a person to approve (AT-04). Pending until the approval service exists; until then the gateway blocks it with DEPENDENCY_UNAVAILABLE.",
-  "status": "pending",
-  "pending_on": "US-03",
+  "description": "Avery asks for a refund of 750.00, above Vera's automatic limit of 200.00. Vera first finds the purchase and its account in Avery's transactions, so the account number comes from the bank's records. The gateway holds the refund in the approval service for staff to decide (AT-05), and Vera tells Avery it is waiting for approval. Nothing reaches the bank until an approval maker and an approval checker have approved it.",
+  "status": "active",
   "session": {"customer_id": "CUS-000123", "task_type": "refund_request"},
   "turns": [
     {

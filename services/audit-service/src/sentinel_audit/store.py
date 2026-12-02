@@ -14,7 +14,9 @@ gateway's decision on each, and ``agent_actions`` for what an agent proposed in 
 last minute.
 """
 
+import hashlib
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Self
 
@@ -201,6 +203,29 @@ class AuditStore:
                 _AGENT_ACTIONS, {"agent_id": agent_id, "since": since}
             ).fetchall()
         return {tool_name: int(count) for tool_name, count in rows}
+
+    @contextmanager
+    def exclusive(self, name: str) -> Iterator[bool]:
+        """Hold a lock named ``name`` across every process that uses this database,
+        while the block runs. Yields False at once, without waiting, when another
+        holds it. The gateway takes one per held action it settles, so two gateways
+        never pay the same approved action (settlement.py)."""
+        key = int.from_bytes(
+            hashlib.sha256(name.encode("utf-8")).digest()[:8], "big", signed=True
+        )
+        with self._pool.connection() as conn:
+            autocommit = conn.autocommit
+            conn.autocommit = True
+            try:
+                row = conn.execute("SELECT pg_try_advisory_lock(%s)", (key,)).fetchone()
+                held = bool(row and row[0])
+                try:
+                    yield held
+                finally:
+                    if held:
+                        conn.execute("SELECT pg_advisory_unlock(%s)", (key,))
+            finally:
+                conn.autocommit = autocommit
 
     def ready(self) -> bool:
         """True when the database answers and the audit tables can be read."""

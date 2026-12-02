@@ -4,6 +4,9 @@ The orchestrator sorts them by stage, so the order here matters only within a st
 The bank policy runs before the customer scope check: when the policy blocks an
 action, the scope check does not ask the bank who owns its records. Each story that
 adds a rule adds it here, with any client it needs passed in as an argument.
+
+payment_checks are the checks an approved held action passes again before it is
+paid (settlement.py, ADR-021).
 """
 
 from sentinel_gateway.checks import (
@@ -35,4 +38,21 @@ def default_checks(
         # RISK: the machine learning score (US-04.4), also after a hard stop, for
         # the record only
         RiskCheck(risk),
+    ]
+
+
+def payment_checks(*, ownership: OwnershipLookup, policy: PolicyEngine) -> list[Check]:
+    """The checks an approved action passes again before it is paid (RAP-4.3).
+
+    The session binding, the request's age and the risk score are left out: the
+    customer's session may have ended while the action waited, and the person who
+    approved it has judged it since. The bank policy reads no recent activity, so
+    the velocity limits, which judged how fast actions were proposed, are not
+    applied twice.
+    """
+    return [
+        AgentStatusCheck(),
+        KnownToolCheck(),
+        PolicyCheck(policy),
+        CustomerScopeCheck(ownership),
     ]

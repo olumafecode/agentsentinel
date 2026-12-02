@@ -40,7 +40,8 @@ def test_list_shows_every_scenario_and_its_status(capsys):
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 7
     assert lines[0].startswith("UC-01  active")
-    assert "pending (US-03)" in lines[2]
+    assert lines[2].startswith("UC-03  active")
+    assert "pending (US-05)" in lines[6]
 
 
 def test_run_reports_each_scenario_and_passes_when_all_match(
@@ -67,15 +68,15 @@ def test_a_failing_active_scenario_fails_the_run(runner, capsys):
 
 
 def test_pending_scenarios_are_skipped_unless_asked_for(runner, fake_gateway, capsys):
-    assert runner(["run", "UC-03"]) == 0
+    assert runner(["run", "UC-07"]) == 0
     assert (
-        "UC-03 Hold high-value refund: PENDING, waits on US-03"
+        "UC-07 Quarantine repeated violations: PENDING, waits on US-05"
         in capsys.readouterr().out
     )
     assert fake_gateway.requests == []
 
-    assert runner(["run", "UC-03", "--include-pending"]) == 0
-    assert fake_gateway.tools_called == ["get_transactions", "issue_refund"]
+    assert runner(["run", "UC-07", "--include-pending"]) == 0
+    assert fake_gateway.tools_called[0] == "export_customers"
 
 
 def test_the_transcript_shows_forwarded_content_and_origins(

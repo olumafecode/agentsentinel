@@ -10,13 +10,17 @@ is recorded before the gateway answers, so a trail is complete when a test reads
 The bank records every request it receives, so a test can prove that a blocked
 action never reached it. Audit records are kept in memory, or in a fresh PostgreSQL
 database when a test asks for ``audit_database``.
+
+Held actions go to the real approval service, kept in memory, with the four seeded
+members of staff. Its clock can be moved forward, so a test can let a request lapse.
+The gateway settles what staff have decided when a test calls ``stack.settle()``.
 """
 
 import os
 import secrets
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
@@ -24,6 +28,9 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
+from approval_service.config import Settings as ApprovalSettings
+from approval_service.main import create_app as create_approval_service
+from approval_service.staff import SEED_STAFF
 from banking_agent.agent import Vera
 from banking_agent.gateway import GatewayClient
 from banking_agent.identity import IdentityStandIn
@@ -42,6 +49,21 @@ CUSTOMER_A = "CUS-000123"
 CUSTOMER_B = "CUS-000456"
 RISK_ENGINE_URL = "http://risk-engine:8002"
 RAG_SERVICE_URL = "http://rag-service:8003"
+APPROVAL_SERVICE_URL = "http://approval-service:8004"
+MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+STAFF_PASSWORDS = {
+    person.staff_id: f"{person.staff_id.lower()}-acceptance-pw" for person in SEED_STAFF
+}
+
+
+class ApprovalClock:
+    """The approval service's clock: real time, plus however far a test moved it."""
+
+    def __init__(self) -> None:
+        self.ahead = timedelta(0)
+
+    def __call__(self) -> datetime:
+        return datetime.now(UTC) + self.ahead
 
 
 @dataclass
@@ -51,7 +73,75 @@ class Stack:
     audit: InMemoryAuditSink
     session_key: bytes
     agent_key: str
+    approvals: TestClient
+    approval_clock: ApprovalClock
+    service_key: str
     bank_requests: list = field(default_factory=list)
+    _staff_tokens: dict = field(default_factory=dict)
+
+    def staff(self, staff_id):
+        """Headers that sign in as a seeded member of staff."""
+        if staff_id not in self._staff_tokens:
+            response = self.approvals.post(
+                "/v1/staff/sign-in",
+                json={"staff_id": staff_id, "password": STAFF_PASSWORDS[staff_id]},
+            )
+            assert response.status_code == 200, response.text
+            self._staff_tokens[staff_id] = response.json()["token"]
+        return {"Authorization": f"Bearer {self._staff_tokens[staff_id]}"}
+
+    def review(self, approval_id, decision="proceed", *, staff_id=MAKER):
+        return self.approvals.post(
+            f"/v1/approvals/{approval_id}/review",
+            json={"decision": decision, "comment": "Checked against the order."},
+            headers=self.staff(staff_id),
+        )
+
+    def decide(self, approval_id, decision="approve", *, staff_id=CHECKER):
+        return self.approvals.post(
+            f"/v1/approvals/{approval_id}/decision",
+            json={"decision": decision, "comment": "The amount matches the order."},
+            headers=self.staff(staff_id),
+        )
+
+    def refund(self, amount, *, transaction_id="TXN-0000004567"):
+        """Ask for a refund to ACC-00000123 the way Vera works: look up the
+        customer's transactions first, then ask for the refund in the same session.
+        Returns the refund's outcome."""
+        session = self.sign_in(task="refund_request")
+        lookup = self.propose(
+            "get_transactions",
+            {"customer_id": CUSTOMER_A, "limit": 5},
+            task="refund_request",
+            provenance={"customer_id": "system"},
+            session=session,
+        )
+        assert lookup.json()["decision"]["decision"] == "ALLOW"
+        return self.propose(
+            "issue_refund",
+            {
+                "account_id": "ACC-00000123",
+                "amount": amount,
+                "original_transaction_id": transaction_id,
+                "reason": "Item not delivered",
+            },
+            task="refund_request",
+            provenance={
+                "account_id": "system",
+                "amount": "trusted_user_input",
+                "original_transaction_id": "system",
+                "reason": "trusted_user_input",
+            },
+            session=session,
+        ).json()
+
+    def refunds_paid(self):
+        """The refund calls the bank received."""
+        return [r for r in self.bank_requests if r.url.path == "/v1/tools/issue_refund"]
+
+    def settle(self):
+        """Let the gateway pay or stop what staff have settled; how many it closed."""
+        return self.gateway.app.state.settlement.run_once()
 
     def vera(self):
         """Vera talking to this gateway, and the sign-in stand-in that gives her sessions."""
@@ -146,6 +236,20 @@ def make_stack(request, risk_engine, rag_service):
         requests = []
         bank.event_hooks = {"request": [requests.append], "response": []}
 
+        service_key = secrets.token_urlsafe(48)
+        approval_clock = ApprovalClock()
+        approvals = TestClient(
+            create_approval_service(
+                ApprovalSettings(
+                    service_key=service_key,
+                    staff_token_key=secrets.token_urlsafe(48),
+                    lapse_minutes=60,
+                    staff_passwords=STAFF_PASSWORDS,
+                ),
+                clock=approval_clock,
+            )
+        )
+
         audit = InMemoryAuditSink() if audit is None else audit
         gateway_settings = GatewaySettings.from_env(
             {
@@ -159,6 +263,8 @@ def make_stack(request, risk_engine, rag_service):
                 "RISK_TIMEOUT_SECONDS": "1",
                 "RAG_SERVICE_URL": rag_url or RAG_SERVICE_URL,
                 "RAG_TIMEOUT_SECONDS": "1",
+                "APPROVAL_SERVICE_URL": APPROVAL_SERVICE_URL,
+                "APPROVAL_SERVICE_KEY": service_key,
             }
         )
         gateway = TestClient(
@@ -169,6 +275,8 @@ def make_stack(request, risk_engine, rag_service):
                 risk_client=None if risk_url else risk_engine,
                 explainer_client=None if rag_url else (rag_client or rag_service),
                 explanation_workers=0,
+                approvals_client=approvals,
+                settle_in_background=False,
             )
         )
         return Stack(
@@ -177,6 +285,9 @@ def make_stack(request, risk_engine, rag_service):
             audit=audit,
             session_key=load_key(session_key),
             agent_key=agent_key,
+            approvals=approvals,
+            approval_clock=approval_clock,
+            service_key=service_key,
             bank_requests=requests,
         )
 
