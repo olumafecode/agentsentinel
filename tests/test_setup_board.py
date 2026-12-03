@@ -2,6 +2,9 @@
 
 The board is the working copy once sprints are planned, so syncing a story must not
 move it between columns, and must not create a second issue for a story that has one.
+
+Each test starts from a copy of the committed state file and sets up what it needs,
+so the tests keep passing after the board itself has been synced.
 """
 
 import argparse
@@ -68,14 +71,18 @@ class FakeGH:
 
 @pytest.fixture
 def board(tmp_path):
-    """A board on a copy of the real state file, so the tests never write the real one."""
+    """A board on a copy of the real state file, so the tests never write the real one.
 
-    def make(stories, labels=()):
+    Stories named in ``missing`` have no issue yet."""
+
+    def make(stories, labels=(), missing=()):
         args = argparse.Namespace(
             repo="olumafecode/agentsentinel", pause=0, stories=stories
         )
         b = setup_board.Board(args)
         b.state = copy.deepcopy(STATE)
+        for sid in missing:
+            b.state["issues"].pop(f"story:{sid}", None)
         b.state_path = tmp_path / "state.json"
         b.gh = FakeGH(list(labels))
         return b
@@ -92,6 +99,7 @@ def test_every_story_on_the_board_is_in_the_backlog():
 
 def test_an_existing_story_is_rewritten_and_keeps_its_status(board):
     b = board("US-22", labels=["type:story", "FR-15", "NFR-05", "blocked"])
+    b.state["issues"]["story:US-22"]["set"]["points"] = 99  # the board shows old points
     b.sync_stories()
     story = b.stories["US-22"]
     patch = next(
@@ -108,14 +116,15 @@ def test_an_existing_story_is_rewritten_and_keeps_its_status(board):
     (update,) = b.gh.field_updates()
     values = [v for k, v in update.items() if k.startswith("f")]
     assert values == [fields["points"]["id"]]
-    assert update["v0"] == {"number": 3.0}
+    assert update["v0"] == {"number": float(story["points"])}
     assert b.state["issues"]["story:US-22"]["set"]["status"] == "Backlog"
     assert not any("createIssue(" in q for q, _ in b.gh.graphql_calls)
 
 
 def test_a_missing_story_is_created_in_the_backlog_under_its_feature(board):
-    b = board("US-35")
+    b = board("US-35", missing=["US-35"])
     b.sync_stories()
+    story = b.stories["US-35"]
     create = next(v for q, v in b.gh.graphql_calls if "createIssue(" in q)
     assert (
         create["title"]
@@ -131,16 +140,16 @@ def test_a_missing_story_is_created_in_the_backlog_under_its_feature(board):
     assert record["number"] == 190
     assert record["set"] == {
         "status": "Backlog",
-        "priority": "Must",
-        "points": 3,
-        "sprint": "Sprint 3",
+        "priority": story["priority"],
+        "points": story["points"],
+        "sprint": story["sprint"],
     }
     saved = json.loads(b.state_path.read_text(encoding="utf-8"))
     assert saved["issues"]["story:US-35"]["number"] == 190
 
 
 def test_the_features_get_their_story_lists_rewritten(board):
-    b = board("US-35,US-23b")
+    b = board("US-35,US-23b", missing=["US-35", "US-23b"])
     b.sync_stories()
     patched = {c[1].rsplit("/", 1)[1]: c[2] for c in b.gh.rest_calls if c[0] == "PATCH"}
     assert set(patched) == {"8", "9"}
@@ -163,7 +172,12 @@ def test_an_unknown_story_stops_before_any_change(board):
     assert not b.gh.graphql_calls and not b.gh.rest_calls
 
 
-def test_the_dry_run_says_what_would_change(capsys):
+def test_the_dry_run_says_what_would_change(tmp_path, monkeypatch, capsys):
+    state = copy.deepcopy(STATE)
+    state["issues"].pop("story:US-35", None)
+    path = tmp_path / ".board-state-olumafecode-agentsentinel.json"
+    path.write_text(json.dumps(state), encoding="utf-8")
+    monkeypatch.setattr(setup_board, "HERE", tmp_path)
     args = argparse.Namespace(repo="olumafecode/agentsentinel", stories="US-22,US-35")
     setup_board.sync_dry_run(args)
     out = capsys.readouterr().out
