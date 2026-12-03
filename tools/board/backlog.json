@@ -199,7 +199,7 @@
     {
       "id": "F-08",
       "title": "Dashboard and administration",
-      "description": "The screens analysts, approvers and administrators use."
+      "description": "The screens analysts, approvers, auditors and administrators use."
     },
     {
       "id": "F-09",
@@ -1236,11 +1236,11 @@
       "source": "Proposal Appendix B, US-05",
       "tasks": [
         {
-          "title": "Violation counter within a time window",
+          "title": "Violation counter: three blocked actions within ten minutes, as AAP-6.3 and IRS-3.1 set, held as settings",
           "role": "Developer"
         },
         {
-          "title": "Quarantine state on the agent record, enforced by the gateway",
+          "title": "Quarantine state stored in PostgreSQL and enforced by the gateway",
           "role": "Developer"
         },
         {
@@ -1254,6 +1254,61 @@
         {
           "title": "Scenario test AT-08",
           "role": "Developer"
+        },
+        {
+          "title": "Threat model update for the kill switch and release",
+          "role": "Developer"
+        }
+      ]
+    },
+    {
+      "id": "US-35",
+      "feature": "F-08",
+      "title": "Give auditors full read access without administrator rights",
+      "as_a": "an auditor",
+      "i_want": "a role of my own that sees every request, decision, timeline and audit record in full and can set the lapse time, without an administrator's rights over staff and agents",
+      "so_that": "reviews no longer need the administrator account, and the person checking the records cannot change who may act on them",
+      "acceptance": [
+        "Given the auditor USRAUDIT001, when they sign in, then they can open every request and its decisions, the incident timelines, the audit trail, the change log, the staff list and the reports, with account and transaction numbers shown in full.",
+        "Given the auditor, when they change the lapse time, then the new time takes effect and the change log records it under their staff ID.",
+        "Given the auditor, when they try to create a member of staff, change roles, enable or disable an account, decide a held action, or quarantine or release an agent, then the request is refused and nothing changes."
+      ],
+      "uc": [
+        "UC-09"
+      ],
+      "fr": [
+        "FR-14",
+        "FR-15"
+      ],
+      "nfr": [
+        "NFR-06"
+      ],
+      "tests": [],
+      "priority": "Must",
+      "points": 3,
+      "sprint": "Sprint 3",
+      "milestone": "M4",
+      "source": "New story added at the Sprint 3 backlog refinement (3 December 2026)",
+      "tasks": [
+        {
+          "title": "Auditor role in the shared contracts and the approval service: database migration, access rules and unmasked view",
+          "role": "Developer"
+        },
+        {
+          "title": "Seed USRAUDIT001 with its own password setting",
+          "role": "Developer"
+        },
+        {
+          "title": "Dashboard menu and pages for the auditor, with a test for every refused action",
+          "role": "Developer"
+        },
+        {
+          "title": "ADR for the auditor role, extending the four roles in ADR-020",
+          "role": "Developer"
+        },
+        {
+          "title": "Threat model update for the auditor's full view",
+          "role": "Developer"
         }
       ]
     },
@@ -1266,8 +1321,9 @@
       "so_that": "I can reconstruct what happened",
       "acceptance": [
         "Given a prior incident, when it is opened by correlation ID, then the timeline shows request, tool call, data origin, policy result, risk score, approval, explanation and outcome in order (AT-10).",
+        "Given an auditor, an administrator or an analyst, when they open a timeline, then it tells the action in order in plain English, from what was asked to how it ended, with each step's time and who or what took it; analysts see account and transaction numbers masked.",
         "Given the timeline, when verify-chain runs over its events, then the chain is intact.",
-        "Given each timeline step, when it is viewed, then it shows the trace ID that links it to logs and traces."
+        "Given each timeline step, when it is viewed, then it shows the action's correlation ID, the same ID the services write in their logs."
       ],
       "uc": [
         "UC-09"
@@ -1291,7 +1347,7 @@
       "source": "Proposal Appendix B, US-06 (split: incident timeline)",
       "tasks": [
         {
-          "title": "Incident entity and creation rules",
+          "title": "Incident record and creation rules (IRS-2.1 and IRS-2.2)",
           "role": "Developer"
         },
         {
@@ -1299,7 +1355,7 @@
           "role": "Developer"
         },
         {
-          "title": "Timeline screen",
+          "title": "Timeline screen in plain English for auditors, administrators and analysts",
           "role": "Developer"
         },
         {
@@ -1316,7 +1372,7 @@
       "i_want": "a dashboard of recent actions, risk scores, incidents, approvals, blocked actions, agent status and service health",
       "so_that": "I can see what the agent is doing at a glance",
       "acceptance": [
-        "Given new decisions, when the dashboard is open, then they appear with a plain-English reason within a few seconds.",
+        "Given new decisions, when the user refreshes the dashboard, then they appear with a plain-English reason.",
         "Given a pending approval or critical incident, when the dashboard is open, then it is highlighted with a link to its detail screen.",
         "Given a keyboard-only user, when they move through the dashboard, then every control is reachable and text meets WCAG AA contrast."
       ],
@@ -1332,45 +1388,39 @@
       ],
       "tests": [],
       "priority": "Must",
-      "points": 5,
+      "points": 3,
       "sprint": "Sprint 3",
       "milestone": "M4",
       "source": "New story added for delivery",
       "tasks": [
         {
-          "title": "Dashboard shell and sign-in for analyst, approver and administrator roles",
+          "title": "Decision feed with reasons, risk scores and filters, refreshed when the user asks",
           "role": "Developer"
         },
         {
-          "title": "Decision feed with reasons, risk scores and filters",
+          "title": "Agent status panel, with pending approvals and critical incidents highlighted",
           "role": "Developer"
         },
         {
-          "title": "Agent status panel and pending approvals inbox",
+          "title": "Service health panel, which also wakes the free services on Render",
           "role": "Developer"
         },
         {
-          "title": "Keyboard and contrast check",
-          "role": "Developer"
-        },
-        {
-          "title": "Playwright end-to-end smoke test",
+          "title": "Keyboard, contrast and page-structure tests for the new pages",
           "role": "Developer"
         }
       ]
     },
     {
-      "id": "US-23",
+      "id": "US-23a",
       "feature": "F-09",
       "title": "Deploy a Kubernetes profile that self-heals and blocks bypass",
       "as_a": "a platform engineer",
-      "i_want": "a Kubernetes profile with probes, NetworkPolicy, autoscaling and rolling updates",
-      "so_that": "the system self-heals, scales and the agent cannot reach bank tools directly",
+      "i_want": "a Kubernetes profile with probes, NetworkPolicy and self-healing",
+      "so_that": "the system recovers on its own and the agent cannot reach bank tools directly",
       "acceptance": [
-        "Given the kind or k3d cluster, when a gateway or risk engine pod is deleted, then the Deployment restores it without manual action (AT-14).",
-        "Given NetworkPolicy, when the agent pod calls the bank API directly, then the connection is refused, while calls through the gateway work.",
-        "Given load on the gateway, when CPU passes the target, then the autoscaler adds replicas (2 to 5).",
-        "Given a new risk engine image, when it is rolled out, then health checks pass and rollback works (AT-15)."
+        "Given the k3d cluster, when a gateway or risk engine pod is deleted, then the Deployment restores it without manual action (AT-14).",
+        "Given NetworkPolicy, when the agent pod calls the bank API directly, then the connection is refused, while calls through the gateway work."
       ],
       "uc": [
         "UC-12"
@@ -1382,18 +1432,16 @@
       "nfr": [
         "NFR-01",
         "NFR-04",
-        "NFR-05",
         "NFR-10"
       ],
       "tests": [
-        "AT-14",
-        "AT-15"
+        "AT-14"
       ],
       "priority": "Must",
-      "points": 8,
+      "points": 5,
       "sprint": "Sprint 3",
       "milestone": "M5",
-      "source": "New story added for delivery",
+      "source": "New story added for delivery; split into US-23a and US-23b at the Sprint 3 backlog refinement (3 December 2026)",
       "tasks": [
         {
           "title": "Helm chart or Kustomize: Deployments, Services, ConfigMaps, Secrets, resource limits",
@@ -1408,11 +1456,48 @@
           "role": "Developer"
         },
         {
-          "title": "Horizontal Pod Autoscaler with metrics-server",
+          "title": "k3d setup script and kubeconform validation in CI",
+          "role": "Developer"
+        }
+      ]
+    },
+    {
+      "id": "US-23b",
+      "feature": "F-09",
+      "title": "Scale the gateway and roll out updates on Kubernetes",
+      "as_a": "a platform engineer",
+      "i_want": "the gateway to scale with load and new images to roll out with a way back",
+      "so_that": "the system keeps up under load and a bad release can be undone",
+      "acceptance": [
+        "Given two gateway replicas, when the same correlation ID reaches both, then one decision is made and the action runs once.",
+        "Given load on the gateway, when CPU passes the target, then the autoscaler adds replicas (2 to 5).",
+        "Given a new risk engine image, when it is rolled out, then health checks pass and rollback works (AT-15)."
+      ],
+      "uc": [
+        "UC-12"
+      ],
+      "fr": [],
+      "nfr": [
+        "NFR-03",
+        "NFR-04",
+        "NFR-05",
+        "NFR-10"
+      ],
+      "tests": [
+        "AT-15"
+      ],
+      "priority": "Must",
+      "points": 5,
+      "sprint": "Sprint 3",
+      "milestone": "M5",
+      "source": "Split from US-23 at the Sprint 3 backlog refinement (3 December 2026)",
+      "tasks": [
+        {
+          "title": "Move the gateway's record of decisions by correlation ID to PostgreSQL (ADR-012)",
           "role": "Developer"
         },
         {
-          "title": "kind or k3d setup script and kubeconform validation in CI",
+          "title": "Horizontal Pod Autoscaler with metrics-server",
           "role": "Developer"
         },
         {
@@ -1430,7 +1515,7 @@
       "so_that": "I can try the working system at any time",
       "acceptance": [
         "Given a merge to main with green CI, when the deploy job runs, then the public demo is updated and a smoke test checks health plus one ALLOW and one BLOCK scenario.",
-        "Given the public demo, when it is opened, then only the dashboard and intended public APIs are reachable; internal services use private networking.",
+        "Given the public demo, when any service other than the dashboard and the gateway is called without its key or token, then the call is refused, and the services reach the database over Render's private network.",
         "Given the deployment, when it is inspected, then secrets are held in the platform's secret store and not in the repository."
       ],
       "uc": [],
@@ -1447,19 +1532,27 @@
       "source": "Proposal Appendix B, US-11 (split: public deployment)",
       "tasks": [
         {
-          "title": "ADR-009: choose Railway or Render, with cost and limits",
+          "title": "ADR-009: Render's free tier, its limits and the database plan",
           "role": "Developer"
         },
         {
-          "title": "Deploy the services and managed PostgreSQL",
+          "title": "Service keys for OPA, the risk engine and the explanation service",
           "role": "Developer"
         },
         {
-          "title": "CD job on merge to main with a post-deploy smoke test",
+          "title": "Deploy the services and the free PostgreSQL database",
           "role": "Developer"
         },
         {
-          "title": "Show the live URL in the README and the build SHA in the dashboard footer",
+          "title": "CD job on merge to main with a post-deploy smoke test that wakes each service first",
+          "role": "Developer"
+        },
+        {
+          "title": "Show the live URL in the README and the build SHA in the dashboard footer, with a guide to recreating the free database",
+          "role": "Developer"
+        },
+        {
+          "title": "Threat model update for the public site",
           "role": "Developer"
         }
       ]
@@ -1804,6 +1897,10 @@
         {
           "title": "Rehearse and record the 15 to 20 minute video",
           "role": "Whole team"
+        },
+        {
+          "title": "Recreate the free PostgreSQL database on 23 January so the public demo lasts through grading",
+          "role": "Developer"
         },
         {
           "title": "Board clean-up, release tag v1.0.0 and submission by 24 January",

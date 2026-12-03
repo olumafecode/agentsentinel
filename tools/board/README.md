@@ -30,7 +30,7 @@
 | Milestones | M1 to M7 with due dates |
 | Project | Public, linked to the repository, with Status, Priority, Story points and Sprint fields |
 | Sprints | Sprint 0 to Sprint 5 and Contingency, with real dates |
-| Issues | 10 features, 6 sprint ceremony checklists, 37 user stories, and the Sprint 0 tasks |
+| Issues | 10 features, 6 sprint ceremony checklists, 37 user stories (39 since the Sprint 3 refinement), and the Sprint 0 tasks |
 
 ## At each sprint planning
 
@@ -64,4 +64,21 @@ It takes each number from the state file, so nothing is typed by hand. It change
 
 ## Changing the plan
 
-The board is the working copy once it exists. `backlog.json` is the baseline the script and the backlog document read. If you change stories in `backlog.json` (for example new acceptance criteria or a new story), run `python tools/board/build_docs.py` to regenerate `docs/agile/product-backlog.md` and `docs/agile/sprint-calendar.md`, and re-run setup to create any new stories.
+The board is the working copy once it exists. `backlog.json` is the baseline the script and the backlog document read. If you change stories in `backlog.json` (for example new acceptance criteria, a new estimate, a split or a new story):
+
+1. Regenerate the backlog documents:
+   ```
+   python tools/board/build_docs.py
+   ```
+   This rewrites `docs/agile/product-backlog.md` and `docs/agile/sprint-calendar.md`.
+2. Check what the board will get, then apply it, naming every story you changed:
+   ```
+   python tools/board/setup_board.py --repo OWNER/agentsentinel sync-stories US-22,US-35 --dry-run
+   python tools/board/setup_board.py --repo OWNER/agentsentinel sync-stories US-22,US-35
+   ```
+   A story with an issue gets its title, body and labels rewritten from `backlog.json`, and its priority, story points and sprint updated. A story without one is created in Backlog under its feature. Statuses are left alone, and the features of those stories get their story lists rewritten. Labels you added by hand stay.
+3. Commit the state file with the backlog changes, so the next command knows the new issue numbers.
+
+Do not re-run `setup` for this once sprints have been planned: it puts every story it touches back to Backlog, including stories in progress or done.
+
+To split a story and keep its issue for one half, rename its key in the state file first (for example `story:US-23` to `story:US-23a`), then sync both halves.

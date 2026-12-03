@@ -5,7 +5,7 @@ The manifests or Helm chart that run AgentSentinel on a local Kubernetes cluster
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-23, US-09 |
+| Stories | US-23a, US-23b, US-09 |
 | Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10 |
 
 ## What belongs here
