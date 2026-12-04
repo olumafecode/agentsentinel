@@ -1,10 +1,13 @@
 # Runtime dependencies of the dashboard, pinned for reproducible builds (NFR-14).
 # The Dockerfile installs exactly these; requirements-dev.txt includes this file for tests.
 # psycopg reads the audit trail as audit_reader; httpx2 calls the approval service.
+# opentelemetry-api comes with FastAPI and is pinned here because FastAPI, up to
+# 0.165.1, fails on every request with version 1.46.0. Raise it once FastAPI does not.
 fastapi==0.163.2
 httpx2==2.16.2
 jinja2==3.1.6
-psycopg[binary]==3.3.9
+opentelemetry-api==1.45.3
 psycopg-pool==3.3.3
+psycopg[binary]==3.3.9
 pydantic==2.14.3
 uvicorn==0.54.0

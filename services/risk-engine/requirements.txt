@@ -3,9 +3,12 @@
 # A model is loaded only by the scikit-learn version that saved it, so a change to
 # scikit-learn needs a retrained model in the same pull request (ADR-017). numpy, scipy,
 # joblib and threadpoolctl are what scikit-learn needs, pinned with it.
+# opentelemetry-api comes with FastAPI and is pinned here because FastAPI, up to
+# 0.165.1, fails on every request with version 1.46.0. Raise it once FastAPI does not.
 fastapi==0.163.2
 joblib==1.6.0
 numpy==2.5.5
+opentelemetry-api==1.45.3
 pydantic==2.14.3
 scikit-learn==1.9.1
 scipy==1.18.1
