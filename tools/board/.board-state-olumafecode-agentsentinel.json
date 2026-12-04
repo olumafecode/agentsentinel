@@ -447,19 +447,19 @@
       "set": {
         "status": "Backlog",
         "priority": "Must",
-        "points": 5,
+        "points": 3,
         "sprint": "Sprint 3"
       },
       "item": "PVTI_lAHODk8qFc4BqwvGzhHCvTk"
     },
-    "story:US-23": {
+    "story:US-23a": {
       "id": "I_kwDOVngxV88AAAABdh-W5w",
       "number": 37,
       "url": "https://github.com/olumafecode/agentsentinel/issues/37",
       "set": {
         "status": "Backlog",
         "priority": "Must",
-        "points": 8,
+        "points": 5,
         "sprint": "Sprint 3"
       },
       "item": "PVTI_lAHODk8qFc4BqwvGzhHCvXs"
@@ -1443,6 +1443,30 @@
         "sprint": "Sprint 2"
       },
       "item": "PVTI_lAHODk8qFc4BqwvGzhNRiiE"
+    },
+    "story:US-35": {
+      "id": "I_kwDOVngxV88AAAABlASOpQ",
+      "number": 190,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/190",
+      "set": {
+        "status": "Backlog",
+        "priority": "Must",
+        "points": 3,
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhOPb4A"
+    },
+    "story:US-23b": {
+      "id": "I_kwDOVngxV88AAAABlASoLA",
+      "number": 191,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/191",
+      "set": {
+        "status": "Backlog",
+        "priority": "Must",
+        "points": 5,
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhOPcTQ"
     }
   },
   "repo": {

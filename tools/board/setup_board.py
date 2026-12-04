@@ -18,16 +18,22 @@ Requirements: Python 3.9+, the GitHub CLI (gh) signed in with the project scope:
 Usage:
     python setup_board.py --repo OWNER/REPO setup [--create-repo] [--invite-grader]
     python setup_board.py --repo OWNER/REPO plan-sprint "Sprint 1" [--stories US-07,US-08]
+    python setup_board.py --repo OWNER/REPO sync-stories US-22,US-35 [--dry-run]
     python setup_board.py --repo OWNER/REPO status
     python setup_board.py --repo OWNER/REPO setup --dry-run      (prints the plan, changes nothing)
 
 The script is safe to re-run. It keeps a state file next to itself
 (.board-state-OWNER-REPO.json) and skips anything already created.
+
+Once sprints have been planned, change stories with sync-stories, not by re-running
+setup: setup puts every story it touches back to Backlog (or Ready for its first
+sprint), including stories already in progress or done.
 """
 import argparse
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -38,6 +44,8 @@ from datetime import date
 HERE = pathlib.Path(__file__).resolve().parent
 BACKLOG = HERE / "backlog.json"
 GRADER = "quantic-grader"
+# Labels the backlog decides for a story; sync-stories replaces these and keeps any other.
+STORY_LABEL = re.compile(r"type:story|(FR|NFR|UC)-\d{2}")
 
 STATUS_OPTIONS = [
     ("Backlog", "GRAY", "In the product backlog, not planned into a sprint yet"),
@@ -265,6 +273,19 @@ def req_lines(s, data):
     for code in s["tests"]:
         lines.append(f"- **{code}** {reqs['acceptance_tests'][code]}")
     return lines
+
+
+def story_labels(s):
+    return ["type:story"] + s["fr"] + s["nfr"] + s["uc"]
+
+
+def story_ids(text, stories):
+    """The story IDs in a comma-separated list, each once, or exit naming the unknown ones."""
+    picked = list(dict.fromkeys(x.strip() for x in text.split(",") if x.strip()))
+    unknown = [x for x in picked if x not in stories]
+    if not picked or unknown:
+        sys.exit("Unknown story IDs: " + (", ".join(unknown) or "none given"))
+    return picked
 
 
 def story_body(s, data, repo_url):
@@ -644,7 +665,7 @@ class Board:
         self.save()
 
     def story_issue(self, s, status):
-        labels = ["type:story"] + s["fr"] + s["nfr"] + s["uc"]
+        labels = story_labels(s)
         parent = f"feature:{s['feature']}" if s["feature"] else None
         self.issue(f"story:{s['id']}", f"{s['id']} {s['title']}", story_body(s, self.data, self.state["repo"]["url"]),
                    labels, s["milestone"], parent)
@@ -656,6 +677,29 @@ class Board:
             self.issue(key, f"{s['id']}.{i} {t['title']}", task_body(t, s, self.state["repo"]["url"]),
                        ["type:task"], s["milestone"], f"story:{s['id']}")
             self.set_fields(key, status=status, sprint=sprint)
+
+    def edit_issue(self, key, title, body):
+        number = self.state["issues"][key]["number"]
+        code, _, err = self.gh.rest(
+            "PATCH", f"repos/{self.owner}/{self.name}/issues/{number}", {"title": title, "body": body}
+        )
+        if code != 0:
+            raise GHError(err.strip() or f"could not update issue #{number}")
+
+    def relabel(self, key, wanted):
+        """Give an issue the backlog's labels, keeping any label added by hand."""
+        number = self.state["issues"][key]["number"]
+        path = f"repos/{self.owner}/{self.name}/issues/{number}/labels"
+        code, current, err = self.gh.rest("GET", path)
+        if code != 0 or not isinstance(current, list):
+            raise GHError(err.strip() or f"could not read the labels of issue #{number}")
+        names = [label["name"] for label in current]
+        kept = [n for n in names if not STORY_LABEL.fullmatch(n)]
+        labels = kept + [n for n in wanted if n not in kept]
+        if sorted(labels) != sorted(names):
+            code, _, err = self.gh.rest("PUT", path, {"labels": labels})
+            if code != 0:
+                raise GHError(err.strip() or f"could not set the labels of issue #{number}")
 
     # ---- commands
     def setup(self):
@@ -716,6 +760,37 @@ class Board:
         say(f"\n{sprint} planned: {len(picked)} {'story' if len(picked) == 1 else 'stories'}, {pts} story points. Assign each task to a person on the board.")
         say(f"Board: {self.state['project']['url']}")
 
+    def sync_stories(self):
+        """Bring the named stories on the board in line with backlog.json.
+
+        A story with no issue yet is created as setup would create it, in Backlog. A
+        story that has one gets its title, body and labels rewritten from backlog.json,
+        and its priority, story points and sprint updated. Statuses are left alone, so
+        stories already planned or done stay where they are. The features those stories
+        belong to get their story lists rewritten too.
+        """
+        if "fields" not in self.state:
+            sys.exit("Run the setup command first.")
+        picked = story_ids(self.args.stories, self.stories)
+        url = self.state["repo"]["url"]
+        say("Syncing " + ", ".join(picked))
+        for sid in picked:
+            s = self.stories[sid]
+            key = f"story:{sid}"
+            if key not in self.state["issues"]:
+                self.story_issue(s, "Backlog")
+                continue
+            self.edit_issue(key, f"{sid} {s['title']}", story_body(s, self.data, url))
+            self.relabel(key, story_labels(s))
+            self.set_fields(key, priority=s["priority"], points=s["points"], sprint=s["sprint"])
+            say(f"    #{self.state['issues'][key]['number']:<4} updated {sid} {s['title']}")
+        for fid in dict.fromkeys(self.stories[sid]["feature"] for sid in picked if self.stories[sid]["feature"]):
+            f = next(x for x in self.data["features"] if x["id"] == fid)
+            members = [s for s in self.data["stories"] if s["feature"] == fid]
+            self.edit_issue(f"feature:{fid}", f"{fid} {f['title']}", feature_body(f, members))
+            say(f"    #{self.state['issues'][f'feature:{fid}']['number']:<4} updated the story list of {fid}")
+        say(f"\nDone. Commit {self.state_path.name} so the next command knows the new issue numbers.")
+
     def status(self):
         if "project" not in self.state:
             sys.exit("No board yet. Run the setup command first.")
@@ -757,6 +832,27 @@ def dry_run(args):
         say(f"    {s['id']:7} {s['priority']:6} {s['points']:>2} pts  {s['sprint'] or '-':11} {s['title']}")
 
 
+def sync_dry_run(args):
+    data = json.loads(BACKLOG.read_text(encoding="utf-8"))
+    stories = {s["id"]: s for s in data["stories"]}
+    owner, name = args.repo.split("/", 1)
+    state_path = HERE / f".board-state-{owner}-{name}.json"
+    issues = json.loads(state_path.read_text(encoding="utf-8")).get("issues", {}) if state_path.exists() else {}
+    picked = story_ids(args.stories, stories)
+    say(f"Dry run for {args.repo}. Nothing will be changed.")
+    for sid in picked:
+        s = stories[sid]
+        rec = issues.get(f"story:{sid}")
+        plan = f"{s['priority']}, {s['points']} points, {s['sprint'] or 'no sprint'}"
+        if rec:
+            say(f"  update #{rec['number']:<4} {sid} {s['title']}: title, body and labels; {plan}; status unchanged")
+        else:
+            say(f"  create       {sid} {s['title']}: under {s['feature']}, in Backlog; {plan}")
+    for fid in dict.fromkeys(stories[sid]["feature"] for sid in picked if stories[sid]["feature"]):
+        rec = issues.get(f"feature:{fid}")
+        say(f"  update #{rec['number'] if rec else '?':<4} {fid}: its list of stories")
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -773,16 +869,26 @@ def main():
     ps = sub.add_parser("plan-sprint", help="at sprint planning: mark the sprint's stories Ready and create their task sub-issues")
     ps.add_argument("sprint", help='sprint title, for example "Sprint 1"')
     ps.add_argument("--stories", help="comma-separated story IDs to plan instead of the ones scheduled in backlog.json")
+    sy = sub.add_parser("sync-stories", help="update the named stories from backlog.json, creating any that are missing; statuses are left alone")
+    sy.add_argument("stories", help="comma-separated story IDs, for example US-22,US-35")
+    sy.add_argument("--dry-run", action="store_true", help="print what would change and stop")
     sub.add_parser("status", help="show the board link and what has been created")
     args = p.parse_args()
     if "/" not in args.repo:
         sys.exit("--repo must look like OWNER/REPO")
     if args.command == "setup" and args.dry_run:
         return dry_run(args)
+    if args.command == "sync-stories" and args.dry_run:
+        return sync_dry_run(args)
     board = Board(args)
     board.preflight()
     try:
-        {"setup": board.setup, "plan-sprint": board.plan_sprint, "status": board.status}[args.command]()
+        {
+            "setup": board.setup,
+            "plan-sprint": board.plan_sprint,
+            "sync-stories": board.sync_stories,
+            "status": board.status,
+        }[args.command]()
     except GHError as e:
         sys.exit(f"\nGitHub returned an error: {e}\nNothing already created is lost; fix the cause and re-run the same command.")
 

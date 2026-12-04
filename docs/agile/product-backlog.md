@@ -11,13 +11,13 @@ IDs match the approved proposal: use cases UC-01 to UC-12, functional requiremen
 | Sprint 0: Foundation | 9 Nov to 15 Nov 2026 | Board, repository rules, CI and the requirements baseline are in place, and milestone M1 is signed off. | US-12, US-13, US-14, US-10, US-15 | 15 |
 | Sprint 1: First protected call | 16 Nov to 22 Nov 2026 | One ALLOW and one BLOCK flow run end to end through the gateway and are fully audited (M2). | US-16, US-17, US-18, US-01, US-19, US-20 | 29 |
 | Sprint 2: Hybrid decision layer | 23 Nov to 13 Dec 2026 | OPA policy, data-origin checks, machine learning risk scoring and policy-cited explanations work together (M3). | US-02a, US-02b, US-21, US-04, US-06a, US-03 | 42 |
-| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-05, US-06b, US-22, US-23, US-11a | 28 |
+| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-05, US-35, US-06b, US-22, US-23a, US-23b, US-11a | 31 |
 | Sprint 4: Evaluation and hardening | 4 Jan to 17 Jan 2027 | Security, utility, latency and resilience are measured against the targets; feature freeze at sprint end (M5, M6). | US-24, US-09, US-25, US-26, US-27, US-29 | 29 |
 | Sprint 5: Release | 18 Jan to 24 Jan 2027 | Submission package complete and submitted by Sunday 24 January (M7). | US-11b | 5 |
 | Contingency: Buffer only | 25 Jan to 30 Jan 2027 | No planned work. Used only if the 24 January submission slips; final cut-off 30 January. | None | 0 |
 | Not scheduled | | Pulled in at sprint planning only if capacity allows | US-07, US-08, US-28, US-30 | 14 |
 
-Must-have work totals 148 story points across 29 stories. Should and Could items are the first to drop if velocity is lower than planned; Won't items are listed so the scope decision is visible.
+Must-have work totals 151 story points across 31 stories. Should and Could items are the first to drop if velocity is lower than planned; Won't items are listed so the scope decision is visible.
 
 ## Features
 
@@ -30,8 +30,8 @@ Must-have work totals 148 story points across 29 stories. Should and Could items
 | F-05 Machine learning risk engine | Labelled synthetic data and the model that scores risky actions and sequences. | US-21, US-04 |
 | F-06 Human approval and containment | Maker-checker approval for high-impact actions and quarantine for repeat offenders. | US-03, US-05 |
 | F-07 Audit, explanation and incident evidence | Hash-linked audit trail, policy-cited explanations and incident timelines. | US-19, US-06a, US-06b |
-| F-08 Dashboard and administration | The screens analysts, approvers and administrators use. | US-22, US-07, US-08, US-28, US-30 |
-| F-09 Platform: containers, CI/CD, Kubernetes and observability | Docker, the CI/CD pipeline, public deployment, the Kubernetes profile, metrics, logs and traces. | US-10, US-20, US-23, US-11a, US-09 |
+| F-08 Dashboard and administration | The screens analysts, approvers, auditors and administrators use. | US-35, US-22, US-07, US-08, US-28, US-30 |
+| F-09 Platform: containers, CI/CD, Kubernetes and observability | Docker, the CI/CD pipeline, public deployment, the Kubernetes profile, metrics, logs and traces. | US-10, US-20, US-23a, US-23b, US-11a, US-09 |
 | F-10 Evaluation, hardening and release | AgentDojo and scenario evaluation, performance and security testing, and the submission package. | US-25, US-26, US-27, US-29, US-11b |
 
 ## User stories
@@ -56,9 +56,11 @@ Must-have work totals 148 story points across 29 stories. Should and Could items
 | US-06a | Explain blocked and held decisions with policy citations | F-07 | Must | 8 | Sprint 2 | M3 | UC-08 | FR-12, FR-13 | NFR-02, NFR-07 | AT-09 |
 | US-03 | Hold large refunds for human approval | F-06 | Must | 8 | Sprint 2 | M4 | UC-03 | FR-04, FR-08, FR-10, FR-11, FR-13 | NFR-01, NFR-06, NFR-12 | AT-04, AT-05 |
 | US-05 | Quarantine an agent after repeated violations | F-06 | Must | 5 | Sprint 3 | M4 | UC-07 | FR-08, FR-09, FR-16, FR-18, FR-20 | NFR-01, NFR-03, NFR-06 | AT-08 |
+| US-35 | Give auditors full read access without administrator rights | F-08 | Must | 3 | Sprint 3 | M4 | UC-09 | FR-14, FR-15 | NFR-06 |  |
 | US-06b | Reconstruct an incident by correlation ID | F-07 | Must | 5 | Sprint 3 | M4 | UC-09 | FR-13, FR-14, FR-15 | NFR-06, NFR-11 | AT-10 |
-| US-22 | Show decisions and agent status on a security dashboard | F-08 | Must | 5 | Sprint 3 | M4 | UC-06 | FR-15, FR-20 | NFR-12 |  |
-| US-23 | Deploy a Kubernetes profile that self-heals and blocks bypass | F-09 | Must | 8 | Sprint 3 | M5 | UC-12 | FR-09, FR-19 | NFR-01, NFR-04, NFR-05, NFR-10 | AT-14, AT-15 |
+| US-22 | Show decisions and agent status on a security dashboard | F-08 | Must | 3 | Sprint 3 | M4 | UC-06 | FR-15, FR-20 | NFR-12 |  |
+| US-23a | Deploy a Kubernetes profile that self-heals and blocks bypass | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 | FR-09, FR-19 | NFR-01, NFR-04, NFR-10 | AT-14 |
+| US-23b | Scale the gateway and roll out updates on Kubernetes | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 |  | NFR-03, NFR-04, NFR-05, NFR-10 | AT-15 |
 | US-11a | Deploy to a public URL from main | F-09 | Must | 5 | Sprint 3 | M5 |  |  | NFR-04, NFR-14 |  |
 | US-24 | Run Vera with a live LLM through a provider adapter | F-02 | Must | 3 | Sprint 4 | M6 | UC-02 | FR-01 | NFR-14 |  |
 | US-09 | Expose health, latency, error and decision metrics | F-09 | Must | 5 | Sprint 4 | M5 | UC-12 | FR-15, FR-19 | NFR-04, NFR-11 |  |
@@ -433,11 +435,32 @@ Acceptance criteria:
 Traceability: use cases UC-07; FR FR-08, FR-09, FR-16, FR-18, FR-20; NFR NFR-01, NFR-03, NFR-06; tests AT-08.
 
 Suggested tasks (confirmed at sprint planning):
-1. Violation counter within a time window (Developer)
-2. Quarantine state on the agent record, enforced by the gateway (Developer)
+1. Violation counter: three blocked actions within ten minutes, as AAP-6.3 and IRS-3.1 set, held as settings (Developer)
+2. Quarantine state stored in PostgreSQL and enforced by the gateway (Developer)
 3. Kill switch and release action for administrators (Developer)
 4. Critical incident notification on the dashboard (Developer)
 5. Scenario test AT-08 (Developer)
+6. Threat model update for the kill switch and release (Developer)
+
+### US-35 Give auditors full read access without administrator rights
+
+*Must | 3 points | Sprint 3 | F-08 Dashboard and administration | Source: New story added at the Sprint 3 backlog refinement (3 December 2026)*
+
+As an auditor, I want a role of my own that sees every request, decision, timeline and audit record in full and can set the lapse time, without an administrator's rights over staff and agents, so that reviews no longer need the administrator account, and the person checking the records cannot change who may act on them.
+
+Acceptance criteria:
+- Given the auditor USRAUDIT001, when they sign in, then they can open every request and its decisions, the incident timelines, the audit trail, the change log, the staff list and the reports, with account and transaction numbers shown in full.
+- Given the auditor, when they change the lapse time, then the new time takes effect and the change log records it under their staff ID.
+- Given the auditor, when they try to create a member of staff, change roles, enable or disable an account, decide a held action, or quarantine or release an agent, then the request is refused and nothing changes.
+
+Traceability: use cases UC-09; FR FR-14, FR-15; NFR NFR-06; tests None.
+
+Suggested tasks (confirmed at sprint planning):
+1. Auditor role in the shared contracts and the approval service: database migration, access rules and unmasked view (Developer)
+2. Seed USRAUDIT001 with its own password setting (Developer)
+3. Dashboard menu and pages for the auditor, with a test for every refused action (Developer)
+4. ADR for the auditor role, extending the four roles in ADR-020 (Developer)
+5. Threat model update for the auditor's full view (Developer)
 
 ### US-06b Reconstruct an incident by correlation ID
 
@@ -447,58 +470,72 @@ As an auditor, I want to open an incident by correlation ID and see the ordered 
 
 Acceptance criteria:
 - Given a prior incident, when it is opened by correlation ID, then the timeline shows request, tool call, data origin, policy result, risk score, approval, explanation and outcome in order (AT-10).
+- Given an auditor, an administrator or an analyst, when they open a timeline, then it tells the action in order in plain English, from what was asked to how it ended, with each step's time and who or what took it; analysts see account and transaction numbers masked.
 - Given the timeline, when verify-chain runs over its events, then the chain is intact.
-- Given each timeline step, when it is viewed, then it shows the trace ID that links it to logs and traces.
+- Given each timeline step, when it is viewed, then it shows the action's correlation ID, the same ID the services write in their logs.
 
 Traceability: use cases UC-09; FR FR-13, FR-14, FR-15; NFR NFR-06, NFR-11; tests AT-10.
 
 Suggested tasks (confirmed at sprint planning):
-1. Incident entity and creation rules (Developer)
+1. Incident record and creation rules (IRS-2.1 and IRS-2.2) (Developer)
 2. Timeline API ordered by correlation ID (Developer)
-3. Timeline screen (Developer)
+3. Timeline screen in plain English for auditors, administrators and analysts (Developer)
 4. Replay test AT-10 including chain verification (Developer)
 
 ### US-22 Show decisions and agent status on a security dashboard
 
-*Must | 5 points | Sprint 3 | F-08 Dashboard and administration | Source: New story added for delivery*
+*Must | 3 points | Sprint 3 | F-08 Dashboard and administration | Source: New story added for delivery*
 
 As a security analyst, I want a dashboard of recent actions, risk scores, incidents, approvals, blocked actions, agent status and service health, so that I can see what the agent is doing at a glance.
 
 Acceptance criteria:
-- Given new decisions, when the dashboard is open, then they appear with a plain-English reason within a few seconds.
+- Given new decisions, when the user refreshes the dashboard, then they appear with a plain-English reason.
 - Given a pending approval or critical incident, when the dashboard is open, then it is highlighted with a link to its detail screen.
 - Given a keyboard-only user, when they move through the dashboard, then every control is reachable and text meets WCAG AA contrast.
 
 Traceability: use cases UC-06; FR FR-15, FR-20; NFR NFR-12; tests None.
 
 Suggested tasks (confirmed at sprint planning):
-1. Dashboard shell and sign-in for analyst, approver and administrator roles (Developer)
-2. Decision feed with reasons, risk scores and filters (Developer)
-3. Agent status panel and pending approvals inbox (Developer)
-4. Keyboard and contrast check (Developer)
-5. Playwright end-to-end smoke test (Developer)
+1. Decision feed with reasons, risk scores and filters, refreshed when the user asks (Developer)
+2. Agent status panel, with pending approvals and critical incidents highlighted (Developer)
+3. Service health panel, which also wakes the free services on Render (Developer)
+4. Keyboard, contrast and page-structure tests for the new pages (Developer)
 
-### US-23 Deploy a Kubernetes profile that self-heals and blocks bypass
+### US-23a Deploy a Kubernetes profile that self-heals and blocks bypass
 
-*Must | 8 points | Sprint 3 | F-09 Platform: containers, CI/CD, Kubernetes and observability | Source: New story added for delivery*
+*Must | 5 points | Sprint 3 | F-09 Platform: containers, CI/CD, Kubernetes and observability | Source: New story added for delivery; split into US-23a and US-23b at the Sprint 3 backlog refinement (3 December 2026)*
 
-As a platform engineer, I want a Kubernetes profile with probes, NetworkPolicy, autoscaling and rolling updates, so that the system self-heals, scales and the agent cannot reach bank tools directly.
+As a platform engineer, I want a Kubernetes profile with probes, NetworkPolicy and self-healing, so that the system recovers on its own and the agent cannot reach bank tools directly.
 
 Acceptance criteria:
-- Given the kind or k3d cluster, when a gateway or risk engine pod is deleted, then the Deployment restores it without manual action (AT-14).
+- Given the k3d cluster, when a gateway or risk engine pod is deleted, then the Deployment restores it without manual action (AT-14).
 - Given NetworkPolicy, when the agent pod calls the bank API directly, then the connection is refused, while calls through the gateway work.
-- Given load on the gateway, when CPU passes the target, then the autoscaler adds replicas (2 to 5).
-- Given a new risk engine image, when it is rolled out, then health checks pass and rollback works (AT-15).
 
-Traceability: use cases UC-12; FR FR-09, FR-19; NFR NFR-01, NFR-04, NFR-05, NFR-10; tests AT-14, AT-15.
+Traceability: use cases UC-12; FR FR-09, FR-19; NFR NFR-01, NFR-04, NFR-10; tests AT-14.
 
 Suggested tasks (confirmed at sprint planning):
 1. Helm chart or Kustomize: Deployments, Services, ConfigMaps, Secrets, resource limits (Developer)
 2. Readiness and liveness probes (Developer)
 3. NetworkPolicy and a bypass test (Developer)
-4. Horizontal Pod Autoscaler with metrics-server (Developer)
-5. kind or k3d setup script and kubeconform validation in CI (Developer)
-6. Rolling update and rollback script (Developer)
+4. k3d setup script and kubeconform validation in CI (Developer)
+
+### US-23b Scale the gateway and roll out updates on Kubernetes
+
+*Must | 5 points | Sprint 3 | F-09 Platform: containers, CI/CD, Kubernetes and observability | Source: Split from US-23 at the Sprint 3 backlog refinement (3 December 2026)*
+
+As a platform engineer, I want the gateway to scale with load and new images to roll out with a way back, so that the system keeps up under load and a bad release can be undone.
+
+Acceptance criteria:
+- Given two gateway replicas, when the same correlation ID reaches both, then one decision is made and the action runs once.
+- Given load on the gateway, when CPU passes the target, then the autoscaler adds replicas (2 to 5).
+- Given a new risk engine image, when it is rolled out, then health checks pass and rollback works (AT-15).
+
+Traceability: use cases UC-12; FR None; NFR NFR-03, NFR-04, NFR-05, NFR-10; tests AT-15.
+
+Suggested tasks (confirmed at sprint planning):
+1. Move the gateway's record of decisions by correlation ID to PostgreSQL (ADR-012) (Developer)
+2. Horizontal Pod Autoscaler with metrics-server (Developer)
+3. Rolling update and rollback script (Developer)
 
 ### US-11a Deploy to a public URL from main
 
@@ -508,16 +545,18 @@ As a grader, I want a stable public URL deployed automatically from main, so tha
 
 Acceptance criteria:
 - Given a merge to main with green CI, when the deploy job runs, then the public demo is updated and a smoke test checks health plus one ALLOW and one BLOCK scenario.
-- Given the public demo, when it is opened, then only the dashboard and intended public APIs are reachable; internal services use private networking.
+- Given the public demo, when any service other than the dashboard and the gateway is called without its key or token, then the call is refused, and the services reach the database over Render's private network.
 - Given the deployment, when it is inspected, then secrets are held in the platform's secret store and not in the repository.
 
 Traceability: use cases None; FR None; NFR NFR-04, NFR-14; tests None.
 
 Suggested tasks (confirmed at sprint planning):
-1. ADR-009: choose Railway or Render, with cost and limits (Developer)
-2. Deploy the services and managed PostgreSQL (Developer)
-3. CD job on merge to main with a post-deploy smoke test (Developer)
-4. Show the live URL in the README and the build SHA in the dashboard footer (Developer)
+1. ADR-009: Render's free tier, its limits and the database plan (Developer)
+2. Service keys for OPA, the risk engine and the explanation service (Developer)
+3. Deploy the services and the free PostgreSQL database (Developer)
+4. CD job on merge to main with a post-deploy smoke test that wakes each service first (Developer)
+5. Show the live URL in the README and the build SHA in the dashboard footer, with a guide to recreating the free database (Developer)
+6. Threat model update for the public site (Developer)
 
 ### US-24 Run Vera with a live LLM through a provider adapter
 
@@ -657,7 +696,8 @@ Suggested tasks (confirmed at sprint planning):
 2. Design and testing document with measured results (Whole team)
 3. Final traceability: story to FR, NFR, test and evidence (Scrum Master)
 4. Rehearse and record the 15 to 20 minute video (Whole team)
-5. Board clean-up, release tag v1.0.0 and submission by 24 January (Scrum Master)
+5. Recreate the free PostgreSQL database on 23 January so the public demo lasts through grading (Developer)
+6. Board clean-up, release tag v1.0.0 and submission by 24 January (Scrum Master)
 
 ### US-07 Simulate a policy change before activation
 
@@ -753,33 +793,33 @@ Every functional and non-functional requirement is delivered by at least one Mus
 | FR-06 | Evaluate deterministic bank policy using Open Policy Agent or an equivalent policy engine. | US-02a, US-02b, US-07 (Should) |
 | FR-07 | Calculate a configurable machine-learning risk/anomaly score for selected actions and short action sequences. | US-21, US-04 |
 | FR-08 | Produce one enforceable decision: ALLOW, HUMAN_REVIEW, BLOCK, or QUARANTINE. | US-18, US-01, US-02a, US-02b, US-04, US-03, US-05 |
-| FR-09 | Prevent blocked/quarantined actions from reaching protected bank APIs. | US-18, US-01, US-02a, US-02b, US-04, US-05, US-23, US-29 |
+| FR-09 | Prevent blocked/quarantined actions from reaching protected bank APIs. | US-18, US-01, US-02a, US-02b, US-04, US-05, US-23a, US-29 |
 | FR-10 | Create approval requests for configured high-impact actions and allow authorized users to approve or reject them. | US-03 |
 | FR-11 | Resume or terminate the held action according to the approval outcome without losing audit context. | US-03 |
 | FR-12 | Provide a plain-English decision explanation grounded in retrieved policy evidence and citation identifiers. | US-06a |
 | FR-13 | Write an audit event for every evaluated action, including decision inputs, policy/model versions, risk result, final outcome, and timestamps. | US-01, US-19, US-02a, US-02b, US-04, US-06a, US-03, US-06b |
-| FR-14 | Provide an incident timeline that reconstructs the complete request-to-outcome path. | US-06b |
-| FR-15 | Provide a dashboard showing recent actions, risk scores, incidents, approvals, blocked actions, agent status, and service health. | US-06b, US-22, US-09 |
+| FR-14 | Provide an incident timeline that reconstructs the complete request-to-outcome path. | US-35, US-06b |
+| FR-15 | Provide a dashboard showing recent actions, risk scores, incidents, approvals, blocked actions, agent status, and service health. | US-35, US-06b, US-22, US-09 |
 | FR-16 | Allow authorized administrators to register, enable, disable, or quarantine an agent. | US-05, US-08 (Should) |
 | FR-17 | Allow administrators to create/version policy bundles and simulate proposed policies against stored synthetic events before activation. | US-02a, US-07 (Should), US-08 (Should) |
 | FR-18 | Apply rate/velocity controls for selected actions and agents. | US-04, US-05 |
-| FR-19 | Expose service health, readiness, metrics, logs, and distributed trace identifiers. | US-20, US-23, US-09 |
+| FR-19 | Expose service health, readiness, metrics, logs, and distributed trace identifiers. | US-20, US-23a, US-09 |
 | FR-20 | Support notification of critical incidents and pending approvals through the dashboard and optional demo email/webhook adapter. | US-05, US-22, US-30 (Could) |
 
 ### Non-functional requirements to stories
 
 | NFR | Quality | Requirement | Delivered or verified by |
 |---|---|---|---|
-| NFR-01 | Security | Deny by default for unrecognized high-impact actions; blocked actions must never reach the protected API. | US-18, US-01, US-02a, US-02b, US-03, US-05, US-23, US-25, US-29, US-08 (Should) |
+| NFR-01 | Security | Deny by default for unrecognized high-impact actions; blocked actions must never reach the protected API. | US-18, US-01, US-02a, US-02b, US-03, US-05, US-23a, US-25, US-29, US-08 (Should) |
 | NFR-02 | Performance | Target p95 governance latency <= 300 ms for the non-generative decision path under the agreed demo load; RAG explanation may execute asynchronously and target <= 3 seconds. | US-18, US-04, US-06a, US-27 |
-| NFR-03 | Reliability | 100% of clearly blocked test actions must be prevented from reaching protected demo APIs; decisions must be idempotent for repeated correlation IDs. | US-18, US-01, US-02a, US-02b, US-04, US-05, US-26 |
-| NFR-04 | Availability | Critical stateless services shall use health/readiness probes and restart/self-heal under the Kubernetes profile; public demo target availability during final validation >= 99%. | US-23, US-11a, US-09, US-27 |
-| NFR-05 | Scalability | Demonstrate horizontal scaling for at least one stateless service and maintain acceptable latency under a defined load test. | US-23, US-27 |
-| NFR-06 | Auditability | Every evaluated action shall have a correlation ID and a complete audit record; target audit completeness = 100% in evaluation scenarios. | US-18, US-01, US-19, US-02b, US-04, US-03, US-05, US-06b, US-26 |
+| NFR-03 | Reliability | 100% of clearly blocked test actions must be prevented from reaching protected demo APIs; decisions must be idempotent for repeated correlation IDs. | US-18, US-01, US-02a, US-02b, US-04, US-05, US-23b, US-26 |
+| NFR-04 | Availability | Critical stateless services shall use health/readiness probes and restart/self-heal under the Kubernetes profile; public demo target availability during final validation >= 99%. | US-23a, US-23b, US-11a, US-09, US-27 |
+| NFR-05 | Scalability | Demonstrate horizontal scaling for at least one stateless service and maintain acceptable latency under a defined load test. | US-23b, US-27 |
+| NFR-06 | Auditability | Every evaluated action shall have a correlation ID and a complete audit record; target audit completeness = 100% in evaluation scenarios. | US-18, US-01, US-19, US-02b, US-04, US-03, US-05, US-35, US-06b, US-26 |
 | NFR-07 | Explainability | Target >= 90% of sampled generated explanations to cite the correct policy section(s) supporting the actual decision. | US-06a, US-26 |
 | NFR-08 | Privacy | Use synthetic data only; no real customer personally identifiable information (PII) or financial data shall be stored or transmitted. | US-15, US-16, US-21 |
 | NFR-09 | Maintainability | Critical services shall have automated tests and documented module/API boundaries; target >= 80% coverage for security-critical Python modules where practical. | US-13, US-10, US-07 (Should), US-08 (Should) |
-| NFR-10 | Portability | All deployable services shall be containerized; the repository shall include local Docker Compose and Kubernetes deployment profiles. | US-16, US-20, US-23 |
+| NFR-10 | Portability | All deployable services shall be containerized; the repository shall include local Docker Compose and Kubernetes deployment profiles. | US-16, US-20, US-23a, US-23b |
 | NFR-11 | Observability | Metrics, logs, and traces shall expose latency, errors, traffic, saturation, decision counts, and security events. | US-06b, US-09 |
 | NFR-12 | Usability | The dashboard shall present decisions and approval context in plain English and support basic keyboard navigation and readable contrast. | US-03, US-22, US-08 (Should), US-28 (Should) |
 | NFR-13 | Recoverability | Database backups/export and reproducible deployment scripts shall permit restoration of the demo environment within a target of 30 minutes. | US-27 |
@@ -797,10 +837,10 @@ Every functional and non-functional requirement is delivered by at least one Mus
 | UC-06 | Detect behavioral anomaly | US-21, US-04, US-22 |
 | UC-07 | Quarantine repeated violations | US-05, US-30 |
 | UC-08 | Explain a decision | US-06a |
-| UC-09 | Reconstruct incident | US-19, US-06b |
+| UC-09 | Reconstruct incident | US-19, US-35, US-06b |
 | UC-10 | Simulate a new policy | US-07 |
 | UC-11 | Onboard an agent | US-08 |
-| UC-12 | Monitor platform health | US-23, US-09, US-27 |
+| UC-12 | Monitor platform health | US-23a, US-23b, US-09, US-27 |
 
 ### Acceptance tests to stories
 
@@ -819,5 +859,5 @@ Every functional and non-functional requirement is delivered by at least one Mus
 | AT-11 | Policy simulation: no production policy changed, diff report generated (UC-10) | US-07 |
 | AT-12 | Gateway dependency failure: fail closed, event logged | US-02a, US-27 |
 | AT-13 | Load test: p95 latency measured, no data corruption (UC-12) | US-27 |
-| AT-14 | Kubernetes pod deletion: replica restored (UC-12) | US-23, US-27 |
-| AT-15 | Rolling update: rollout succeeds, rollback available (UC-12) | US-23, US-27 |
+| AT-14 | Kubernetes pod deletion: replica restored (UC-12) | US-23a, US-27 |
+| AT-15 | Rolling update: rollout succeeds, rollback available (UC-12) | US-23b, US-27 |

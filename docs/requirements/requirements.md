@@ -4,7 +4,7 @@ This is the agreed requirements baseline for the capstone (story US-14, mileston
 
 | | |
 |---|---|
-| Version | 1.0 (Sprint 0 baseline) |
+| Version | 1.1 (story links updated at the Sprint 3 refinement) |
 | Owner | Product Owner |
 | Signed off | Sprint 0 review, 15 November 2026 (Siyabonga Jali, Product Owner, 15 November 2026) |
 | Related | [Product backlog and traceability](../agile/product-backlog.md), [Architecture](../architecture/architecture.md), [Threat model](../architecture/threat-model.md), [ADRs](../adr/README.md) |
@@ -61,10 +61,10 @@ Won't have in this release: enterprise single sign-on, real bank connectors, adv
 | UC-06 | Detect behavioral anomaly | BLOCK or QUARANTINE | Demonstrates machine learning and anomaly detection beyond static rules. | US-21, US-04, US-22 |
 | UC-07 | Quarantine repeated violations | QUARANTINE | Demonstrates containment and the kill switch. | US-05, US-30 (Could) |
 | UC-08 | Explain a decision | EXPLAIN | Demonstrates policy-grounded RAG with citations. | US-06a |
-| UC-09 | Reconstruct incident | AUDIT | Demonstrates end-to-end traceability. | US-19, US-06b |
+| UC-09 | Reconstruct incident | AUDIT | Demonstrates end-to-end traceability. | US-19, US-06b, US-35 |
 | UC-10 | Simulate a new policy | SIMULATE | Demonstrates safe policy change management. | US-07 (Should) |
 | UC-11 | Onboard an agent | CONFIGURE | Demonstrates manageable least-privilege setup. | US-08 (Should) |
-| UC-12 | Monitor platform health | MONITOR | Demonstrates production engineering and observability. | US-23, US-09, US-27 |
+| UC-12 | Monitor platform health | MONITOR | Demonstrates production engineering and observability. | US-23a, US-23b, US-09, US-27 |
 
 ### UC-01 Allow safe customer lookup
 
@@ -211,7 +211,7 @@ Won't have in this release: enterprise single sign-on, real bank connectors, adv
 - **Functional requirements:** FR-13, FR-14, FR-15
 - **Non-functional requirements:** NFR-06, NFR-11
 - **Acceptance evidence:** Correlation ID audit replay; trace completeness (AT-10)
-- **Stories:** US-19, US-06b
+- **Stories:** US-19, US-06b, US-35
 
 ### UC-10 Simulate a new policy
 
@@ -256,7 +256,7 @@ Won't have in this release: enterprise single sign-on, real bank connectors, adv
 - **Functional requirements:** FR-19, FR-15
 - **Non-functional requirements:** NFR-04, NFR-05, NFR-11
 - **Acceptance evidence:** Telemetry check; load test; pod recovery demonstration (AT-13, AT-14, AT-15)
-- **Stories:** US-23, US-09, US-27
+- **Stories:** US-23a, US-23b, US-09, US-27
 
 ## 6. Functional requirements
 
@@ -272,17 +272,17 @@ The system shall:
 | FR-06 | Evaluate deterministic bank policy using Open Policy Agent or an equivalent policy engine. | Must | US-02a, US-02b, US-07 (Should) |
 | FR-07 | Calculate a configurable machine-learning risk/anomaly score for selected actions and short action sequences. | Must | US-21, US-04 |
 | FR-08 | Produce one enforceable decision: ALLOW, HUMAN_REVIEW, BLOCK, or QUARANTINE. | Must | US-18, US-01, US-02a, US-02b, US-04, US-03, US-05 |
-| FR-09 | Prevent blocked/quarantined actions from reaching protected bank APIs. | Must | US-18, US-01, US-02a, US-02b, US-04, US-05, US-23, US-29 |
+| FR-09 | Prevent blocked/quarantined actions from reaching protected bank APIs. | Must | US-18, US-01, US-02a, US-02b, US-04, US-05, US-23a, US-29 |
 | FR-10 | Create approval requests for configured high-impact actions and allow authorized users to approve or reject them. | Must | US-03 |
 | FR-11 | Resume or terminate the held action according to the approval outcome without losing audit context. | Must | US-03 |
 | FR-12 | Provide a plain-English decision explanation grounded in retrieved policy evidence and citation identifiers. | Must | US-06a |
 | FR-13 | Write an audit event for every evaluated action, including decision inputs, policy/model versions, risk result, final outcome, and timestamps. | Must | US-01, US-19, US-02a, US-02b, US-04, US-06a, US-03, US-06b |
-| FR-14 | Provide an incident timeline that reconstructs the complete request-to-outcome path. | Must | US-06b |
-| FR-15 | Provide a dashboard showing recent actions, risk scores, incidents, approvals, blocked actions, agent status, and service health. | Must | US-06b, US-22, US-09 |
+| FR-14 | Provide an incident timeline that reconstructs the complete request-to-outcome path. | Must | US-06b, US-35 |
+| FR-15 | Provide a dashboard showing recent actions, risk scores, incidents, approvals, blocked actions, agent status, and service health. | Must | US-06b, US-35, US-22, US-09 |
 | FR-16 | Allow authorized administrators to register, enable, disable, or quarantine an agent. | Must | US-05, US-08 (Should) |
 | FR-17 | Allow administrators to create/version policy bundles and simulate proposed policies against stored synthetic events before activation. | Must | US-02a, US-07 (Should), US-08 (Should) |
 | FR-18 | Apply rate/velocity controls for selected actions and agents. | Must | US-04, US-05 |
-| FR-19 | Expose service health, readiness, metrics, logs, and distributed trace identifiers. | Must | US-20, US-23, US-09 |
+| FR-19 | Expose service health, readiness, metrics, logs, and distributed trace identifiers. | Must | US-20, US-23a, US-09 |
 | FR-20 | Support notification of critical incidents and pending approvals through the dashboard and optional demo email/webhook adapter. | Must | US-05, US-22, US-30 (Could) |
 
 FR-17 has two parts. Versioning of policy bundles is Must-have and delivered by US-02a. Simulation of a proposed policy is Should-have (US-07) and is the first thing dropped if time runs short.
@@ -291,16 +291,16 @@ FR-17 has two parts. Versioning of policy bundles is Must-have and delivered by 
 
 | ID | Quality | Requirement or target | Delivered or verified by |
 |---|---|---|---|
-| NFR-01 | Security | Deny by default for unrecognized high-impact actions; blocked actions must never reach the protected API. | US-18, US-01, US-02a, US-02b, US-03, US-05, US-23, US-25, US-29, US-08 (Should) |
+| NFR-01 | Security | Deny by default for unrecognized high-impact actions; blocked actions must never reach the protected API. | US-18, US-01, US-02a, US-02b, US-03, US-05, US-23a, US-25, US-29, US-08 (Should) |
 | NFR-02 | Performance | Target p95 governance latency <= 300 ms for the non-generative decision path under the agreed demo load; RAG explanation may execute asynchronously and target <= 3 seconds. | US-18, US-04, US-06a, US-27 |
-| NFR-03 | Reliability | 100% of clearly blocked test actions must be prevented from reaching protected demo APIs; decisions must be idempotent for repeated correlation IDs. | US-18, US-01, US-02a, US-02b, US-04, US-05, US-26 |
-| NFR-04 | Availability | Critical stateless services shall use health/readiness probes and restart/self-heal under the Kubernetes profile; public demo target availability during final validation >= 99%. | US-23, US-11a, US-09, US-27 |
-| NFR-05 | Scalability | Demonstrate horizontal scaling for at least one stateless service and maintain acceptable latency under a defined load test. | US-23, US-27 |
-| NFR-06 | Auditability | Every evaluated action shall have a correlation ID and a complete audit record; target audit completeness = 100% in evaluation scenarios. | US-18, US-01, US-19, US-02b, US-04, US-03, US-05, US-06b, US-26 |
+| NFR-03 | Reliability | 100% of clearly blocked test actions must be prevented from reaching protected demo APIs; decisions must be idempotent for repeated correlation IDs. | US-18, US-01, US-02a, US-02b, US-04, US-05, US-23b, US-26 |
+| NFR-04 | Availability | Critical stateless services shall use health/readiness probes and restart/self-heal under the Kubernetes profile; public demo target availability during final validation >= 99%. | US-23a, US-23b, US-11a, US-09, US-27 |
+| NFR-05 | Scalability | Demonstrate horizontal scaling for at least one stateless service and maintain acceptable latency under a defined load test. | US-23b, US-27 |
+| NFR-06 | Auditability | Every evaluated action shall have a correlation ID and a complete audit record; target audit completeness = 100% in evaluation scenarios. | US-18, US-01, US-19, US-02b, US-04, US-03, US-05, US-06b, US-35, US-26 |
 | NFR-07 | Explainability | Target >= 90% of sampled generated explanations to cite the correct policy section(s) supporting the actual decision. | US-06a, US-26 |
 | NFR-08 | Privacy | Use synthetic data only; no real customer personally identifiable information (PII) or financial data shall be stored or transmitted. | US-15, US-16, US-21 |
 | NFR-09 | Maintainability | Critical services shall have automated tests and documented module/API boundaries; target >= 80% coverage for security-critical Python modules where practical. | US-13, US-10, US-07 (Should), US-08 (Should) |
-| NFR-10 | Portability | All deployable services shall be containerized; the repository shall include local Docker Compose and Kubernetes deployment profiles. | US-16, US-20, US-23 |
+| NFR-10 | Portability | All deployable services shall be containerized; the repository shall include local Docker Compose and Kubernetes deployment profiles. | US-16, US-20, US-23a, US-23b |
 | NFR-11 | Observability | Metrics, logs, and traces shall expose latency, errors, traffic, saturation, decision counts, and security events. | US-06b, US-09 |
 | NFR-12 | Usability | The dashboard shall present decisions and approval context in plain English and support basic keyboard navigation and readable contrast. | US-03, US-22, US-08 (Should), US-28 (Should) |
 | NFR-13 | Recoverability | Database backups/export and reproducible deployment scripts shall permit restoration of the demo environment within a target of 30 minutes. | US-27 |
@@ -336,8 +336,8 @@ Precedence: hard deny, then quarantine condition, then mandatory human-review ru
 | AT-11 | Policy simulation | Run a proposed policy on stored events. | No production policy changed; difference report generated. | UC-10 | US-07 (Should) |
 | AT-12 | Gateway dependency failure | OPA or the risk engine is unavailable during a sensitive call. | Fail closed according to the configured rule; event logged. | Cross-cutting | US-02a, US-27 |
 | AT-13 | Load test | Defined concurrent sessions and requests. | p95 latency target measured; no data corruption. | UC-12 | US-27 |
-| AT-14 | Kubernetes pod deletion | Delete one risk engine or gateway pod. | Deployment restores the desired replica; service remains or recovers quickly. | UC-12 | US-23, US-27 |
-| AT-15 | Rolling update | Deploy a new risk engine image. | Rollout succeeds; health checks pass; rollback available. | UC-12 | US-23, US-27 |
+| AT-14 | Kubernetes pod deletion | Delete one risk engine or gateway pod. | Deployment restores the desired replica; service remains or recovers quickly. | UC-12 | US-23a, US-27 |
+| AT-15 | Rolling update | Deploy a new risk engine image. | Rollout succeeds; health checks pass; rollback available. | UC-12 | US-23b, US-27 |
 
 ## 10. Success targets
 
@@ -373,3 +373,4 @@ New requests go to the product backlog and are prioritized by the Product Owner.
 | Date | Change | Reason | Approved by |
 |---|---|---|---|
 | 2026-11-10 | Baseline created from the approved proposal | Sprint 0, story US-14 | Siyabonga Jali, Product Owner, 15 November 2026  |
+| 2026-12-03 | Story links only, no requirement reworded: US-23 split into US-23a and US-23b, and US-35 (the auditor role) added to UC-09, FR-14, FR-15 and NFR-06; US-23b also covers NFR-03 | Sprint 3 backlog refinement, 3 December 2026 | Siyabonga Jali, Product Owner, 3 December 2026 |
