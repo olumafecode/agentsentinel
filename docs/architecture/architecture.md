@@ -157,11 +157,15 @@ flowchart LR
         docs["Emails and documents"]
         agentbox["Vera and the LLM's output"]
     end
+    subgraph people["People: signed in and limited by role"]
+        staff["Approval makers, checkers, analysts and administrators"]
+    end
     subgraph control["Control zone: AgentSentinel"]
         gw["Sentinel Gateway"]
         pol["OPA policy"]
         rk["Risk engine"]
         ap["Approval service"]
+        dash["Dashboard"]
         au["Audit service"]
     end
     subgraph protected["Protected: reachable only through the gateway"]
@@ -173,14 +177,19 @@ flowchart LR
     agentbox -->|"proposals only, no credentials"| gw
     gw --> pol
     gw --> rk
-    gw --> ap
+    gw -->|"service key"| ap
     gw --> au
+    staff -->|"staff ID and password, then a session cookie"| dash
+    dash -->|"staff token"| ap
+    dash -->|"read only, as audit_reader"| db
     gw -->|"signed single-use token"| bank
     bank --> db
     au --> db
 ```
 
 The design assumes the agent may be mistaken, manipulated or compromised. Security-critical enforcement therefore sits outside the model and uses credentials the agent cannot reach.
+
+Staff cross a second boundary when they sign in to the dashboard. The dashboard holds no rules: it passes each member of staff's token to the approval service, which checks their roles on every call (ADR-020, ADR-022). The threats at this boundary are T-11 to T-15 in the [threat model](threat-model.md).
 
 ## 8. Interface contracts
 
