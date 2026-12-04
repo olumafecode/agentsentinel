@@ -5,7 +5,7 @@
 # joblib and threadpoolctl are what scikit-learn needs, pinned with it.
 # opentelemetry-api comes with FastAPI and is pinned here because FastAPI, up to
 # 0.165.1, fails on every request with version 1.46.0. Raise it once FastAPI does not.
-fastapi==0.163.2
+fastapi==0.165.0
 joblib==1.6.0
 numpy==2.5.5
 opentelemetry-api==1.45.3

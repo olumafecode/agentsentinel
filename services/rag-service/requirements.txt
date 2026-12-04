@@ -4,7 +4,7 @@
 # a 512 MB instance (ADR-019). openai is the client for Groq's OpenAI-compatible API.
 # opentelemetry-api comes with FastAPI and is pinned here because FastAPI, up to
 # 0.165.1, fails on every request with version 1.46.0. Raise it once FastAPI does not.
-fastapi==0.163.2
+fastapi==0.165.0
 fastembed==0.9.1
 numpy==2.5.5
 openai==3.60.0
