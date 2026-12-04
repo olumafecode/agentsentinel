@@ -9,7 +9,7 @@ fastapi==0.163.2
 joblib==1.6.0
 numpy==2.5.5
 opentelemetry-api==1.45.3
-pydantic==2.14.3
+pydantic==2.14.4
 scikit-learn==1.9.1
 scipy==1.18.1
 threadpoolctl==3.8.0
