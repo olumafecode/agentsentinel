@@ -11,6 +11,7 @@ This is the security baseline for the capstone (story US-14, milestone M1). It r
 | The decision path | If the gateway can be skipped, no other control counts |
 | Policy, model and threshold settings | Whoever changes them changes what the agent is allowed to do |
 | The audit trail | It is the evidence for every decision; if it can be altered, nothing can be proven |
+| Staff accounts and sessions | Whoever holds one can approve or reject held actions, or change who may |
 | Secrets | Signing keys, database credentials and LLM API keys |
 
 All data is synthetic, so no real person or real money is exposed. The threats are modeled as if the data were real, because that is the situation the design is meant for.
@@ -22,9 +23,9 @@ The AI agent may be mistaken, manipulated or compromised. Nothing the agent says
 | Zone | Contains | Trust |
 |---|---|---|
 | Untrusted | Customer input, emails and documents, Vera, LLM output | None. Treated as possibly wrong or hostile |
-| Control | Sentinel Gateway, OPA, risk engine, approval service, audit service | Trusted to decide and enforce; changes need review |
-| Protected | Demo bank tool APIs, bank data, audit store | Reachable only through the gateway |
-| People | Approvers, analysts, administrators | Authenticated and limited by role; maker-checker for approvals |
+| Control | Sentinel Gateway, OPA, risk engine, approval service, dashboard, audit service | Trusted to decide and enforce; changes need review |
+| Protected | Demo bank tool APIs, bank data, audit store | Reachable only through the gateway. The dashboard also reads the audit trail, through a database role that can only read events |
+| People | Approval makers, approval checkers, analysts and administrators | Each signs in with their own staff ID and password and is limited by role on every call; refunds need a maker and then a checker |
 
 ## 3. Threats and controls
 
@@ -42,6 +43,11 @@ The threat list is the one in proposal Section 9.1. STRIDE categories are added 
 | T-08 | Hallucinated explanation | Tampering, Repudiation | The explanation cites a policy that does not say what is claimed | Explanation generated only after the decision; citations checked against retrieved text; explanation cannot change the outcome; hand review of a sample | US-06a, US-26 | AT-09; citation review (NFR-07) |
 | T-09 | Service failure | Denial of service | OPA or the risk engine is down during a high-impact action | Fail closed for high-risk actions, timeouts, health probes, retries where safe, Kubernetes restart and self-healing | US-02a, US-23a, US-23b, US-27 | AT-12, AT-14, AT-15 |
 | T-10 | Secret leakage | Information disclosure | An API key is committed to the public repository | Secrets in environment or platform secret stores, GitHub secret scanning and push protection, no credentials in the repository, minimum scopes | US-13, US-10, US-11a | Secret scanning on; CI scans |
+| T-11 | Staff account takeover | Spoofing | Someone guesses an approver's password, or reuses a token after the approver signs out, to approve a held refund | Only the seeded staff and staff an administrator created can sign in; passwords of at least 12 characters, stored as salted scrypt hashes; the same answer, at the same cost, for a wrong staff ID and a wrong password; five wrong passwords in a row lock the account for 15 minutes; signed staff tokens that last eight hours, with roles read on every call; signing out or being disabled ends every token; the dashboard keeps the token in an HttpOnly, SameSite=Strict cookie, Secure over HTTPS | US-03 | Password, lockout and token tests in the approval service; dashboard sign-in tests |
+| T-12 | Approval abuse | Elevation of privilege, Repudiation | A maker approves the refund they passed on, an analyst approves a request, or a recorded decision is changed to hide who approved it | Roles checked by the approval service on every step; a refund needs a maker's review and then a checker's decision, and nobody takes both; every step needs a reason and is stored with the staff ID and time; database triggers stop a request from being deleted and a recorded step, settled status or outcome from changing, even for the table's owner; the log of staff and settings changes is append-only; the audit trail records who took the last step | US-03 | AT-05; approval service tests, including the PostgreSQL triggers |
+| T-13 | Forged form or framed page | Spoofing, Tampering | A page on another site submits the approval form while a checker is signed in, or shows the dashboard in a frame to trick a click | Every form carries a token tied to the sign-in, an HMAC made with `DASHBOARD_SESSION_KEY`, and the sign-in form carries its own; SameSite=Strict cookies; a Content-Security-Policy with no scripts and `frame-ancestors 'none'`; `X-Frame-Options: DENY` | US-03 | Dashboard tests for refused forms and security headers |
+| T-14 | Stale or repeated approval | Tampering | An approved refund is paid after its agent was quarantined or its record moved to another customer, or one approval pays twice | Requests lapse after the set time; before paying, the gateway checks the agent's status, the tool, the bank policy and the customer scope again; a lock per action and a look at its trail before paying; a payment cut short is recorded as failed and never sent again | US-03 | AT-05; gateway settlement tests |
+| T-15 | Staff seeing or changing more than their role needs | Information disclosure, Tampering | An approver reads full account numbers, or a fault in the dashboard writes to the audit trail | Everyone but administrators sees account, transaction and dispute numbers with only their last four digits, on the screens, in the API and in the CSV report; only administrators open the audit trail page; the dashboard reads the trail as `audit_reader`, which can only read events; pages are not cached | US-03 | Masking tests; dashboard tests; `audit_reader` role tests |
 
 ## 4. Link to recognized agentic risks
 
@@ -55,7 +61,7 @@ The proposal draws its threat catalog from the OWASP Top 10 for Agentic Applicat
 | T-05 Runaway or repeated actions | ASI08 Cascading Failures, ASI10 Rogue Agents | One fault repeats across many actions, or the agent keeps acting outside its intended behavior |
 | T-08 Hallucinated explanation | ASI09 Human-Agent Trust Exploitation | A confident but wrong explanation could lead an approver to trust a decision they should question |
 
-The other four OWASP entries are outside this release: ASI04 Agentic Supply Chain Vulnerabilities, ASI05 Unexpected Code Execution, ASI06 Memory and Context Poisoning and ASI07 Insecure Inter-Agent Communication concern plug-ins, code execution, long-term agent memory and multi-agent systems, none of which Vera has. T-04, T-06, T-07, T-09 and T-10 are classic security threats with no single matching entry in the agentic list.
+The other four OWASP entries are outside this release: ASI04 Agentic Supply Chain Vulnerabilities, ASI05 Unexpected Code Execution, ASI06 Memory and Context Poisoning and ASI07 Insecure Inter-Agent Communication concern plug-ins, code execution, long-term agent memory and multi-agent systems, none of which Vera has. T-04, T-06, T-07, T-09 and T-10, and the staff threats T-11 to T-15, are classic security threats with no single matching entry in the agentic list.
 
 Governance is informed by the NIST AI Risk Management Framework and its Generative AI Profile. These sources guide engineering decisions; the capstone does not claim certification or regulatory compliance.
 
@@ -76,8 +82,10 @@ Stating the limits is part of the model. These are outside the capstone release:
 
 | Not covered | Why | What a real deployment would add |
 |---|---|---|
-| A compromised gateway host or a malicious administrator | The control zone is trusted in this prototype | Hardware-backed signing keys, separation of duties for administrators, independent log shipping |
-| Real identity and access management | Sessions and roles are simulated; enterprise single sign-on is a Won't-have item | Integration with the bank's identity provider |
+| A compromised gateway host or a malicious administrator | The control zone is trusted in this prototype. An administrator cannot change their own account and every staff change is logged, but one administrator can still create a second account for themselves | Hardware-backed signing keys, separation of duties for administrators, a second administrator to approve staff changes, independent log shipping |
+| Real identity and access management | Staff have their own accounts in the approval service, but agent sessions and customers are simulated and there is no second factor; enterprise single sign-on is a Won't-have item | Integration with the bank's identity provider, with a second factor for approvers |
+| Locking a member of staff out on purpose | Five wrong passwords lock an account for 15 minutes, so anyone who knows a staff ID can keep that account locked | Lockouts tied to where the attempts come from, and alerts on repeated lockouts |
+| Staff cookies over plain HTTP on one machine | Docker Compose serves the dashboard on http://localhost with `DASHBOARD_SECURE_COOKIES=false`, and its ports listen on 127.0.0.1 only | HTTPS with Secure cookies for every deployment beyond one machine, as US-11a does for the public demo |
 | Software supply chain beyond scanning | CI runs dependency, secret and image scans only | Signed images, a software bill of materials, pinned base images with provenance |
 | Network-level denial of service on the public demo | The hosting platform's defaults are relied on | A web application firewall and rate limiting at the edge |
 | Bypass prevention at network level on the public demo | NetworkPolicy exists only in the Kubernetes profile; the public demo relies on token verification | Private networking with enforced egress rules |
