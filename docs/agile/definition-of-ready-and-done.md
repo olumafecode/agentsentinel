@@ -14,7 +14,7 @@ Agreed at the Sprint 0 start-up meeting. Change it only at a retrospective, and 
 
 ## Definition of Done for a task
 
-- [ ] Code is merged to main through a pull request reviewed by a Code Owner.
+- [ ] Code is merged to main through a pull request, approved by the other Code Owner when it changes a path listed in `.github/CODEOWNERS`.
 - [ ] CI is green: lint, unit tests, policy tests and scans.
 - [ ] Tests for the change are added or updated.
 - [ ] No secrets, credentials or real personal data are committed.

@@ -10,7 +10,7 @@ The handbook expects the Product Owner and Scrum Master to write code as well as
 |---|---|---|---|
 | Product Owner | Siyabonga Jali | siyabonga169 | Owns the backlog order and sprint goals, writes and accepts stories, closes stories after checking acceptance criteria |
 | Scrum Master | Olusanya Mafe | olumafecode | Runs the events, keeps the board accurate, removes blockers, runs `plan-sprint` |
-| Code Owner(s) | Olusanya Mafe | olumafecode | Review and approve pull requests; listed in `.github/CODEOWNERS` |
+| Code Owner(s) | Olusanya Mafe / Siyabonga Jali | olumafecode / siyabonga169 | Approve pull requests that change a path listed in `.github/CODEOWNERS`; an author cannot approve their own |
 | Developers | Olusanya Mafe / Siyabonga Jali | olumafecode / siyabonga169 | Everyone, including the two roles above |
 
 ## Meetings
@@ -34,7 +34,9 @@ Times are US Central unless the team agrees otherwise. Meetings run to time; any
 
 ## How we work on code
 
-- Main is protected: pull request, one Code Owner approval and green CI before merge. No direct pushes.
+- Main is protected: every change goes through a pull request with green CI. No direct pushes.
+- A pull request that changes a path listed in `.github/CODEOWNERS` (bank policy documents, requirements, ADRs, the backlog and these team rules) also needs approval from the other Code Owner. Every other pull request merges once CI is green, after the author has read through its diff. We changed this in Sprint 2 because waiting for reviews across our time zones was holding up merges.
+- Either of us can still comment on any merged pull request. Anything found becomes a bug or task on the board.
 - One task per pull request where possible; small pull requests are reviewed faster.
 - At most two items in progress per person.
 - Branch and commit conventions are in `CONTRIBUTING.md`.

@@ -14,7 +14,7 @@ FR-xx, NFR-xx (add the same labels to this pull request)
 - [ ] Screenshot, log or recording for behavior or UI changes
 
 ## Definition of Done
-- [ ] Reviewed and approved by a Code Owner
+- [ ] Approved by the other Code Owner, if it changes a path listed in `.github/CODEOWNERS`
 - [ ] Docs, API contracts or ADRs updated if affected
 - [ ] No secrets, credentials or real personal data committed
 - [ ] Container image builds (if a service changed)
