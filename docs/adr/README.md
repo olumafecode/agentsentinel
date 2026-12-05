@@ -12,7 +12,7 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-006](ADR-006-dual-deployment-profile.md) | Dual deployment profile | Accepted |
 | [ADR-007](ADR-007-external-llm-adapter.md) | External LLM through a provider-neutral adapter | Accepted |
 | [ADR-008](ADR-008-synthetic-data-only.md) | Synthetic banking data only | Accepted |
-| ADR-009 | Public hosting platform: Railway or Render | Planned for Sprint 3 (US-11a) |
+| [ADR-009](ADR-009-render-free-tier.md) | Public hosting on Render's free tier: the same images, service keys and a database recreated before grading | Accepted |
 | [ADR-010](ADR-010-shared-contracts-and-execution-tokens.md) | Shared contracts and HMAC-signed single-use execution tokens | Accepted |
 | [ADR-011](ADR-011-demo-bank-in-memory.md) | The demo bank keeps its data in memory | Accepted |
 | [ADR-012](ADR-012-gateway-decision-pipeline.md) | Gateway decision pipeline, caller identity and idempotent outcomes | Accepted |
