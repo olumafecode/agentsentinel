@@ -1,7 +1,7 @@
 """Fixtures for the dashboard's tests.
 
 The dashboard talks to the real approval service, in the same process with its
-in-memory store and the four seeded members of staff. The audit trail is an
+in-memory store and the five seeded members of staff. The audit trail is an
 in-memory reader, except in test_audit.py, which reads PostgreSQL as audit_reader
 (set AUDIT_TEST_DATABASE_URL).
 

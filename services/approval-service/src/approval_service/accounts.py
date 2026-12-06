@@ -1,18 +1,19 @@
 """Staff sign-in and the administrator's management of staff.
 
-Only staff an administrator created, or the four seeded at setup, can sign in, with
+Only staff an administrator created, or the five seeded at setup, can sign in, with
 their staff ID and password. Five wrong passwords in a row lock the account for 15
 minutes. A wrong staff ID and a wrong password get the same answer, in about the
 same time, so the answer does not reveal which staff IDs exist. An administrator can
 create staff, change their roles and disable or enable them, but never their own
-account; every such change is logged.
+account; every such change is logged. Administrators and auditors can read the staff
+list and the log; an auditor changes nobody (ADR-023).
 """
 
 import logging
 import math
 from datetime import timedelta
 
-from approval_service.access import ADMIN_ROLES, require, role_list
+from approval_service.access import ADMIN_ROLES, RECORD_ROLES, require, role_list
 from approval_service.errors import ServiceError
 from approval_service.passwords import hash_password, verify_nobody, verify_password
 from approval_service.store import Clock, StaffRecord, Store, utc_now
@@ -112,8 +113,8 @@ class StaffAccounts:
         self._store.sign_out(member.staff_id, self._clock())
         log.info("%s signed out", member.staff_id)
 
-    def members(self, admin: StaffMember) -> list[StaffMember]:
-        require(admin, ADMIN_ROLES)
+    def members(self, viewer: StaffMember) -> list[StaffMember]:
+        require(viewer, RECORD_ROLES)
         return self._store.list_staff()
 
     def create(self, admin: StaffMember, new: NewStaffMember) -> StaffMember:
@@ -209,8 +210,8 @@ class StaffAccounts:
             )
         return member
 
-    def changes(self, admin: StaffMember, limit: int) -> list[AdminChange]:
-        require(admin, ADMIN_ROLES)
+    def changes(self, viewer: StaffMember, limit: int) -> list[AdminChange]:
+        require(viewer, RECORD_ROLES)
         return self._store.admin_changes(min(limit, MAX_CHANGES_LISTED))
 
 

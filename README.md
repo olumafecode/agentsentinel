@@ -73,7 +73,7 @@ Vera runs only on demand, so `docker compose up --build` does not build her imag
 | Approval service | http://localhost:8004/docs |
 | Dashboard | http://localhost:8005 |
 
-Staff sign in to the dashboard with a staff ID and the matching `STAFF_PASSWORD_` value in `.env`: `USRRAPP001` (approval maker), `USRRAPP002` (approval checker), `USRRAV001` (analyst) and `USRASA001` (administrator). A refund Vera asks for above 200.00 USD waits there for the maker and then the checker. See `apps/dashboard/README.md` and `services/approval-service/README.md`.
+Staff sign in to the dashboard with a staff ID and the matching `STAFF_PASSWORD_` value in `.env`: `USRRAPP001` (approval maker), `USRRAPP002` (approval checker), `USRRAV001` (analyst), `USRASA001` (administrator) and `USRAUDIT001` (auditor). A refund Vera asks for above 200.00 USD waits there for the maker and then the checker. See `apps/dashboard/README.md` and `services/approval-service/README.md`.
 
 The risk engine and the explanation service publish no port; only services inside the stack can reach them. See `services/risk-engine/README.md` and `services/rag-service/README.md`.
 

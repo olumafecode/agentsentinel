@@ -1,14 +1,14 @@
 # Dashboard
 
-The web screens for Veridane's staff. In Sprint 2 they cover approvals: approvers decide held actions, analysts watch them and download reports, and administrators manage staff, the lapse time and the audit trail. Recent decisions, incidents, agent status and service health follow in Sprint 3.
+The web screens for Veridane's staff. In Sprint 2 they cover approvals: approvers decide held actions, analysts watch them and download reports, administrators manage staff, the lapse time and the audit trail, and auditors read every record in full without an administrator's rights. Recent decisions, incidents, agent status and service health follow in Sprint 3.
 
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-03 (#183 the approval screens); later US-22, US-06b (incident timeline), US-09 (health tiles), US-08 (admin form, Should) |
+| Stories | US-03 (#183 the approval screens); US-35 (#190, the auditor's pages); later US-22, US-06b (incident timeline), US-09 (health tiles), US-08 (admin form, Should) |
 | Requirements | FR-10, FR-12, FR-15; NFR-01, NFR-12 |
 | Policy | RAP-4.2, IRS-4.2 in `data/policy-documents` |
-| Decision record | [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) |
+| Decision record | [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md); the auditor role in [ADR-023](../../docs/adr/ADR-023-auditor-role.md) |
 
 ## What each member of staff sees
 
@@ -20,8 +20,9 @@ Only members of staff an administrator created can sign in, with their staff ID 
 | Approval checker (`USRRAPP002`) | Approvals: what waits for a decision. Approves or rejects a refund a maker passed on, or any other held action alone. Nobody approves a refund they reviewed |
 | Analyst (`USRRAV001`) | Approvals: every request, its status and who it waits for. Reports: the CSV download, with every step's time in UTC |
 | Administrator (`USRASA001`) | Everything above, with account and transaction numbers in full. Staff: add members, change roles, disable or enable accounts. Change log. Lapse time: change it. Audit trail: every event, newest first |
+| Auditor (`USRAUDIT001`) | What an analyst sees, with account and transaction numbers in full. Staff: the list, without the forms. Change log. Lapse time: change it. Audit trail: every event, newest first. No decision forms, and every change to staff is refused |
 
-Everyone else sees account, transaction and dispute numbers with only their last four digits. Everyone can read the lapse time.
+Everyone else sees account, transaction and dispute numbers with only their last four digits. Everyone can read the lapse time. A change to the lapse time is recorded in the change log under the staff ID of whoever made it.
 
 A request's page shows what was asked, with where each detail came from; why it was held, with the risk score when there is one; the bank's policy in plain English, from the explanation in the audit trail and the policy sections it cites; and the decisions so far, with each person's reason and time (RAP-4.2).
 
@@ -61,6 +62,7 @@ docker compose run --rm --build vera run UC-03
 2. Sign in as `USRRAPP002`. Open the refund, choose "Approve it", write a reason and record the decision.
 3. Within a few seconds the gateway checks it again and pays it (ADR-021). Reload the page: the outcome is "Sent to the bank".
 4. Sign in as `USRASA001` and open "Audit trail" to see every event of the refund, from `action_received` to `action_executed`.
+5. Sign in as `USRAUDIT001`, the auditor. Open the refund: the account number is in full, with both reasons and no decision form. "Audit trail", "Change log" and "Staff" open too, but the staff page has no forms. Change the lapse time, and the change log shows `USRAUDIT001` against it.
 
 ## Run it on its own
 

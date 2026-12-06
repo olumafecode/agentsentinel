@@ -10,9 +10,11 @@ Everything AgentSentinel stores or tests with is invented. This folder defines t
 | `dataset/` | The labelled action dataset for the risk model (US-21): the generator, the labeller, the frozen manifest and the dataset card. |
 | `README.md` | This document: the rules, the entities and every field. |
 
-Schema version: **1.1.0** (`SCHEMA_VERSION` in `models.py`). A change to any entity goes through a pull request, bumps the version and updates this document. A test fails if a model field is missing from this page.
+Schema version: **1.2.0** (`SCHEMA_VERSION` in `models.py`). A change to any entity goes through a pull request, bumps the version and updates this document. A test fails if a model field is missing from this page.
 
 Version 1.1.0 (US-03) adds `StaffMember`, gives staff IDs the form of the usernames staff sign in with, such as `USRRAPP001`, and records an approval in two steps, a maker's and a checker's (RAP-4.1, ADR-020).
+
+Version 1.2.0 (US-35) adds the `auditor` role to `StaffMember`, so one person may now hold up to five roles (ADR-023). Nothing else changes.
 
 ## Rules for synthetic data
 
@@ -188,7 +190,7 @@ A member of the bank's staff who signs in to the dashboard. Passwords are secret
 |---|---|---|---|
 | `staff_id` | `USR`, 2 to 5 capital letters and 3 digits | Username the member of staff signs in with | `USRRAPP001` |
 | `display_name` | text, up to 80 characters | Invented name shown on screens | `Morgan Hale` |
-| `roles` | list of `approval_maker`, `approval_checker`, `analyst`, `administrator` | What the member of staff may do | `["approval_maker"]` |
+| `roles` | list of `approval_maker`, `approval_checker`, `analyst`, `administrator`, `auditor` | What the member of staff may do | `["approval_maker"]` |
 | `active` | true or false | False once an administrator disables the account | `true` |
 | `created_at` | date and time with time zone (UTC) | When the account was created (UTC) | `2026-03-01T09:00:00Z` |
 | `last_sign_in_at` | date and time with time zone (UTC), or empty | Last successful sign-in (UTC) | `2026-03-14T15:05:10Z` |

@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 
 # ---------------------------------------------------------------- identifier and value formats
 CustomerId = Annotated[str, StringConstraints(pattern=r"^CUS-\d{6}$")]
@@ -144,6 +144,7 @@ class StaffRole(str, Enum):
     APPROVAL_CHECKER = "approval_checker"
     ANALYST = "analyst"
     ADMINISTRATOR = "administrator"
+    AUDITOR = "auditor"
 
 
 class AuditEventType(str, Enum):
@@ -309,7 +310,7 @@ class RiskAssessment(Entity):
 class StaffMember(Entity):
     staff_id: StaffId = Field(description="Username the member of staff signs in with")
     display_name: str = Field(min_length=2, max_length=80, description="Invented name shown on screens")
-    roles: list[StaffRole] = Field(max_length=4, description="What the member of staff may do")
+    roles: list[StaffRole] = Field(max_length=len(StaffRole), description="What the member of staff may do")
     active: bool = Field(description="False once an administrator disables the account")
     created_at: AwareDatetime = Field(description="When the account was created (UTC)")
     last_sign_in_at: AwareDatetime | None = Field(default=None, description="Last successful sign-in (UTC)")

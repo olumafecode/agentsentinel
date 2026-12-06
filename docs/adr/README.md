@@ -26,6 +26,7 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-020](ADR-020-approval-service.md) | The approval service: staff accounts, the two-step decision, lapsing, and how the gateway collects outcomes | Accepted |
 | [ADR-021](ADR-021-settling-held-actions.md) | Settling held actions: the check before payment, and never paying twice | Accepted |
 | [ADR-022](ADR-022-dashboard-approval-screens.md) | The dashboard: server-rendered pages, the sign-in cookie, and reading the audit trail | Accepted |
+| [ADR-023](ADR-023-auditor-role.md) | The auditor role: every record in full, without an administrator's rights | Accepted |
 
 ## When to write a new ADR
 

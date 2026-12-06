@@ -90,7 +90,7 @@ def test_the_generator_adds_only_the_missing_settings_to_an_existing_file(
     output.write_text(kept + "\n", encoding="utf-8")
 
     assert make_env.main(["--output", str(output), "--update"]) == 0
-    assert "Added 7 setting(s)" in capsys.readouterr().out
+    assert "Added 8 setting(s)" in capsys.readouterr().out
     updated = output.read_text(encoding="utf-8")
     written = dict(
         line.split("=", 1) for line in updated.splitlines() if re.match(r"^[A-Z]", line)

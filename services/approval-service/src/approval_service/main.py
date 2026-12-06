@@ -8,7 +8,9 @@ Two kinds of caller use it:
 - Members of staff, with the token they get by signing in (POST /v1/staff/sign-in)
   in ``Authorization: Bearer``. What each may do depends on their roles: approval
   makers review held refunds, approval checkers decide, analysts watch and download
-  reports, and administrators manage staff and the lapse time and see every detail.
+  reports, administrators manage staff and the lapse time and see every detail, and
+  auditors see every detail, the staff list and the change log and set the lapse
+  time, but decide nothing and change no one's account (ADR-023).
 
 Every refusal has the same form as the other services' errors, and a body larger
 than 64 KB is refused before it is read.
@@ -329,6 +331,7 @@ def create_app(
 
     @app.get("/v1/staff", tags=["administration"], response_model=list[StaffMember])
     def staff_list(member: Staff) -> list[StaffMember]:
+        """Every member of staff, for administrators and auditors."""
         return accounts.members(member)
 
     @app.post(
@@ -358,8 +361,8 @@ def create_app(
 
     @app.put("/v1/settings", tags=["administration"], response_model=ApprovalSettings)
     def settings_change(setting: LapseSetting, member: Staff) -> ApprovalSettings:
-        """Set the lapse time, from 1 to 1440 minutes. It applies to actions held
-        from now on (RAP-4.4)."""
+        """Set the lapse time, from 1 to 1440 minutes, as an administrator or an
+        auditor. It applies to actions held from now on (RAP-4.4)."""
         return desk.set_lapse(member, setting)
 
     @app.get(
@@ -368,7 +371,8 @@ def create_app(
     def admin_changes(
         member: Staff, limit: Annotated[int, Query(ge=1, le=1000)] = 200
     ) -> list[AdminChange]:
-        """Administrators' changes, newest first."""
+        """Every change to staff and to the lapse time, newest first, for
+        administrators and auditors."""
         return accounts.changes(member, limit)
 
     return app

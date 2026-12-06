@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from approval_service.access import LAPSE_ROLES
 from demo_bank_api.tools import TOOLS
 from sentinel_contracts import ReasonCode, StaffRole, TaskType
 from sentinel_contracts.approvals import (
@@ -246,6 +247,14 @@ def test_the_lapse_time_matches_the_approval_service():
 
     assert f"not approved within {hours} hours of being held" in ALL_SECTIONS["RAP-4.4"]
     assert f"down to {shortest}" in ALL_SECTIONS["RAP-4.4"]
+
+
+def test_the_policy_names_who_may_shorten_the_lapse_time():
+    assert set(LAPSE_ROLES) == {StaffRole.ADMINISTRATOR, StaffRole.AUDITOR}
+    assert (
+        "an administrator or an auditor may set a shorter time"
+        in ALL_SECTIONS["RAP-4.4"]
+    )
 
 
 def test_the_approval_roles_are_the_ones_staff_are_given():

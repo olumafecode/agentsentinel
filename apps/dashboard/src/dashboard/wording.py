@@ -15,6 +15,7 @@ ROLE = {
     "approval_checker": "Approval checker",
     "analyst": "Analyst",
     "administrator": "Administrator",
+    "auditor": "Auditor",
 }
 KIND = {"refund": "Refund", "other": "Other action"}
 OUTCOME = {

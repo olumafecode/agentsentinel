@@ -24,7 +24,7 @@ from sentinel_audit.completeness import check_completeness
 from sentinel_audit.store import AuditStore
 from sentinel_contracts import TOKEN_HEADER
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 
 
 def held_refund(stack):

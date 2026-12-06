@@ -2,7 +2,7 @@
 {% block title %}Reports{% endblock %}
 {% block content %}
 <h1>Reports</h1>
-<p>Download every held action that matches, oldest first, as a CSV file a spreadsheet can open. Each row has every step and its time in UTC.{% if not visit.admin %} Account and transaction numbers show their last four digits.{% endif %}</p>
+<p>Download every held action that matches, oldest first, as a CSV file a spreadsheet can open. Each row has every step and its time in UTC.{% if not visit.full_numbers %} Account and transaction numbers show their last four digits.{% endif %}</p>
 <form method="get" action="/reports/approvals.csv" class="stack">
   <fieldset>
     <legend>Status (leave all unticked for every status)</legend>

@@ -4,8 +4,8 @@
 <h1>Lapse time</h1>
 <p>A held action that nobody settles within this time lapses and is not carried out; the customer has to ask again (RAP-4.4).</p>
 <p class="big">{{ lapse.lapse_minutes }} minute{% if lapse.lapse_minutes != 1 %}s{% endif %}</p>
-<p class="hint">{% if lapse.updated_by %}Set by {{ lapse.updated_by }} on {{ when(lapse.updated_at) }}.{% else %}The service's default; no administrator has changed it.{% endif %}</p>
-{% if visit.admin %}
+<p class="hint">{% if lapse.updated_by %}Set by {{ lapse.updated_by }} on {{ when(lapse.updated_at) }}.{% else %}The service's default; nobody has changed it.{% endif %}</p>
+{% if visit.sets_lapse %}
 <form method="post" action="/settings" class="stack narrow">
   <input type="hidden" name="form_token" value="{{ visit.form_token }}">
   <label for="lapse_minutes">New lapse time in minutes, from 1 to 1440 (24 hours)</label>

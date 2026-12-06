@@ -42,8 +42,8 @@ REFUND_TOOL = "issue_refund"
 
 MIN_LAPSE_MINUTES = 1
 MAX_LAPSE_MINUTES = 24 * 60
-"""A held action lapses within 24 hours (RAP-4.4); an administrator may set a
-shorter time for testing and demonstrations, down to one minute."""
+"""A held action lapses within 24 hours (RAP-4.4); an administrator or an auditor may
+set a shorter time for testing and demonstrations, down to one minute."""
 DEFAULT_LAPSE_MINUTES = MAX_LAPSE_MINUTES
 
 MIN_PASSWORD_LENGTH = 12
@@ -76,6 +76,13 @@ class StaffRole(StrEnum):
     """Sees every request and its status, and downloads reports; decides nothing."""
     ADMINISTRATOR = "administrator"
     """Creates staff, sets their roles and the lapse time, and sees every detail."""
+    AUDITOR = "auditor"
+    """Sees every request, report, member of staff and change in full, and sets the
+    lapse time; decides nothing and changes no one's account (US-35, ADR-023)."""
+
+
+MAX_ROLES = len(StaffRole)
+"""One person may hold every role at once, each listed once."""
 
 
 class ApprovalKind(StrEnum):
@@ -130,7 +137,7 @@ class StaffMember(Contract):
     staff_id: StaffId = Field(description="Username the member of staff signs in with")
     display_name: DisplayName = Field(description="Invented name shown on screens")
     roles: list[StaffRole] = Field(
-        max_length=4, description="What the member of staff may do"
+        max_length=MAX_ROLES, description="What the member of staff may do"
     )
     active: bool = Field(description="False once an administrator disables the account")
     created_at: AwareDatetime = Field(description="When the account was created (UTC)")
@@ -277,8 +284,9 @@ class ApprovalTicket(Contract):
 
 
 class HeldCall(Contract):
-    """The held call as staff see it. Only an administrator sees the account and
-    transaction numbers in full; everyone else sees their last four digits."""
+    """The held call as staff see it. Only administrators and auditors see the
+    account and transaction numbers in full; everyone else sees their last four
+    digits."""
 
     tool_name: ToolName
     task_type: TaskType
@@ -362,7 +370,7 @@ class SignedIn(Contract):
 class NewStaffMember(Contract):
     staff_id: StaffId
     display_name: DisplayName
-    roles: list[StaffRole] = Field(min_length=1, max_length=4)
+    roles: list[StaffRole] = Field(min_length=1, max_length=MAX_ROLES)
     password: Password
 
     @model_validator(mode="after")
@@ -375,7 +383,7 @@ class NewStaffMember(Contract):
 class StaffChange(Contract):
     """An administrator's change to another member of staff."""
 
-    roles: list[StaffRole] | None = Field(default=None, max_length=4)
+    roles: list[StaffRole] | None = Field(default=None, max_length=MAX_ROLES)
     active: bool | None = None
 
     @model_validator(mode="after")
@@ -406,8 +414,8 @@ class AdminAction(StrEnum):
 
 
 class AdminChange(Contract):
-    """One change an administrator made, kept by the approval service and never
-    altered."""
+    """One change to staff or to the lapse time, made by an administrator, or by an
+    auditor for the lapse time; kept by the approval service and never altered."""
 
     changed_at: AwareDatetime
     changed_by: StaffId

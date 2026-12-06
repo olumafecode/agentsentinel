@@ -7,9 +7,13 @@ change or a disabled account takes effect on the next click.
 
 - Approvals: the queue, and each request with everything an approver needs to
   decide (RAP-4.2), with the maker's and the checker's forms.
-- Reports: the CSV download, for analysts and administrators.
-- Lapse time: for everyone to read and administrators to change.
-- Staff, change log and audit trail: for administrators only.
+- Reports: the CSV download, for analysts, administrators and auditors.
+- Lapse time: for everyone to read, and administrators and auditors to change.
+- Staff, change log and audit trail: administrators manage staff; auditors read all
+  three and change nobody (US-35, ADR-023).
+
+The roles each page needs mirror the approval service's, which decides in the end:
+a page shown to the wrong role would still be refused there.
 
 Run with:  uvicorn dashboard.main:create_app --factory --port 8005
 """
@@ -57,6 +61,12 @@ from dashboard.staff_api import ApiError, ApiUnavailable, StaffApi
 from sentinel_contracts import ApprovalDetail, StaffMember
 
 ROLES = tuple(wording.ROLE)
+REPORT_ROLES = ("analyst", "administrator", "auditor")
+RECORD_ROLES = ("administrator", "auditor")
+"""May open the staff list, the change log and the audit trail."""
+LAPSE_ROLES = ("administrator", "auditor")
+FULL_NUMBER_ROLES = ("administrator", "auditor")
+"""See account, transaction and dispute numbers in full."""
 OPEN = ("pending_review", "pending_approval")
 SETTLED = ("approved", "rejected", "expired")
 VIEWS = {
@@ -131,7 +141,24 @@ class Visit:
 
     @property
     def admin(self) -> bool:
+        """May create staff, change their roles and disable or enable them."""
         return self.has("administrator")
+
+    @property
+    def reports(self) -> bool:
+        return self.has(*REPORT_ROLES)
+
+    @property
+    def records(self) -> bool:
+        return self.has(*RECORD_ROLES)
+
+    @property
+    def sets_lapse(self) -> bool:
+        return self.has(*LAPSE_ROLES)
+
+    @property
+    def full_numbers(self) -> bool:
+        return self.has(*FULL_NUMBER_ROLES)
 
 
 def create_app(
@@ -510,13 +537,13 @@ def create_app(
     @app.get("/reports", response_class=HTMLResponse)
     def reports(request: Request) -> Response:
         current = visit(request)
-        require(current, "analyst", "administrator")
+        require(current, *REPORT_ROLES)
         return page(request, "reports.html", current, entered=_report_form({}))
 
     @app.get("/reports/approvals.csv")
     def report(request: Request) -> Response:
         current = visit(request)
-        require(current, "analyst", "administrator")
+        require(current, *REPORT_ROLES)
         query = request.query_params
         entered = _report_form(
             {"status": query.getlist("status")}
@@ -566,7 +593,7 @@ def create_app(
     @app.post("/settings", response_class=HTMLResponse)
     async def settings_change(request: Request) -> Response:
         current = visit(request)
-        require(current, "administrator")
+        require(current, *LAPSE_ROLES)
         form = await checked_form(request, current)
         minutes = first(form, "lapse_minutes")
         try:
@@ -592,7 +619,7 @@ def create_app(
     @app.get("/admin/staff", response_class=HTMLResponse)
     def staff_page(request: Request, done: str = "") -> Response:
         current = visit(request)
-        require(current, "administrator")
+        require(current, *RECORD_ROLES)
         return _staff_page(request, current, notice=NOTICES.get(done))
 
     def _staff_page(
@@ -671,7 +698,7 @@ def create_app(
     @app.get("/admin/changes", response_class=HTMLResponse)
     def changes_page(request: Request) -> Response:
         current = visit(request)
-        require(current, "administrator")
+        require(current, *RECORD_ROLES)
         return page(
             request, "changes.html", current, changes=api.admin_changes(current.token)
         )
@@ -684,7 +711,7 @@ def create_app(
         before: int | None = None,
     ) -> Response:
         current = visit(request)
-        require(current, "administrator")
+        require(current, *RECORD_ROLES)
         context: dict[str, Any] = {
             "correlation_id": correlation_id.strip().lower(),
             "event_type": event_type if event_type in EVENT_TYPES else "",

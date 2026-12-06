@@ -1,7 +1,7 @@
 """Partly hides account, transaction and dispute numbers.
 
-Only an administrator sees them in full. Every other member of staff sees the last
-four digits, enough to compare with what the customer said, for example
+Only administrators and auditors see them in full. Every other member of staff sees
+the last four digits, enough to compare with what the customer said, for example
 ``ACC-****4321``. The numbers are found wherever they appear in a value, including
 inside free text such as a refund reason.
 """

@@ -11,7 +11,7 @@ from approval_service.staff import SEED_STAFF
 from approval_service.store import MemoryStore
 from sentinel_contracts import ApprovalStatus
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 
 
 def error(response):
@@ -125,9 +125,11 @@ def test_nobody_takes_both_steps_on_one_refund(make_api, make_action, clock):
         (CHECKER, "review"),
         (ANALYST, "review"),
         (ADMIN, "review"),
+        (AUDITOR, "review"),
         (MAKER, "decide"),
         (ANALYST, "decide"),
         (ADMIN, "decide"),
+        (AUDITOR, "decide"),
     ],
 )
 def test_each_step_needs_its_own_role(api, make_action, who, step):
@@ -172,7 +174,9 @@ def test_a_step_on_an_unknown_request_is_not_found(api):
     assert error(api.get("/v1/approvals/APR-999999", ANALYST)) == (404, "not_found")
 
 
-def test_staff_other_than_administrators_see_numbers_in_part(api, make_action):
+def test_staff_other_than_administrators_and_auditors_see_numbers_in_part(
+    api, make_action
+):
     approval_id = api.held(
         make_action(reason="Refund to ACC-00001234 needs a person's approval.")
     )
@@ -189,13 +193,14 @@ def test_staff_other_than_administrators_see_numbers_in_part(api, make_action):
             detail["approval"]["reason"]
             == "Refund to ACC-****1234 needs a person's approval."
         )
-    full = api.get(f"/v1/approvals/{approval_id}", ADMIN).json()
-    assert not full["masked"]
-    assert full["call"]["arguments"]["account_id"] == "ACC-00001234"
-    assert (
-        full["approval"]["reason"]
-        == "Refund to ACC-00001234 needs a person's approval."
-    )
+    for who in (ADMIN, AUDITOR):
+        full = api.get(f"/v1/approvals/{approval_id}", who).json()
+        assert not full["masked"]
+        assert full["call"]["arguments"]["account_id"] == "ACC-00001234"
+        assert (
+            full["approval"]["reason"]
+            == "Refund to ACC-00001234 needs a person's approval."
+        )
 
 
 def test_a_request_shows_what_the_approver_needs_to_decide(api, make_action, clock):
@@ -266,7 +271,7 @@ def test_anyone_with_a_role_may_look_but_a_member_without_one_may_not(api, make_
     )
     api.client.patch("/v1/staff/USRNEW001", json={"roles": []}, headers=api.auth(ADMIN))
 
-    for who in (MAKER, CHECKER, ANALYST, ADMIN):
+    for who in (MAKER, CHECKER, ANALYST, ADMIN, AUDITOR):
         assert api.get("/v1/approvals", who).status_code == 200
     token = api.sign_in("USRNEW001", "a-new-password-01").json()["token"]
     response = api.client.get(
@@ -280,7 +285,7 @@ def report_rows(response):
     return list(csv.DictReader(io.StringIO(response.text)))
 
 
-def test_analysts_and_administrators_download_every_request_with_its_times(
+def test_analysts_administrators_and_auditors_download_every_request_with_its_times(
     api, make_action, clock
 ):
     first = api.held(make_action())
@@ -307,8 +312,9 @@ def test_analysts_and_administrators_download_every_request_with_its_times(
     assert rows[0]["checker_id"] == CHECKER
     assert rows[1]["pending_with"] == CHECKER
     assert rows[1]["account_id"] == ""
-    full = report_rows(api.get("/v1/reports/approvals.csv", ADMIN))
-    assert full[0]["account_id"] == "ACC-00001234"
+    for who in (ADMIN, AUDITOR):
+        full = report_rows(api.get("/v1/reports/approvals.csv", who))
+        assert full[0]["account_id"] == "ACC-00001234"
 
 
 def test_the_report_can_be_narrowed_to_days_status_and_kind(api, make_action, clock):

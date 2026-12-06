@@ -5,7 +5,7 @@
 <p><a href="/approvals">Back to the approvals</a></p>
 <h1>{{ held.approval_id }}: {{ word(TOOL, held.tool_name) | lower }} for {{ held.customer_id }}</h1>
 <p class="status status-{{ held.status.value }}"><strong>{{ word(STATUS, held.status) }}</strong>{% if detail.pending_with %}: {{ detail.pending_with | join(", ") }}{% endif %}{% if held.status.open %}. It lapses at {{ when(held.expires_at) }}{% endif %}.</p>
-{% if detail.masked %}<p class="hint">Account, transaction and dispute numbers show their last four digits; only an administrator sees them in full.</p>{% endif %}
+{% if detail.masked %}<p class="hint">Account, transaction and dispute numbers show their last four digits; only administrators and auditors see them in full.</p>{% endif %}
 
 <section aria-labelledby="request">
   <h2 id="request">What was asked</h2>

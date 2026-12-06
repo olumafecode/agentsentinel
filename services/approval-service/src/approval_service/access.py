@@ -1,5 +1,5 @@
-"""Which roles may do what. Roles are read from the store on every call, so a change
-an administrator makes takes effect at once."""
+"""Which roles may do what (ADR-020, ADR-023). Roles are read from the store on every
+call, so a change an administrator makes takes effect at once."""
 
 from collections.abc import Sequence
 
@@ -11,11 +11,20 @@ ROLE_NAMES = {
     StaffRole.APPROVAL_CHECKER: "approval checker",
     StaffRole.ANALYST: "analyst",
     StaffRole.ADMINISTRATOR: "administrator",
+    StaffRole.AUDITOR: "auditor",
 }
 EVERY_ROLE = tuple(StaffRole)
 """Anyone with a role may look at requests and the lapse time."""
-REPORT_ROLES = (StaffRole.ANALYST, StaffRole.ADMINISTRATOR)
+REPORT_ROLES = (StaffRole.ANALYST, StaffRole.ADMINISTRATOR, StaffRole.AUDITOR)
+RECORD_ROLES = (StaffRole.ADMINISTRATOR, StaffRole.AUDITOR)
+"""May read the staff list and the change log."""
+FULL_NUMBER_ROLES = (StaffRole.ADMINISTRATOR, StaffRole.AUDITOR)
+"""See account, transaction and dispute numbers in full; everyone else sees the last
+four digits."""
+LAPSE_ROLES = (StaffRole.ADMINISTRATOR, StaffRole.AUDITOR)
+"""May change the lapse time (RAP-4.4)."""
 ADMIN_ROLES = (StaffRole.ADMINISTRATOR,)
+"""May create staff, change their roles and disable or enable them."""
 
 
 def require(member: StaffMember, roles: Sequence[StaffRole]) -> None:

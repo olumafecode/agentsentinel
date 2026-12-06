@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Document ID | RAP |
-| Version | 1.2 |
+| Version | 1.3 |
 | Owner | Head of Customer Operations, Veridane |
-| Effective from | 2 December 2026 |
+| Effective from | 7 December 2026 |
 | Next review | 1 December 2027 |
 
 Veridane is a fictional bank. This policy was written for the AgentSentinel project and describes no real bank.
@@ -68,7 +68,7 @@ An approved refund is paid once, under the same correlation ID as the original r
 
 ### RAP-4.4 When a held refund lapses
 
-A held refund that is not approved within 24 hours of being held lapses and is not paid, and the customer has to ask again. For testing and demonstrations an administrator may set a shorter time, down to one minute. A new time applies to refunds held after it is set.
+A held refund that is not approved within 24 hours of being held lapses and is not paid, and the customer has to ask again. For testing and demonstrations an administrator or an auditor may set a shorter time, down to one minute. A new time applies to refunds held after it is set.
 
 ## 5. Where refund details may come from
 
