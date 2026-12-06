@@ -14,7 +14,7 @@ import pytest
 
 from approval_service.staff import SEED_STAFF
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 FIELDS = {"input", "select", "textarea"}
 VOID = {"input", "meta", "link", "br", "img", "hr"}
 
@@ -123,7 +123,7 @@ def every_page(desk, audit, signed_in, browser):
         ("anyone", browser, "/sign-in?ended=1"),
         ("anyone", browser, "/nowhere"),
     ]
-    for staff_id in (MAKER, CHECKER, ANALYST, ADMIN):
+    for staff_id in (MAKER, CHECKER, ANALYST, ADMIN, AUDITOR):
         member = signed_in(staff_id)
         paths = [
             "/approvals",
@@ -153,7 +153,7 @@ def test_every_page_is_well_structured(every_page):
         except AssertionError as exc:
             raise AssertionError(f"{path} as {who}: {exc}") from exc
         checked += 1
-    assert checked == 51
+    assert checked == 63
 
 
 def test_a_page_with_a_refused_form_is_well_structured(desk, signed_in):

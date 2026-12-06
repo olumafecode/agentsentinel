@@ -19,7 +19,7 @@ from sentinel_contracts import (
     StaffRole,
 )
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 
 
 def add(store, action, clock, minutes=60):
@@ -187,7 +187,7 @@ def test_staff_are_added_once_and_listed_by_staff_id(store, clock):
     assert not store.add_staff(record, change(clock))
 
     assert [member.staff_id for member in store.list_staff()] == sorted(
-        [MAKER, CHECKER, ANALYST, ADMIN, "USRRAPP003"]
+        [MAKER, CHECKER, ANALYST, ADMIN, AUDITOR, "USRRAPP003"]
     )
     assert store.get_staff("USRRAPP003").member == new
     assert store.get_staff("USRNOONE001") is None

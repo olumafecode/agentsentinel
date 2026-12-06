@@ -1,11 +1,11 @@
-"""Only created staff sign in; administrators manage staff and the lapse time, and
-every change they make is logged."""
+"""Only created staff sign in; administrators manage staff and the lapse time, auditors
+read the staff list and the log and set the lapse time, and every change is logged."""
 
 import pytest
 
 from approval_service.staff import SEED_STAFF
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 
 
 def error(response):
@@ -142,7 +142,7 @@ def test_an_administrator_creates_staff_who_can_then_sign_in(api, clock):
     assert api.sign_in("USRRAPP003", "sam-first-password").status_code == 200
     listed = api.get("/v1/staff", ADMIN).json()
     assert [member["staff_id"] for member in listed] == sorted(
-        [MAKER, CHECKER, ANALYST, ADMIN, "USRRAPP003"]
+        [MAKER, CHECKER, ANALYST, ADMIN, AUDITOR, "USRRAPP003"]
     )
 
 
@@ -176,6 +176,42 @@ def test_only_an_administrator_manages_staff(api):
         )
         assert error(response) == (403, "role_required")
         assert error(api.get("/v1/admin-changes", who)) == (403, "role_required")
+
+
+def test_an_auditor_reads_the_staff_list_and_the_log_but_changes_no_one(api):
+    api.post("/v1/staff", ADMIN, json=new_staff())
+    api.auth(AUDITOR)
+    before = api.get("/v1/staff", ADMIN).json()
+    attempts = [
+        api.post("/v1/staff", AUDITOR, json=new_staff(staff_id="USRRAPP004")),
+        api.client.patch(
+            f"/v1/staff/{MAKER}",
+            json={"roles": ["approval_checker"]},
+            headers=api.auth(AUDITOR),
+        ),
+        api.client.patch(
+            f"/v1/staff/{MAKER}", json={"active": False}, headers=api.auth(AUDITOR)
+        ),
+        api.client.patch(
+            "/v1/staff/USRRAPP003", json={"active": True}, headers=api.auth(AUDITOR)
+        ),
+        api.client.patch(
+            f"/v1/staff/{AUDITOR}",
+            json={"roles": ["auditor", "administrator"]},
+            headers=api.auth(AUDITOR),
+        ),
+    ]
+
+    listed = api.get("/v1/staff", AUDITOR)
+    logged = api.get("/v1/admin-changes", AUDITOR)
+
+    for refused in attempts:
+        assert error(refused) == (403, "role_required")
+        assert refused.json()["error"]["message"] == "this needs the administrator role"
+    assert listed.status_code == 200
+    assert listed.json() == before
+    assert [c["action"] for c in logged.json()] == ["created_staff"]
+    assert api.get("/v1/staff/me", AUDITOR).json()["roles"] == ["auditor"]
 
 
 def test_a_role_change_takes_effect_at_once(api, make_action):
@@ -273,7 +309,7 @@ def test_every_administrators_change_is_logged_newest_first(api, clock):
     assert len(api.get("/v1/admin-changes", ADMIN, params={"limit": 1}).json()) == 1
 
 
-def test_the_lapse_time_starts_from_the_setting_and_only_an_administrator_changes_it(
+def test_the_lapse_time_starts_from_the_setting_and_an_administrator_changes_it(
     api, clock
 ):
     default = api.get("/v1/settings", ANALYST).json()
@@ -293,6 +329,27 @@ def test_the_lapse_time_starts_from_the_setting_and_only_an_administrator_change
         "updated_at": "2027-01-15T09:01:00Z",
     }
     assert api.get("/v1/settings", MAKER).json()["lapse_minutes"] == 5
+
+
+def test_an_auditor_sets_the_lapse_time_and_the_log_names_them(api, clock, make_action):
+    clock.advance(minutes=5)
+    changed = api.client.put(
+        "/v1/settings", json={"lapse_minutes": 15}, headers=api.auth(AUDITOR)
+    )
+    approval_id = api.held(make_action(held_at=clock()))
+
+    held = api.get(f"/v1/approvals/{approval_id}", MAKER).json()["approval"]
+    logged = api.get("/v1/admin-changes", ADMIN).json()
+
+    assert changed.json() == {
+        "lapse_minutes": 15,
+        "updated_by": AUDITOR,
+        "updated_at": "2027-01-15T09:05:00Z",
+    }
+    assert held["expires_at"] == "2027-01-15T09:20:00Z"
+    assert [(c["action"], c["changed_by"], c["detail"]) for c in logged] == [
+        ("set_lapse", AUDITOR, "Changed the lapse time from 60 to 15 minutes.")
+    ]
 
 
 @pytest.mark.parametrize("minutes", [0, 1441, "an hour"])

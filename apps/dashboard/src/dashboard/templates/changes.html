@@ -2,7 +2,7 @@
 {% block title %}Change log{% endblock %}
 {% block content %}
 <h1>Change log</h1>
-<p>Every change an administrator made to staff and to the lapse time, newest first. Nobody can edit or remove an entry.</p>
+<p>Every change made to staff and to the lapse time, newest first, with who made it. Only administrators change staff; administrators and auditors may change the lapse time. Nobody can edit or remove an entry.</p>
 {% if changes %}
 <table>
   <caption>{{ changes | length }} change{% if changes | length != 1 %}s{% endif %}</caption>
@@ -14,6 +14,6 @@
   </tbody>
 </table>
 {% else %}
-<p class="empty">No administrator has changed anything yet.</p>
+<p class="empty">Nobody has changed anything yet.</p>
 {% endif %}
 {% endblock %}

@@ -1,4 +1,4 @@
-"""The dashboard's pages, against the real approval service (US-03 #183)."""
+"""The dashboard's pages, against the real approval service (US-03 #183, US-35)."""
 
 import uuid
 from datetime import timedelta
@@ -12,7 +12,7 @@ from dashboard.main import create_app
 from dashboard.security import HEADERS, SESSION_COOKIE, SIGN_IN_COOKIE
 from dashboard.staff_api import ApiError, StaffApi
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 
 
 def explanation(correlation_id, reason, evidence_ids=("RAP-3.3", "RAP-4.1")):
@@ -185,18 +185,21 @@ class TestQueue:
 
 
 class TestRequestPage:
-    def test_numbers_are_masked_for_everyone_but_administrators(self, desk, signed_in):
+    def test_numbers_are_masked_for_everyone_but_administrators_and_auditors(
+        self, desk, signed_in
+    ):
         approval_id, _ = desk.hold()
         maker = signed_in(MAKER).get(f"/approvals/{approval_id}")
         assert maker.status_code == 200
         assert "ACC-****0123" in maker.text
         assert "TXN-******4567" in maker.text
         assert "ACC-00000123" not in maker.text
-        assert "only an administrator sees them in full" in maker.text
-        admin = signed_in(ADMIN).get(f"/approvals/{approval_id}")
-        assert "ACC-00000123" in admin.text
-        assert "TXN-0000004567" in admin.text
-        assert "only an administrator sees them in full" not in admin.text
+        assert "only administrators and auditors see them in full" in maker.text
+        for who in (ADMIN, AUDITOR):
+            full = signed_in(who).get(f"/approvals/{approval_id}")
+            assert "ACC-00000123" in full.text
+            assert "TXN-0000004567" in full.text
+            assert "see them in full" not in full.text
 
     def test_the_page_says_what_was_asked_and_why_it_was_held(self, desk, signed_in):
         approval_id, _ = desk.hold()
@@ -478,9 +481,14 @@ class TestReports:
         none = analyst.get("/reports/approvals.csv?status=approved")
         assert first not in none.text
 
-    def test_administrators_see_the_numbers_in_full(self, desk, signed_in):
+    @pytest.mark.parametrize("staff_id", [ADMIN, AUDITOR])
+    def test_administrators_and_auditors_see_the_numbers_in_full(
+        self, desk, signed_in, staff_id
+    ):
         desk.hold()
-        response = signed_in(ADMIN).get("/reports/approvals.csv")
+        browser = signed_in(staff_id)
+        assert "last four digits" not in browser.get("/reports").text
+        response = browser.get("/reports/approvals.csv")
         assert "ACC-00000123" in response.text
 
     def test_bad_days_are_explained_and_the_form_kept(self, signed_in):
@@ -646,10 +654,7 @@ class TestStaff:
 
     def test_the_change_log_lists_every_change(self, signed_in):
         admin = signed_in(ADMIN)
-        assert (
-            "No administrator has changed anything yet."
-            in admin.get("/admin/changes").text
-        )
+        assert "Nobody has changed anything yet." in admin.get("/admin/changes").text
         admin.submit("/settings", "/settings", {"lapse_minutes": "30"})
         admin.submit("/admin/staff", f"/admin/staff/{MAKER}", {"change": "disable"})
         page = admin.get("/admin/changes")
@@ -676,6 +681,109 @@ class TestStaff:
             },
         )
         assert response.status_code == 403
+
+
+class TestAuditor:
+    """US-35: the auditor reads every record in full and sets the lapse time, but
+    decides nothing and changes no one's account."""
+
+    def test_the_menu_has_every_page_and_no_queue_of_their_own(self, desk, signed_in):
+        approval_id, _ = desk.hold()
+        page = signed_in(AUDITOR).get("/approvals")
+        for path in (
+            "/reports",
+            "/settings",
+            "/admin/staff",
+            "/admin/changes",
+            "/admin/audit",
+        ):
+            assert f'href="{path}"' in page.text
+        assert 'aria-current="page">Open</a>' in page.text
+        assert "view=mine" not in page.text
+        assert approval_id in page.text
+        assert "auditor</p>" in page.text
+
+    def test_every_record_page_opens(self, audit, signed_in):
+        correlation_id = str(uuid.uuid4())
+        audit.add(1, correlation_id, "action_received", {"request": {"tool": "x"}})
+        auditor = signed_in(AUDITOR)
+        for path in (
+            "/reports",
+            "/admin/staff",
+            "/admin/changes",
+            "/admin/audit",
+            f"/admin/audit?correlation_id={correlation_id}",
+        ):
+            assert auditor.get(path).status_code == 200, path
+        assert "EVT-000001" in auditor.get("/admin/audit").text
+
+    def test_the_staff_list_is_read_only(self, signed_in):
+        page = signed_in(AUDITOR).get("/admin/staff")
+        assert page.status_code == 200
+        assert "5 members of staff</caption>" in page.text
+        assert "Only an administrator can make these changes." in page.text
+        assert "Skyler Grant" in page.text
+        assert "<form" not in page.text.split("</header>", 1)[1]
+        assert "Add a member of staff" not in page.text
+
+    def test_changes_to_staff_are_refused_and_nothing_changes(self, signed_in):
+        auditor = signed_in(AUDITOR)
+        admin = signed_in(ADMIN)
+        before = admin.get("/admin/staff").text
+        page = auditor.get("/admin/staff")
+        token = auditor.token_in(page.text)
+        attempts = [
+            (
+                "/admin/staff",
+                {
+                    "staff_id": "USRRAV009",
+                    "display_name": "Nobody",
+                    "roles": ["administrator"],
+                    "password": "first-password-1",
+                },
+            ),
+            (f"/admin/staff/{MAKER}", {"change": "roles", "roles": ["analyst"]}),
+            (f"/admin/staff/{MAKER}", {"change": "disable"}),
+            (
+                f"/admin/staff/{AUDITOR}",
+                {"change": "roles", "roles": ["administrator"]},
+            ),
+        ]
+        for path, data in attempts:
+            response = auditor.client.post(path, data=data | {"form_token": token})
+            assert response.status_code == 403, path
+            assert "<h1>Not for your role</h1>" in response.text
+        assert admin.get("/admin/staff").text == before
+        assert "Nobody has changed anything yet." in admin.get("/admin/changes").text
+
+    def test_held_actions_cannot_be_decided(self, desk, signed_in):
+        refund, _ = desk.hold()
+        other, _ = desk.hold("update_address", ("HIGH_RISK",))
+        auditor = signed_in(AUDITOR)
+        for approval_id, step, decision, status in (
+            (refund, "review", "proceed", "Waiting for an approval maker"),
+            (other, "decision", "approve", "Waiting for an approval checker"),
+        ):
+            page = f"/approvals/{approval_id}"
+            assert f'action="{page}/' not in auditor.get(page).text
+            response = auditor.submit(
+                page, f"{page}/{step}", {"decision": decision, "comment": "Looks fine."}
+            )
+            assert response.status_code == 403
+            assert 'role="alert"' in response.text
+            assert status in auditor.get(page).text
+
+    def test_the_auditor_changes_the_lapse_time_and_the_log_names_them(self, signed_in):
+        auditor = signed_in(AUDITOR)
+        response = auditor.submit("/settings", "/settings", {"lapse_minutes": "15"})
+        assert response.headers["location"] == "/settings?done=lapse"
+        saved = auditor.get(response.headers["location"])
+        assert '<p class="big">15 minutes</p>' in saved.text
+        assert "Set by USRAUDIT001 on" in saved.text
+        assert '<p class="big">15 minutes</p>' in signed_in(MAKER).get("/settings").text
+        log = signed_in(ADMIN).get("/admin/changes").text
+        assert "<td>USRAUDIT001</td>" in log
+        assert "Changed the lapse time from 60 to 15 minutes." in log
 
 
 class TestAuditTrail:

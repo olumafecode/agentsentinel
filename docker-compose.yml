@@ -156,7 +156,7 @@ services:
     restart: unless-stopped
 
   # One-shot: creates the approvals schema and the approval service's database role,
-  # then the four seeded members of staff with their first passwords from .env. Safe to
+  # then the five seeded members of staff with their first passwords from .env. Safe to
   # run again: staff who already exist are left as they are.
   approval-setup:
     <<: *hardened
@@ -173,6 +173,7 @@ services:
       STAFF_PASSWORD_USRRAPP002: ${STAFF_PASSWORD_USRRAPP002:?Set STAFF_PASSWORD_USRRAPP002 in .env}
       STAFF_PASSWORD_USRRAV001: ${STAFF_PASSWORD_USRRAV001:?Set STAFF_PASSWORD_USRRAV001 in .env}
       STAFF_PASSWORD_USRASA001: ${STAFF_PASSWORD_USRASA001:?Set STAFF_PASSWORD_USRASA001 in .env}
+      STAFF_PASSWORD_USRAUDIT001: ${STAFF_PASSWORD_USRAUDIT001:?Set STAFF_PASSWORD_USRAUDIT001 in .env}
     depends_on:
       postgres:
         condition: service_healthy
@@ -181,7 +182,7 @@ services:
   # Holds high-impact actions until staff approve or reject them (US-03, ADR-020). Staff
   # use it through the dashboard; the API is on http://127.0.0.1:8004/docs. Held
   # actions lapse after 60 minutes here, for demonstrations (production uses 24
-  # hours); an administrator can change it.
+  # hours); an administrator or an auditor can change it.
   approval-service:
     <<: *hardened
     image: agentsentinel/approval-service:local

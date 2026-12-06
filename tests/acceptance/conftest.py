@@ -11,7 +11,7 @@ The bank records every request it receives, so a test can prove that a blocked
 action never reached it. Audit records are kept in memory, or in a fresh PostgreSQL
 database when a test asks for ``audit_database``.
 
-Held actions go to the real approval service, kept in memory, with the four seeded
+Held actions go to the real approval service, kept in memory, with the five seeded
 members of staff. Its clock can be moved forward, so a test can let a request lapse.
 The gateway settles what staff have decided when a test calls ``stack.settle()``.
 Staff can also use the real dashboard (``stack.screens(staff_id)``), which reads the
@@ -56,7 +56,7 @@ CUSTOMER_B = "CUS-000456"
 RISK_ENGINE_URL = "http://risk-engine:8002"
 RAG_SERVICE_URL = "http://rag-service:8003"
 APPROVAL_SERVICE_URL = "http://approval-service:8004"
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 STAFF_PASSWORDS = {
     person.staff_id: f"{person.staff_id.lower()}-acceptance-pw" for person in SEED_STAFF
 }

@@ -35,8 +35,8 @@ class Settings:
     database_url: str | None = field(default=None, repr=False)
     """PostgreSQL with the approvals schema. Without it, everything is kept in memory."""
     lapse_minutes: int = DEFAULT_LAPSE_MINUTES
-    """How long a held action waits for a decision, until an administrator sets
-    another time; the time an administrator sets is kept and wins from then on."""
+    """How long a held action waits for a decision, until an administrator or an
+    auditor sets another time; the time they set is kept and wins from then on."""
     staff_passwords: Mapping[str, str] = field(default_factory=dict, repr=False)
     """First passwords of the seeded staff, by staff ID. Used only in memory, where
     the staff are created when the service starts."""

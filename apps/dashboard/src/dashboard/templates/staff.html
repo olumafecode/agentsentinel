@@ -2,7 +2,7 @@
 {% block title %}Staff{% endblock %}
 {% block content %}
 <h1>Staff</h1>
-<p>Only the people listed here can sign in. A change to someone's roles, or disabling their account, takes effect on their next click; disabling also signs them out.</p>
+<p>Only the people listed here can sign in. A change to someone's roles, or disabling their account, takes effect on their next click; disabling also signs them out.{% if not visit.admin %} Only an administrator can make these changes.{% endif %}</p>
 <table>
   <caption>{{ staff | length }} member{% if staff | length != 1 %}s{% endif %} of staff</caption>
   <thead>
@@ -15,9 +15,9 @@
       <td>{{ member.staff_id }}</td>
       <td>{{ member.display_name }}</td>
       <td>
-        {% if own %}
-        {% for role in member.roles %}{{ word(ROLE, role) }}{% if not loop.last %}, {% endif %}{% endfor %}
-        <br><span class="hint">Your own account; another administrator can change it.</span>
+        {% if own or not visit.admin %}
+        {% for role in member.roles %}{{ word(ROLE, role) }}{% if not loop.last %}, {% endif %}{% else %}No role yet{% endfor %}
+        {% if own and visit.admin %}<br><span class="hint">Your own account; another administrator can change it.</span>{% endif %}
         {% else %}
         <form method="post" action="/admin/staff/{{ member.staff_id }}" class="inline">
           <input type="hidden" name="form_token" value="{{ visit.form_token }}">
@@ -34,7 +34,7 @@
       </td>
       <td>
         {{ "Active" if member.active else "Disabled" }}
-        {% if not own %}
+        {% if visit.admin and not own %}
         <form method="post" action="/admin/staff/{{ member.staff_id }}" class="inline">
           <input type="hidden" name="form_token" value="{{ visit.form_token }}">
           <input type="hidden" name="change" value="{{ 'disable' if member.active else 'enable' }}">
@@ -48,6 +48,7 @@
   </tbody>
 </table>
 
+{% if visit.admin %}
 <h2 id="new">Add a member of staff</h2>
 <form method="post" action="/admin/staff" class="stack narrow" aria-labelledby="new">
   <input type="hidden" name="form_token" value="{{ visit.form_token }}">
@@ -66,4 +67,5 @@
   <p class="hint">Give it to them in person. They sign in with their staff ID and this password.</p>
   <button type="submit">Add them</button>
 </form>
+{% endif %}
 {% endblock %}

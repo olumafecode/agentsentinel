@@ -21,7 +21,7 @@ def env_for(database, **extra):
     }
 
 
-def test_setup_creates_the_schema_and_the_four_staff_and_is_safe_to_repeat(
+def test_setup_creates_the_schema_and_the_five_staff_and_is_safe_to_repeat(
     database, capsys
 ):
     env = env_for(database)
@@ -31,10 +31,10 @@ def test_setup_creates_the_schema_and_the_four_staff_and_is_safe_to_repeat(
     assert main(["setup"], env) == 0
     second = capsys.readouterr().out
 
-    assert "Applied 1 migration(s): 001_approvals" in first
+    assert "Applied 2 migration(s): 001_approvals, 002_auditor_role" in first
     assert (
-        "Created 4 member(s) of staff: USRRAPP001, USRRAPP002, USRRAV001, USRASA001"
-        in first
+        "Created 5 member(s) of staff: USRRAPP001, USRRAPP002, USRRAV001, USRASA001,"
+        " USRAUDIT001" in first
     )
     assert "Applied 0 migration(s)" in second
     assert "Created 0 member(s) of staff. Already there: USRRAPP001" in second
@@ -43,6 +43,7 @@ def test_setup_creates_the_schema_and_the_four_staff_and_is_safe_to_repeat(
         assert store.ready()
         assert [m.display_name for m in store.list_staff()] == [
             "Casey Brooks",
+            "Skyler Grant",
             "Morgan Hale",
             "Jordan Price",
             "Riley Chen",

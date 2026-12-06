@@ -1,15 +1,16 @@
 """Commands of the approval service (US-03). From the repository root:
 
     py -m approval_service migrate   create or update the approvals schema and the service's role
-    py -m approval_service seed      create the four seeded members of staff who do not exist yet
+    py -m approval_service seed      create the five seeded members of staff who do not exist yet
     py -m approval_service setup     migrate, then seed
 
 migrate needs APPROVAL_ADMIN_DATABASE_URL (an account that may create schemas and
 roles) and APPROVAL_DB_PASSWORD, the service role's password. seed needs
-APPROVAL_DATABASE_URL, which connects as that role, and the four first passwords,
-STAFF_PASSWORD_USRRAPP001, STAFF_PASSWORD_USRRAPP002, STAFF_PASSWORD_USRRAV001 and
-STAFF_PASSWORD_USRASA001. Both are safe to run again: migrate applies only what is
-missing, and seed leaves anyone who already exists as they are.
+APPROVAL_DATABASE_URL, which connects as that role, and the five first passwords,
+STAFF_PASSWORD_USRRAPP001, STAFF_PASSWORD_USRRAPP002, STAFF_PASSWORD_USRRAV001,
+STAFF_PASSWORD_USRASA001 and STAFF_PASSWORD_USRAUDIT001. Both are safe to run again:
+migrate applies only what is missing, and seed leaves anyone who already exists as
+they are.
 """
 
 import argparse
@@ -35,7 +36,7 @@ def main(
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (
         ("migrate", "create or update the approvals schema and the service's role"),
-        ("seed", "create the four seeded members of staff who do not exist yet"),
+        ("seed", "create the five seeded members of staff who do not exist yet"),
         ("setup", "migrate, then seed"),
     ):
         commands.add_parser(name, help=text)

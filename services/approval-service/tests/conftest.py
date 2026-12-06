@@ -36,12 +36,13 @@ SERVICE_KEY = "service-key-for-tests-only-0123456789"
 TOKEN_KEY = "staff-token-key-for-tests-only-0123456789"
 START = datetime(2027, 1, 15, 9, 0, tzinfo=UTC)
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 PASSWORDS = {
     MAKER: "maker-password-01",
     CHECKER: "checker-password-01",
     ANALYST: "analyst-password-01",
     ADMIN: "admin-password-0001",
+    AUDITOR: "auditor-password-01",
 }
 
 
@@ -125,7 +126,7 @@ def migrated(database):
 
 @pytest.fixture(params=["memory", "postgres"])
 def store(request, clock):
-    """Each store, with the four seeded members of staff."""
+    """Each store, with the five seeded members of staff."""
     if request.param == "memory":
         kept = MemoryStore()
     else:
@@ -275,7 +276,7 @@ def make_api(settings, clock):
 
 @pytest.fixture
 def seed_staff(clock):
-    """Add the four seeded members of staff, with the test passwords, to a store."""
+    """Add the five seeded members of staff, with the test passwords, to a store."""
 
     def add(store):
         return seed(store, PASSWORDS, now=clock())

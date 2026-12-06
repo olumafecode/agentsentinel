@@ -5,26 +5,26 @@ Holds high-impact actions until members of staff decide them, so a person stays 
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-03 (#180 this service; the gateway's side in #181 and #182, ADR-021; the screens in #183) |
+| Stories | US-03 (#180 this service; the gateway's side in #181 and #182, ADR-021; the screens in #183); US-35 (#190, the auditor role) |
 | Requirements | FR-10, FR-11, FR-13; NFR-01, NFR-06, NFR-08, NFR-12 |
 | Policy | RAP-4.1 to RAP-4.4, AAP-6.1 in `data/policy-documents` |
-| Decision record | [ADR-020](../../docs/adr/ADR-020-approval-service.md) |
+| Decision record | [ADR-020](../../docs/adr/ADR-020-approval-service.md); the auditor role in [ADR-023](../../docs/adr/ADR-023-auditor-role.md) |
 
 ## What is in it
 
 | Path | Contents |
 |---|---|
 | `src/approval_service/desk.py` | The rules for deciding held actions: the two steps, who may take each, lapsing, and what the gateway collects |
-| `src/approval_service/accounts.py` | Sign-in, the lockout, staff tokens on each call, and the administrator's management of staff |
+| `src/approval_service/accounts.py` | Sign-in, the lockout, staff tokens on each call, the administrator's management of staff, and the staff list and change log |
 | `src/approval_service/access.py` | Which roles may do what |
 | `src/approval_service/passwords.py` | Salted scrypt password hashes |
 | `src/approval_service/tokens.py` | Signed staff tokens (`st1`) |
-| `src/approval_service/masking.py` | Shows account, transaction and dispute numbers in part to everyone but administrators |
+| `src/approval_service/masking.py` | Shows account, transaction and dispute numbers in part to everyone but administrators and auditors |
 | `src/approval_service/reports.py` | The CSV report |
 | `src/approval_service/store.py` | What a store promises, and the in-memory store |
 | `src/approval_service/postgres.py` | The store in PostgreSQL |
-| `src/approval_service/migrate.py`, `migrations/` | Creates the `approvals` schema, its guards and the `approval_service` role |
-| `src/approval_service/staff.py` | The four seeded members of staff |
+| `src/approval_service/migrate.py`, `migrations/` | Creates the `approvals` schema, its guards and the `approval_service` role; `002_auditor_role.sql` adds the auditor role |
+| `src/approval_service/staff.py` | The five seeded members of staff |
 | `src/approval_service/main.py` | The HTTP service |
 | `src/approval_service/__main__.py` | The `migrate`, `seed` and `setup` commands |
 
@@ -37,9 +37,10 @@ The contracts (`HeldAction`, `ApprovalRequest`, `ApprovalDetail` and the rest) a
 | `USRRAPP001` | Morgan Hale | Approval maker | Review a held refund: `proceed` passes it to a checker, `decline` ends it |
 | `USRRAPP002` | Jordan Price | Approval checker | `approve` or `reject` a refund a maker passed on, or any other held action |
 | `USRRAV001` | Riley Chen | Analyst | See every request, its status and who it waits for; download reports |
-| `USRASA001` | Casey Brooks | Administrator | Everything an analyst may, with account and transaction numbers in full; create staff, change their roles, disable or enable them; set the lapse time; read the change log |
+| `USRASA001` | Casey Brooks | Administrator | Everything an analyst may, with account and transaction numbers in full; create staff, change their roles, disable or enable them; set the lapse time; read the staff list and the change log |
+| `USRAUDIT001` | Skyler Grant | Auditor | Everything an analyst may, with account and transaction numbers in full; read the staff list and the change log; set the lapse time. Creates no staff, changes no one's roles or account, and decides nothing |
 
-The names are invented. Everyone with a role can see requests and the lapse time; only an administrator sees account, transaction and dispute numbers in full, and everyone else sees their last four digits, such as `ACC-****1234`. One person may hold several roles, but nobody may take both steps on one refund. An administrator can never change their own account.
+The names are invented. Everyone with a role can see requests and the lapse time; only administrators and auditors see account, transaction and dispute numbers in full, and everyone else sees their last four digits, such as `ACC-****1234`. One person may hold several roles, but nobody may take both steps on one refund. An administrator can never change their own account. The auditor role lets a reviewer read every record without an administrator's power over staff ([ADR-023](../../docs/adr/ADR-023-auditor-role.md)); a change an auditor makes to the lapse time is logged under their staff ID like any other.
 
 Each seeded member of staff signs in with their staff ID and the value of `STAFF_PASSWORD_<staff ID>` in `.env`, which `tools/dev/make_env.py` fills with a random password. Five wrong passwords in a row lock the account for 15 minutes. A sign-in token lasts eight hours; signing out, or being disabled by an administrator, ends every token issued until then.
 
@@ -53,7 +54,7 @@ Each seeded member of staff signs in with their staff ID and the value of `STAFF
 | `rejected` | The maker declined it or the checker rejected it | The gateway stops it |
 | `expired` | Nobody settled it before its time ran out | The gateway stops it |
 
-Every step needs a written reason of 3 to 500 characters. The time a request may wait is fixed when it is held: 24 hours by default, 60 minutes in Docker Compose, and whatever an administrator sets from 1 to 1,440 minutes from then on. Requests are marked expired whenever anyone looks, so no background job is needed. Once the gateway has acted, the request records `executed` or `stopped` and the reasons.
+Every step needs a written reason of 3 to 500 characters. The time a request may wait is fixed when it is held: 24 hours by default, 60 minutes in Docker Compose, and whatever an administrator or an auditor sets from 1 to 1,440 minutes from then on. Requests are marked expired whenever anyone looks, so no background job is needed. Once the gateway has acted, the request records `executed` or `stopped` and the reasons.
 
 ## Endpoints
 
@@ -69,11 +70,12 @@ Every step needs a written reason of 3 to 500 characters. The time a request may
 | `GET /v1/approvals/{approval_id}` | Any role | One request with the held call, its reasons and risk score |
 | `POST /v1/approvals/{approval_id}/review` | Approval maker | `{"decision": "proceed" or "decline", "comment": "..."}` |
 | `POST /v1/approvals/{approval_id}/decision` | Approval checker | `{"decision": "approve" or "reject", "comment": "..."}` |
-| `GET /v1/reports/approvals.csv` | Analyst, administrator | Every matching request as CSV; filter by `status`, `kind`, `created_from` and `created_to` (UTC days, both included) |
-| `GET /v1/staff`, `POST /v1/staff`, `PATCH /v1/staff/{staff_id}` | Administrator | List, create and change staff |
+| `GET /v1/reports/approvals.csv` | Analyst, administrator, auditor | Every matching request as CSV; filter by `status`, `kind`, `created_from` and `created_to` (UTC days, both included) |
+| `GET /v1/staff` | Administrator, auditor | List staff |
+| `POST /v1/staff`, `PATCH /v1/staff/{staff_id}` | Administrator | Create and change staff |
 | `GET /v1/settings` | Any role | The lapse time |
-| `PUT /v1/settings` | Administrator | `{"lapse_minutes": 60}`; applies to actions held from then on |
-| `GET /v1/admin-changes` | Administrator | Every change an administrator made, newest first |
+| `PUT /v1/settings` | Administrator, auditor | `{"lapse_minutes": 60}`; applies to actions held from then on |
+| `GET /v1/admin-changes` | Administrator, auditor | Every change to staff and to the lapse time, newest first |
 | `GET /healthz`, `GET /readyz` | Anyone | Liveness, and readiness: the store answers and has an active administrator |
 | `GET /docs` | Anyone | Interactive API documentation |
 
@@ -105,7 +107,7 @@ Refusals have the same form as the other services' errors, `{"error": {"code": .
 
 Staff use this service through the dashboard on http://localhost:8005 (`apps/dashboard/README.md`). The steps below call the API directly, which is how the gateway and the tests use it.
 
-`docker compose up --build --wait` starts the service with the rest of the stack, after the one-shot `approval-setup` has created the schema and the four members of staff. Open http://localhost:8004/docs, and:
+`docker compose up --build --wait` starts the service with the rest of the stack, after the one-shot `approval-setup` has created the schema and the five members of staff. Open http://localhost:8004/docs, and:
 
 1. Under `POST /v1/staff/sign-in` choose "Try it out", enter `{"staff_id": "USRASA001", "password": "<STAFF_PASSWORD_USRASA001 from .env>"}` and choose "Execute".
 2. Copy the `token` from the answer, choose "Authorize" at the top of the page, paste it under StaffToken and choose "Authorize".
@@ -170,7 +172,7 @@ It needs `APPROVAL_SERVICE_KEY` and `STAFF_TOKEN_KEY` set. Without `APPROVAL_DAT
 
 ```
 py -m approval_service migrate   # create or update the approvals schema and the approval_service role
-py -m approval_service seed      # create the four seeded members of staff who do not exist yet
+py -m approval_service seed      # create the five seeded members of staff who do not exist yet
 py -m approval_service setup     # both
 ```
 

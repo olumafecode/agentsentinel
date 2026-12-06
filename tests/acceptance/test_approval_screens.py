@@ -8,7 +8,7 @@ service's, and the gateway pays the refund once both people have decided.
 
 from approval_service.staff import SEED_STAFF
 
-MAKER, CHECKER, ANALYST, ADMIN = (person.staff_id for person in SEED_STAFF)
+MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 
 
 def held_refund(stack):

@@ -1,4 +1,4 @@
-"""The four members of staff created at setup, one for each role (US-03).
+"""The five members of staff created at setup, one for each role (US-03, US-35).
 
 Their names are invented. Each one's first password comes from a setting,
 STAFF_PASSWORD_<staff ID>, which tools/dev/make_env.py fills with a random value in
@@ -34,6 +34,7 @@ SEED_STAFF = (
     SeedStaff("USRRAPP002", "Jordan Price", (StaffRole.APPROVAL_CHECKER,)),
     SeedStaff("USRRAV001", "Riley Chen", (StaffRole.ANALYST,)),
     SeedStaff("USRASA001", "Casey Brooks", (StaffRole.ADMINISTRATOR,)),
+    SeedStaff("USRAUDIT001", "Skyler Grant", (StaffRole.AUDITOR,)),
 )
 _PASSWORD = TypeAdapter(Password)
 

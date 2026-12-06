@@ -14,7 +14,13 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from approval_service.access import ADMIN_ROLES, EVERY_ROLE, REPORT_ROLES, require
+from approval_service.access import (
+    EVERY_ROLE,
+    FULL_NUMBER_ROLES,
+    LAPSE_ROLES,
+    REPORT_ROLES,
+    require,
+)
 from approval_service.errors import ServiceError
 from approval_service.masking import mask_text, mask_value
 from approval_service.reports import approvals_csv
@@ -216,8 +222,8 @@ class ApprovalDesk:
         return self._save(checker, held, updated, ApprovalStatus.PENDING_APPROVAL)
 
     def report(self, viewer: StaffMember, query: RequestQuery) -> str:
-        """Every request that matches, oldest first, as CSV (analysts and
-        administrators only)."""
+        """Every request that matches, oldest first, as CSV (analysts, administrators
+        and auditors only)."""
         require(viewer, REPORT_ROLES)
         self._now_after_expiry()
         found = self._store.find_requests(
@@ -239,19 +245,20 @@ class ApprovalDesk:
             return stored
         return ApprovalSettings(lapse_minutes=self._default_lapse)
 
-    def set_lapse(self, admin: StaffMember, setting: LapseSetting) -> ApprovalSettings:
-        """Set how long a held action waits. It applies to actions held from now on."""
-        require(admin, ADMIN_ROLES)
+    def set_lapse(self, member: StaffMember, setting: LapseSetting) -> ApprovalSettings:
+        """Set how long a held action waits, as an administrator or an auditor. It
+        applies to actions held from now on, and the change log records who set it."""
+        require(member, LAPSE_ROLES)
         now = self._clock()
         before = self.settings().lapse_minutes
         settings = ApprovalSettings(
             lapse_minutes=setting.lapse_minutes,
-            updated_by=admin.staff_id,
+            updated_by=member.staff_id,
             updated_at=now,
         )
         change = AdminChange(
             changed_at=now,
-            changed_by=admin.staff_id,
+            changed_by=member.staff_id,
             action=AdminAction.SET_LAPSE,
             subject="lapse_minutes",
             detail=(
@@ -321,7 +328,7 @@ def pending(
 def _detail(
     viewer: StaffMember, held: Held, staff: Sequence[StaffMember]
 ) -> ApprovalDetail:
-    masked = StaffRole.ADMINISTRATOR not in viewer.roles
+    masked = not any(role in viewer.roles for role in FULL_NUMBER_ROLES)
     approval = held.approval
     request = held.action.request
     arguments: dict[str, Any] = dict(request.arguments)
