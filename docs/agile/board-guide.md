@@ -85,7 +85,7 @@ Items added by either auto-add workflow arrive with no Status and no Sprint. Tri
 2. Create a branch from the task (issue page, **Development**, **Create a branch**) or by hand: `feature/US-18-4-signed-token`.
 3. Commit with the story ID in the message: `feat(gateway): sign execution tokens (US-18.4)`.
 4. Open a pull request. In the description write `Closes #<task number>` and `Part of #<story number>`, and fill in the template. The task moves to In review by itself.
-5. CI must pass and a Code Owner must approve. Merge. The task closes and moves to Done.
+5. CI must pass. If the pull request changes a path listed in `.github/CODEOWNERS`, the other Code Owner must also approve. Merge. The task closes and moves to Done.
 6. When all of a story's tasks are done, move the story to In review. The Product Owner checks each acceptance criterion, ticks the boxes and moves the story to Done, which closes it.
 
 Do not write `Closes #<story>` in a pull request; stories close only on Product Owner acceptance.

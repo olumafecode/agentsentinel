@@ -1,3 +1,16 @@
-# Every change needs approval from a Code Owner (enforced by the main branch ruleset).
-# List each Code Owner's GitHub username after the pattern, separated by spaces.
-*       @olumafecode @SIYABONGA169
+# A pull request that changes any path below needs approval from a Code Owner other
+# than its author (the main branch ruleset has "Require review from Code Owners" on).
+# Every other pull request merges once CI is green. See docs/agile/working-agreement.md.
+# Keep both owners on every line, on the same line as the pattern.
+
+# Product Owner material: bank policy documents, requirements, decisions and the backlog
+/data/policy-documents/                      @olumafecode @SIYABONGA169
+/docs/requirements/                          @olumafecode @SIYABONGA169
+/docs/adr/                                   @olumafecode @SIYABONGA169
+/docs/agile/product-backlog.md               @olumafecode @SIYABONGA169
+/tools/board/backlog.json                    @olumafecode @SIYABONGA169
+
+# The team's own rules, including this file
+/docs/agile/working-agreement.md             @olumafecode @SIYABONGA169
+/docs/agile/definition-of-ready-and-done.md  @olumafecode @SIYABONGA169
+/.github/CODEOWNERS                          @olumafecode @SIYABONGA169

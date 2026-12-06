@@ -17,7 +17,7 @@ AgentSentinel sits between an AI banking agent and the bank's tools. Every actio
 |---|---|---|
 | Product Owner | Siyabonga Jali | Siyabonga169 |
 | Scrum Master | Olusanya Mafe | Olumafecode |
-| Code Owner(s) | Olusanya Mafe | Olumafecode |
+| Code Owner(s) | Olusanya Mafe / Siyabonga Jali | Olumafecode / Siyabonga169 |
 | Developers | Olusanya Mafe / Siyabonga Jali | Olumafecode / Siyabonga169 |
 
 ## How we work

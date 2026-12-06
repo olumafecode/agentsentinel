@@ -31,7 +31,7 @@ Types: `feat`, `fix`, `test`, `docs`, `refactor`, `ci`, `build`, `chore`.
 - One task per pull request where you can.
 - Fill in the template. Write `Closes #<task number>` so the task closes on merge, and `Part of #<story number>` to link the story. Never close a story from a pull request; the Product Owner closes stories after acceptance.
 - Add the FR and NFR labels the change touches.
-- CI (`ci` check) must be green and a Code Owner must approve. Main is protected; nobody pushes to it directly.
+- CI (`ci` check) must be green. A pull request that changes a path listed in `.github/CODEOWNERS` also needs approval from a Code Owner other than its author. Main is protected; nobody pushes to it directly.
 - Reviewers reply within one working day. Review for correctness, tests, security (trust boundaries, secrets, deny by default) and readability.
 
 ## Code and data rules
