@@ -1,6 +1,6 @@
 # Sprint 2 retrospective
 
-**Date:** 13 December 2026  
+**Date:** 12 December 2026  
 **Attendees:** Olusanya Mafe / Siyabonga Jali  
 
 ## What went well
@@ -10,6 +10,7 @@
 - The Product Owner's checks came before the work that depended on them. The task-to-tool table was confirmed before US-02a.1. The dataset sample was agreed, 50 labels out of 50, before the model was trained. The test set was frozen with checksums before any tuning.
 - Decisions were written down as they were made, in ADR-015 to ADR-022, with ADR-009 and ADR-023 at the end of the sprint.
 - The Sprint 3 refinement went onto the board through a new `sync-stories` command. Re-running `setup` would have reset every story's status.
+- Siyabonga accepted five of the six stories as each was finished, with a comment on its issue, so the review did not have to accept everything at once.
 
 ## What did not go well
 
@@ -30,4 +31,4 @@ From PR #196 (6 December), a pull request needs the other Code Owner's approval 
 Follow-up on last sprint's improvements:
 
 - Merge only when every check is green, and make **stack (Docker Compose)** a required check on `main`: Partly. No pull request was merged with a red check, but stack (Docker Compose) only became a required check on 8 December. From Sprint 3, a red stack job blocks the merge.
-- Close a story only after the Product Owner accepts it, with a closing comment that says so: done. US-03 was closed with its acceptance on #33, and the other five were closed at this review, each with an acceptance comment.
+- Close a story only after the Product Owner accepts it, with a closing comment that says so: Partly. Five of the six stories were closed with Siyabonga's acceptance comment. US-04 (#31) was closed on 9 December without one; he accepted it at this review and commented on #31.
