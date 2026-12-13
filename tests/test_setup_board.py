@@ -100,6 +100,7 @@ def test_every_story_on_the_board_is_in_the_backlog():
 def test_an_existing_story_is_rewritten_and_keeps_its_status(board):
     b = board("US-22", labels=["type:story", "FR-15", "NFR-05", "blocked"])
     b.state["issues"]["story:US-22"]["set"]["points"] = 99  # the board shows old points
+    b.state["issues"]["story:US-22"]["set"]["status"] = "In progress"  # mid-sprint
     b.sync_stories()
     story = b.stories["US-22"]
     patch = next(
@@ -117,7 +118,7 @@ def test_an_existing_story_is_rewritten_and_keeps_its_status(board):
     values = [v for k, v in update.items() if k.startswith("f")]
     assert values == [fields["points"]["id"]]
     assert update["v0"] == {"number": float(story["points"])}
-    assert b.state["issues"]["story:US-22"]["set"]["status"] == "Backlog"
+    assert b.state["issues"]["story:US-22"]["set"]["status"] == "In progress"
     assert not any("createIssue(" in q for q, _ in b.gh.graphql_calls)
 
 
