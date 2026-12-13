@@ -187,7 +187,7 @@
       "number": 14,
       "url": "https://github.com/olumafecode/agentsentinel/issues/14",
       "set": {
-        "status": "Backlog",
+        "status": "In progress",
         "sprint": "Sprint 3"
       },
       "item": "PVTI_lAHODk8qFc4BqwvGzhHCeXQ"
@@ -421,7 +421,7 @@
       "number": 34,
       "url": "https://github.com/olumafecode/agentsentinel/issues/34",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 5,
         "sprint": "Sprint 3"
@@ -433,7 +433,7 @@
       "number": 35,
       "url": "https://github.com/olumafecode/agentsentinel/issues/35",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 5,
         "sprint": "Sprint 3"
@@ -445,7 +445,7 @@
       "number": 36,
       "url": "https://github.com/olumafecode/agentsentinel/issues/36",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 3,
         "sprint": "Sprint 3"
@@ -457,7 +457,7 @@
       "number": 37,
       "url": "https://github.com/olumafecode/agentsentinel/issues/37",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 5,
         "sprint": "Sprint 3"
@@ -469,7 +469,7 @@
       "number": 38,
       "url": "https://github.com/olumafecode/agentsentinel/issues/38",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 5,
         "sprint": "Sprint 3"
@@ -1449,7 +1449,7 @@
       "number": 190,
       "url": "https://github.com/olumafecode/agentsentinel/issues/190",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 3,
         "sprint": "Sprint 3"
@@ -1461,12 +1461,332 @@
       "number": 191,
       "url": "https://github.com/olumafecode/agentsentinel/issues/191",
       "set": {
-        "status": "Backlog",
+        "status": "Ready",
         "priority": "Must",
         "points": 5,
         "sprint": "Sprint 3"
       },
       "item": "PVTI_lAHODk8qFc4BqwvGzhOPcTQ"
+    },
+    "task:US-05.1": {
+      "id": "I_kwDOVngxV88AAAABoGTzMw",
+      "number": 200,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/200",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIA64"
+    },
+    "task:US-05.2": {
+      "id": "I_kwDOVngxV88AAAABoGT4Aw",
+      "number": 201,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/201",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBAw"
+    },
+    "task:US-05.3": {
+      "id": "I_kwDOVngxV88AAAABoGT9Kg",
+      "number": 202,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/202",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBFY"
+    },
+    "task:US-05.4": {
+      "id": "I_kwDOVngxV88AAAABoGUCHw",
+      "number": 203,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/203",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBKg"
+    },
+    "task:US-05.5": {
+      "id": "I_kwDOVngxV88AAAABoGUG9w",
+      "number": 204,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/204",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBQo"
+    },
+    "task:US-05.6": {
+      "id": "I_kwDOVngxV88AAAABoGUMKQ",
+      "number": 205,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/205",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBUw"
+    },
+    "task:US-35.1": {
+      "id": "I_kwDOVngxV88AAAABoGUSVA",
+      "number": 206,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/206",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBbQ"
+    },
+    "task:US-35.2": {
+      "id": "I_kwDOVngxV88AAAABoGUXlg",
+      "number": 207,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/207",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBio"
+    },
+    "task:US-35.3": {
+      "id": "I_kwDOVngxV88AAAABoGUdcQ",
+      "number": 208,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/208",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBoc"
+    },
+    "task:US-35.4": {
+      "id": "I_kwDOVngxV88AAAABoGUiSQ",
+      "number": 209,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/209",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIBt0"
+    },
+    "task:US-35.5": {
+      "id": "I_kwDOVngxV88AAAABoGUncw",
+      "number": 210,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/210",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIB04"
+    },
+    "task:US-06b.1": {
+      "id": "I_kwDOVngxV88AAAABoGUuWw",
+      "number": 211,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/211",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIB9g"
+    },
+    "task:US-06b.2": {
+      "id": "I_kwDOVngxV88AAAABoGUzXg",
+      "number": 212,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/212",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICDk"
+    },
+    "task:US-06b.3": {
+      "id": "I_kwDOVngxV88AAAABoGU4oA",
+      "number": 213,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/213",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICI8"
+    },
+    "task:US-06b.4": {
+      "id": "I_kwDOVngxV88AAAABoGU9yA",
+      "number": 214,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/214",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICOA"
+    },
+    "task:US-22.1": {
+      "id": "I_kwDOVngxV88AAAABoGVEbA",
+      "number": 215,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/215",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICTw"
+    },
+    "task:US-22.2": {
+      "id": "I_kwDOVngxV88AAAABoGVJdg",
+      "number": 216,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/216",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICZA"
+    },
+    "task:US-22.3": {
+      "id": "I_kwDOVngxV88AAAABoGVOig",
+      "number": 217,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/217",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICe4"
+    },
+    "task:US-22.4": {
+      "id": "I_kwDOVngxV88AAAABoGVTcw",
+      "number": 218,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/218",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIClk"
+    },
+    "task:US-23a.1": {
+      "id": "I_kwDOVngxV88AAAABoGVabQ",
+      "number": 219,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/219",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICuU"
+    },
+    "task:US-23a.2": {
+      "id": "I_kwDOVngxV88AAAABoGVfOA",
+      "number": 220,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/220",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRICzc"
+    },
+    "task:US-23a.3": {
+      "id": "I_kwDOVngxV88AAAABoGVkjA",
+      "number": 221,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/221",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIC1g"
+    },
+    "task:US-23a.4": {
+      "id": "I_kwDOVngxV88AAAABoGVpqQ",
+      "number": 222,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/222",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIC7E"
+    },
+    "task:US-23b.1": {
+      "id": "I_kwDOVngxV88AAAABoGVv-Q",
+      "number": 223,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/223",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDJo"
+    },
+    "task:US-23b.2": {
+      "id": "I_kwDOVngxV88AAAABoGV1Iw",
+      "number": 224,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/224",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDL4"
+    },
+    "task:US-23b.3": {
+      "id": "I_kwDOVngxV88AAAABoGV6eQ",
+      "number": 225,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/225",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDVM"
+    },
+    "task:US-11a.1": {
+      "id": "I_kwDOVngxV88AAAABoGWAwQ",
+      "number": 226,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/226",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDgI"
+    },
+    "task:US-11a.2": {
+      "id": "I_kwDOVngxV88AAAABoGWFag",
+      "number": 227,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/227",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDks"
+    },
+    "task:US-11a.3": {
+      "id": "I_kwDOVngxV88AAAABoGWKmg",
+      "number": 228,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/228",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDp8"
+    },
+    "task:US-11a.4": {
+      "id": "I_kwDOVngxV88AAAABoGWPMQ",
+      "number": 229,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/229",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDu0"
+    },
+    "task:US-11a.5": {
+      "id": "I_kwDOVngxV88AAAABoGWUIg",
+      "number": 230,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/230",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRIDzU"
+    },
+    "task:US-11a.6": {
+      "id": "I_kwDOVngxV88AAAABoGWYgA",
+      "number": 231,
+      "url": "https://github.com/olumafecode/agentsentinel/issues/231",
+      "set": {
+        "status": "Ready",
+        "sprint": "Sprint 3"
+      },
+      "item": "PVTI_lAHODk8qFc4BqwvGzhRID3I"
     }
   },
   "repo": {
