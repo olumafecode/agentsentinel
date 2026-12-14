@@ -18,7 +18,7 @@ from sentinel_contracts import (
 )
 from sentinel_gateway.approvals import ApprovalsUnavailable
 from sentinel_gateway.audit import InMemoryAuditSink
-from sentinel_gateway.policy import PolicyAnswer, Violation
+from sentinel_gateway.policy import PolicyAnswer, PolicyUnavailable, Violation
 from sentinel_gateway.settlement import RecordedTrail, SettlementWorker
 
 MAKER, CHECKER = "USRRAPP001", "USRRAPP002"
@@ -34,23 +34,35 @@ NEVER = Violation(
     reason=ReasonCode.REFUND_OVER_LIMIT,
     message="Refunds above 5000.00 USD are never allowed.",
 )
+SPEEDING = Violation(
+    rule="customer_daily_refund_total",
+    decision=Decision.HUMAN_REVIEW,
+    reason=ReasonCode.VELOCITY_LIMIT,
+    message="This refund would take the customer's refunds without approval above "
+    "1000.00 USD within 24 hours, so a person must approve it.",
+)
 
 
 class RefundPolicy:
     """Stands in for OPA: every refund needs a person's approval. Set ``block`` to
-    make the policy refuse refunds outright, as if the bank had changed its rules."""
+    make the policy refuse refunds outright, as if the bank had changed its rules,
+    ``hold`` to hold refunds for another rule, and ``down`` to make OPA unreachable."""
 
     version = "1.0.0"
 
     def __init__(self) -> None:
         self.block = False
+        self.hold = HOLD
+        self.down = False
         self.inputs = []
 
     def evaluate(self, document):
         self.inputs.append(document)
+        if self.down:
+            raise PolicyUnavailable("OPA could not be reached")
         if document["action"]["tool_name"] != "issue_refund":
             return PolicyAnswer(version=self.version, violations=())
-        found = (HOLD, NEVER) if self.block else (HOLD,)
+        found = (self.hold, NEVER) if self.block else (self.hold,)
         return PolicyAnswer(version=self.version, violations=found)
 
     def ready(self):
@@ -70,15 +82,16 @@ class Desk:
     def request_approval(self, request, verdict):
         approval_id = f"APR-{len(self.held) + 1:06d}"
         created = self._now()
+        refund = request.tool_name == "issue_refund"
         approval = ApprovalRequest(
             approval_id=approval_id,
             correlation_id=request.correlation_id,
             requested_by=request.agent_id,
             customer_id=request.customer_scope,
             tool_name=request.tool_name,
-            kind="refund" if request.tool_name == "issue_refund" else "other",
+            kind="refund" if refund else "other",
             reason=verdict.summary,
-            status="pending_review",
+            status="pending_review" if refund else "pending_approval",
             created_at=created,
             expires_at=created + timedelta(hours=1),
         )
@@ -475,3 +488,107 @@ def test_settled_status_values_come_from_the_approval_service():
         "rejected",
         "expired",
     }
+
+
+def incidents(audit, correlation_id):
+    return [
+        event.payload
+        for event in audit.for_correlation(correlation_id)
+        if event.event_type is AuditEventType.INCIDENT_OPENED
+    ]
+
+
+def test_an_approved_freeze_that_runs_opens_a_critical_incident(
+    make_gateway, evaluate, action, session_token, desk, bank, audit, risk
+):
+    risk.risk_score = 0.5
+    gateway = make_gateway(approvals=desk)
+    body = action(
+        task_type="dispute",
+        tool_name="freeze_account",
+        arguments={"account_id": "ACC-00000123", "reason": "Card used abroad"},
+        provenance_labels={
+            "account_id": "trusted_user_input",
+            "reason": "trusted_user_input",
+        },
+    )
+    outcome = evaluate(
+        body, session=session_token(task_type="dispute"), client=gateway
+    ).json()
+    assert outcome["decision"]["reason_codes"] == ["HIGH_RISK"]
+    assert incidents(audit, body["correlation_id"]) == []
+
+    desk.decide("APR-000001", "approved", maker=None)
+    gateway.app.state.settlement.run_once()
+
+    assert tool_calls(bank) == ["/v1/tools/freeze_account"]
+    assert kinds(audit, body["correlation_id"])[-2:] == [
+        "action_executed",
+        "incident_opened",
+    ]
+    [incident] = incidents(audit, body["correlation_id"])
+    assert (incident["kind"], incident["severity"]) == ("fraud_report", "critical")
+    assert check_completeness(audit.events).ok
+
+
+def test_an_approved_refund_a_control_now_refuses_opens_an_incident(
+    held, desk, bank, audit, policy
+):
+    assert incidents(audit, held.correlation_id) == []
+    desk.decide("APR-000001", "approved")
+    policy.down = True
+
+    held.settlement.run_once()
+
+    assert tool_calls(bank) == []
+    assert kinds(audit, held.correlation_id)[-2:] == [
+        "action_stopped",
+        "incident_opened",
+    ]
+    [incident] = incidents(audit, held.correlation_id)
+    assert (incident["kind"], incident["severity"]) == ("control_failure", "medium")
+    assert check_completeness(audit.events).ok
+
+
+def test_an_action_that_opened_an_incident_when_held_opens_no_second_one(
+    make_gateway, evaluate, refund, refund_session, desk, audit, policy
+):
+    policy.hold = SPEEDING
+    gateway = make_gateway(approvals=desk)
+    body = large_refund(refund)
+    evaluate(body, session=refund_session, client=gateway)
+    [held] = incidents(audit, body["correlation_id"])
+    assert (held["kind"], held["severity"]) == ("abnormal_sequence", "medium")
+    desk.decide("APR-000001", "approved")
+    policy.down = True
+
+    gateway.app.state.settlement.run_once()
+
+    assert kinds(audit, body["correlation_id"])[-1] == "action_stopped"
+    assert incidents(audit, body["correlation_id"]) == [held]
+    assert check_completeness(audit.events).ok
+
+
+def test_a_stop_cut_short_still_opens_its_incident(held, desk, audit, policy):
+    desk.decide("APR-000001", "approved")
+    policy.down = True
+    settlement = held.settlement
+    original = settlement._final
+    settlement._final = lambda *args: None
+    settlement._open_incident = lambda *args: None
+    desk.closing_fails = 1
+
+    settlement.run_once()
+    assert incidents(audit, held.correlation_id) == []
+    settlement._final = original
+    del settlement._open_incident
+    settlement.run_once()
+
+    assert kinds(audit, held.correlation_id)[-3:] == [
+        "approval_decided",
+        "action_stopped",
+        "incident_opened",
+    ]
+    [incident] = incidents(audit, held.correlation_id)
+    assert incident["kind"] == "control_failure"
+    assert check_completeness(audit.events).ok

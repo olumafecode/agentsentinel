@@ -60,6 +60,14 @@ from sentinel_contracts.explanations import (
     FallbackReason,
     SectionId,
 )
+from sentinel_contracts.incidents import (
+    Incident,
+    IncidentClosed,
+    IncidentKind,
+    IncidentOpened,
+    IncidentSeverity,
+    IncidentStatus,
+)
 from sentinel_contracts.ownership import OwnershipAnswer, OwnershipQuery
 from sentinel_contracts.risk import (
     PastAction,
@@ -105,6 +113,12 @@ __all__ = [
     "GovernanceDecision",
     "HeldAction",
     "HeldCall",
+    "Incident",
+    "IncidentClosed",
+    "IncidentKind",
+    "IncidentOpened",
+    "IncidentSeverity",
+    "IncidentStatus",
     "LapseSetting",
     "MakerDecision",
     "MakerReview",

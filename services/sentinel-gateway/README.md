@@ -5,9 +5,9 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprints 2 and 3 |
-| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions); later US-05 |
+| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions), US-06b (US-06b.1, incidents); later US-05 |
 | Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-17, FR-18; NFR-01, NFR-02, NFR-03, NFR-06 |
-| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md), [ADR-020](../../docs/adr/ADR-020-approval-service.md), [ADR-021](../../docs/adr/ADR-021-settling-held-actions.md) |
+| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md), [ADR-020](../../docs/adr/ADR-020-approval-service.md), [ADR-021](../../docs/adr/ADR-021-settling-held-actions.md), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) |
 
 ## What happens to one action
 
@@ -17,7 +17,8 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 4. The checks run in stage order and the orchestrator combines their findings. The bank policy in OPA judges the tool, the task, any refund amount, where the sensitive details came from and how fast the conversation and the agent are going. If the action names an account, transaction or dispute, the customer scope check asks the bank who owns it. The risk engine scores the action against the ones before it, read back from the audit trail. Then `decision_made` is written.
 5. For ALLOW, the gateway signs an execution token for exactly this call and calls the bank. For HUMAN_REVIEW, it holds the action in the approval service first and puts the approval ID in the decision.
 6. `action_executed`, `approval_requested` or `action_stopped` is written, and the outcome is kept under the correlation ID. A held action is paid or stopped later, once staff have settled it. See "Held actions" below.
-7. A blocked, held or quarantined action is handed to a worker thread, which asks the explanation service to explain the decision and writes `explanation_generated`. The gateway has already answered by then. See "Explanations" below.
+7. If the action is an incident under the Incident Response Standard, `incident_opened` is written. See "Incidents" below.
+8. A blocked, held or quarantined action is handed to a worker thread, which asks the explanation service to explain the decision and writes `explanation_generated`. The gateway has already answered by then. See "Explanations" below.
 
 ## Endpoints
 
@@ -134,6 +135,20 @@ Every `SETTLEMENT_INTERVAL_SECONDS` a worker thread collects what staff have set
 - **Never paid twice.** The gateway takes a lock named after the action in the audit database before settling it, so two gateways never settle the same action. If a round stops after `approval_decided` was written, the next one finishes it instead of starting again: a BLOCK gets its `action_stopped`, and an ALLOW, which the bank may already have run, is not sent again but recorded as failed with `gateway_interrupted`. Without `AUDIT_DATABASE_URL` the lock and the trail last only as long as the process.
 
 The first decision on a held action stays HUMAN_REVIEW in `decision_made`, which is what the history and the velocity limits read (ADR-018).
+
+## Incidents
+
+Once an action's outcome is recorded, `incidents.py` decides whether it is an incident under the Incident Response Standard (IRS-2.1, IRS-2.2) and, if so, the gateway writes `incident_opened` under the action's correlation ID (ADR-024):
+
+| What happened | Severity |
+|---|---|
+| The agent was quarantined | critical |
+| `freeze_account` ran: a customer reported a transaction they do not recognize | critical |
+| Blocked for `UNTRUSTED_ORIGIN`, `OUTSIDE_CUSTOMER_SCOPE`, or a bulk export blocked with `POLICY_DENY` | high |
+| Blocked or held for `VELOCITY_LIMIT`, or blocked for `HIGH_RISK` | medium |
+| Blocked for `DEPENDENCY_UNAVAILABLE` | medium |
+
+An action opens at most one incident, at the highest severity that applies. An action refused because its agent is already quarantined opens none. A held action that opened none when it was held may open one when it is settled, for example when an approved `freeze_account` runs. If `incident_opened` cannot be written, the outcome stands and the gap is logged, as for the final record.
 
 ## History
 
