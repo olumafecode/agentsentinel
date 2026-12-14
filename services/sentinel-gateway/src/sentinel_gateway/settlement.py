@@ -74,6 +74,11 @@ from sentinel_gateway.audit import AuditSink, AuditUnavailable
 from sentinel_gateway.bank import BankClient
 from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
+from sentinel_gateway.containment import (
+    AgentContainment,
+    ContainmentTrail,
+    NoContainment,
+)
 from sentinel_gateway.explanations import ExplanationRecorder, explain_request
 from sentinel_gateway.history import NO_ACTIVITY
 from sentinel_gateway.incidents import incident_for
@@ -209,6 +214,7 @@ class Settlement:
         audit: AuditSink,
         trail: AuditTrail,
         settings: Settings,
+        containment: ContainmentTrail | None = None,
         explanations: ExplanationRecorder | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -219,6 +225,7 @@ class Settlement:
         self._bank = bank
         self._audit = audit
         self._trail = trail
+        self._containment = containment or NoContainment()
         self._settings = settings
         self._explanations = explanations
         self._clock = clock
@@ -394,6 +401,7 @@ class Settlement:
                 session_error=None,
                 received_at=self._now(),
                 activity=lambda: NO_ACTIVITY,
+                containment=AgentContainment(self._containment, request.agent_id),
             )
         )
 

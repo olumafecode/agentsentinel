@@ -22,10 +22,15 @@ from demo_bank_api.main import create_app as create_bank
 from demo_bank_api.store import BankStore
 from sentinel_contracts import (
     SESSION_HEADER,
+    AgentQuarantined,
+    AgentReleased,
+    AuditEventType,
+    AuditRecord,
     Explanation,
     ExplanationEvidence,
     ExplanationSource,
     FallbackReason,
+    QuarantineCause,
     RiskAssessment,
     RiskThresholds,
     issue_session_token,
@@ -240,6 +245,35 @@ def refunds_for(bank_store):
 @pytest.fixture
 def audit():
     return InMemoryAuditSink()
+
+
+@pytest.fixture
+def contain(audit, clock):
+    """Quarantine or release an agent the way an administrator does: by writing
+    agent_quarantined or agent_released to the audit trail (ADR-024)."""
+
+    def record(agent_id="AGT-001", *, release=False):
+        if release:
+            event_type = AuditEventType.AGENT_RELEASED
+            payload = AgentReleased(agent_id=agent_id, reason="Checked and safe")
+        else:
+            event_type = AuditEventType.AGENT_QUARANTINED
+            payload = AgentQuarantined(
+                agent_id=agent_id,
+                cause=QuarantineCause.KILL_SWITCH,
+                reason="Stopped while we investigate",
+            )
+        audit.record(
+            AuditRecord(
+                correlation_id=str(uuid.uuid4()),
+                event_type=event_type,
+                actor="USRADMN001",
+                payload=payload.model_dump(mode="json"),
+                created_at=datetime.fromtimestamp(clock(), tz=UTC),
+            )
+        )
+
+    return record
 
 
 @pytest.fixture

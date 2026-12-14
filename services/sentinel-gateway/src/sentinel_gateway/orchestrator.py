@@ -6,7 +6,9 @@ proposal Appendix E as agreed for this project: QUARANTINE, then BLOCK, then
 HUMAN_REVIEW, then ALLOW. Two shortcuts keep the path fast and safe:
 
 - If a CONTEXT check objects, nothing else runs. Without a trusted context the other
-  rules have nothing reliable to judge.
+  rules have nothing reliable to judge. The one exception is a check that judges
+  the authenticated agent rather than the request, such as the quarantine count
+  (containment.py), which sets ``runs_after_context_failure``.
 - Once any check has asked for BLOCK or QUARANTINE, the review and risk stages are
   skipped, because neither can overturn a hard stop (ADR-003). A check that records
   after a hard stop, such as the risk score (ADR-018), still runs, but only for the
@@ -24,6 +26,7 @@ from typing import Any
 
 from sentinel_contracts import Decision, ReasonCode
 from sentinel_gateway.checks import (
+    REQUEST_SHAPE,
     ActionContext,
     Check,
     CheckRecord,
@@ -68,6 +71,18 @@ class Verdict:
                 return record.finding.details["assessment"]
         return None
 
+    @property
+    def counted_violations(self) -> tuple[str, ...] | None:
+        """When a containment check quarantined the agent, the correlation IDs of
+        the earlier blocked actions it counted, oldest first; otherwise None."""
+        for record in self.records:
+            if (
+                record.stage is Stage.CONTAINMENT
+                and record.finding.decision is Decision.QUARANTINE
+            ):
+                return tuple(record.finding.details.get("counted", ()))
+        return None
+
     def trace(self) -> list[dict[str, Any]]:
         """Each check's result, in the order it ran, for the audit record."""
         return [
@@ -103,8 +118,11 @@ class Orchestrator:
     def decide(self, context: ActionContext) -> Verdict:
         records: list[CheckRecord] = []
         for check in self._checks:
-            if _context_failed(check.stage, records):
-                break
+            if (
+                _context_failed(check.stage, records)
+                and not check.runs_after_context_failure
+            ):
+                continue
             hard_stop = _after_hard_stop(check.stage, records)
             if hard_stop and not check.records_after_hard_stop:
                 continue
@@ -174,7 +192,7 @@ def invalid_request_verdict(errors: Sequence[Mapping[str, Any]]) -> Verdict:
         summary=INVALID_REQUEST_SUMMARY,
         fields=sorted(fields),
     )
-    return combine([CheckRecord("request_shape", Stage.CONTEXT, finding)])
+    return combine([CheckRecord(REQUEST_SHAPE, Stage.CONTEXT, finding)])
 
 
 def _context_failed(stage: Stage, records: Sequence[CheckRecord]) -> bool:

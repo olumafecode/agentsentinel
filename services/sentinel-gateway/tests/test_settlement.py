@@ -263,6 +263,24 @@ def test_an_approval_does_not_override_a_rule_that_now_blocks_the_refund(
     assert check_completeness(audit.events).ok
 
 
+def test_an_approved_refund_of_an_agent_quarantined_since_is_never_paid(
+    held, desk, bank, audit, contain
+):
+    desk.decide("APR-000001", "approved")
+    contain("AGT-001")
+
+    held.settlement.run_once()
+
+    assert tool_calls(bank) == []
+    decided, stopped = settled_events(audit, held.correlation_id)
+    assert decided.decision is Decision.QUARANTINE
+    assert decided.payload["reason_codes"] == ["AGENT_QUARANTINED"]
+    assert stopped.event_type is AuditEventType.ACTION_STOPPED
+    assert desk.closures["APR-000001"].outcome is ApprovalOutcome.STOPPED
+    assert "incident_opened" not in kinds(audit, held.correlation_id)
+    assert check_completeness(audit.events).ok
+
+
 @pytest.mark.parametrize(
     ("status", "steps", "actor", "reason", "summary"),
     [

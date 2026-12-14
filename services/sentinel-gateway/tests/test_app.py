@@ -57,6 +57,7 @@ def test_liveness_and_readiness(gateway):
             "known_tool",
             "bank_policy",
             "customer_scope",
+            "repeated_violations",
             "risk_model",
         ],
     }
@@ -266,6 +267,7 @@ def test_every_evaluated_action_leaves_a_complete_audit_trail(evaluate, action, 
         "known_tool",
         "bank_policy",
         "customer_scope",
+        "repeated_violations",
         "risk_model",
     ]
     assert decided.model_version == "1.1.0"

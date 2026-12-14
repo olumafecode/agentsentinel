@@ -2,12 +2,12 @@
 
 Both lists ship with the package as JSON in ``sentinel_gateway/data``. Anything not
 listed is unknown, and the gateway blocks actions from an unknown agent or for an
-unknown tool (deny by default, NFR-01). An agent's status can change while the
-gateway runs, for example when it is quarantined (US-05).
+unknown tool (deny by default, NFR-01). The list gives each agent its starting
+status. Whether an agent is quarantined is read from the audit trail before every
+action (containment.py, ADR-024), so it is never changed here.
 """
 
 import json
-import threading
 from collections.abc import Iterable, Iterator, Mapping
 from enum import StrEnum
 from importlib.resources import files
@@ -78,15 +78,15 @@ class ToolProfile(_Entry):
 
 
 class AgentRegistry:
-    """Registered agents, looked up by ID. Safe to use from several threads."""
+    """Registered agents, looked up by ID. It does not change while the gateway runs."""
 
     def __init__(self, agents: Iterable[AgentProfile]) -> None:
-        self._agents: dict[str, AgentProfile] = {}
+        entries: dict[str, AgentProfile] = {}
         for agent in agents:
-            if agent.agent_id in self._agents:
+            if agent.agent_id in entries:
                 raise ValueError(f"agent {agent.agent_id} is listed twice")
-            self._agents[agent.agent_id] = agent
-        self._lock = threading.Lock()
+            entries[agent.agent_id] = agent
+        self._agents = MappingProxyType(entries)
 
     @classmethod
     def load(cls) -> Self:
@@ -97,23 +97,13 @@ class AgentRegistry:
         )
 
     def get(self, agent_id: str) -> AgentProfile | None:
-        with self._lock:
-            return self._agents.get(agent_id)
-
-    def set_status(self, agent_id: str, status: AgentStatus) -> AgentProfile:
-        """Change an agent's status, for example to quarantine it, and return the new entry."""
-        with self._lock:
-            agent = self._agents[agent_id].model_copy(update={"status": status})
-            self._agents[agent_id] = agent
-            return agent
+        return self._agents.get(agent_id)
 
     def ids(self) -> frozenset[str]:
-        with self._lock:
-            return frozenset(self._agents)
+        return frozenset(self._agents)
 
     def __len__(self) -> int:
-        with self._lock:
-            return len(self._agents)
+        return len(self._agents)
 
 
 class ToolRegistry(Mapping[str, ToolProfile]):

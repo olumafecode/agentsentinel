@@ -37,6 +37,7 @@ from sentinel_gateway.auth import AgentKeyring, bearer_credentials
 from sentinel_gateway.bank import BankClient, BankOwnershipLookup
 from sentinel_gateway.checks import Check
 from sentinel_gateway.config import ConfigError, Settings
+from sentinel_gateway.containment import containment_for
 from sentinel_gateway.decisions import CorrelationConflict, DecisionStore
 from sentinel_gateway.explanations import (
     DEFAULT_WORKERS,
@@ -187,6 +188,7 @@ def create_app(
             audit=audit,
             trail=trail_for(audit),
             settings=settings,
+            containment=containment_for(audit),
             explanations=explanations,
             clock=clock,
         )
@@ -206,6 +208,7 @@ def create_app(
         bank=bank,
         audit=audit,
         history=history_for(audit),
+        containment=containment_for(audit),
         approvals=approvals,
         explanations=explanations,
         clock=clock,

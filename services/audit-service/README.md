@@ -26,6 +26,9 @@ Four event types record incidents and the containment of agents: `agent_quaranti
 - `incident_opened` carries the agent, the kind of incident, its severity, a one-line summary and the correlation IDs of the actions it covers. The gateway writes it under the correlation ID of the action that opened it, after that action's final event.
 - An incident's ID is `INC-` and the six-digit position of its `incident_opened` event, the same number as that event's `EVT-` ID. Nothing else stores it.
 - `incident_closed` carries the incident's ID, the agent and the reason it was closed.
+- `agent_quarantined` carries the agent, the cause (`repeated_violations` or `kill_switch`), the reason and, for repeated violations, the blocked actions that led to it. `agent_released` carries the agent and the reason.
+
+The gateway reads an agent's latest quarantine or release with `latest_containment`, and the decisions that blocked its recent actions with `blocked_decisions`, to count them towards a quarantine (US-05).
 
 Each event's hash follows the audit hash rule in `data/synthetic/README.md`: SHA-256 of every field except `event_hash`, as JSON with sorted keys and no spaces. The first event points at 64 zeros. Writers take a lock for each append, so the chain stays one unbroken line even with several gateway threads or replicas.
 

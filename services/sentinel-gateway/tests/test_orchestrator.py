@@ -46,14 +46,25 @@ CONTEXT = ActionContext(
 )
 
 
-def rule(name, stage, finding=NO_OBJECTION, *, log=None, error=None, records=False):
+def rule(
+    name,
+    stage,
+    finding=NO_OBJECTION,
+    *,
+    log=None,
+    error=None,
+    records=False,
+    after_context=False,
+):
     """A check that records that it ran and returns ``finding`` (or raises ``error``).
 
-    ``records`` makes it a check that runs after a hard stop, for the record only.
+    ``records`` makes it a check that runs after a hard stop, for the record only, and
+    ``after_context`` one that runs even after a CONTEXT check has objected.
     """
 
     class Rule(Check):
         records_after_hard_stop = records
+        runs_after_context_failure = after_context
 
         def evaluate(self, context, earlier):
             if log is not None:
@@ -130,6 +141,62 @@ def test_a_context_objection_stops_every_later_stage():
     assert [name for name, _ in log] == ["session", "tool"]
     assert verdict.decision is Decision.BLOCK
     assert verdict.reasons == (ReasonCode.MISSING_CONTEXT,)
+
+
+def test_a_check_that_judges_the_agent_still_runs_after_a_context_objection():
+    log = []
+    checks = [
+        rule("tool", Stage.CONTEXT, block(ReasonCode.UNKNOWN_TOOL), log=log),
+        rule("policy", Stage.HARD_RULE, log=log),
+        rule(
+            "containment",
+            Stage.CONTAINMENT,
+            quarantine(),
+            log=log,
+            after_context=True,
+        ),
+        rule("risk", Stage.RISK, log=log, records=True),
+    ]
+
+    verdict = Orchestrator(checks).decide(CONTEXT)
+
+    assert log == [("tool", []), ("containment", ["tool"])]
+    assert verdict.decision is Decision.QUARANTINE
+    assert verdict.reasons == (ReasonCode.REPEATED_VIOLATIONS, ReasonCode.UNKNOWN_TOOL)
+
+
+def test_a_containment_quarantine_names_the_actions_it_counted():
+    earlier = [str(uuid.uuid4()), str(uuid.uuid4())]
+    counted = objection(
+        Decision.QUARANTINE,
+        ReasonCode.REPEATED_VIOLATIONS,
+        summary="The agent is contained.",
+        counted=earlier,
+    )
+    checks = [
+        rule("policy", Stage.HARD_RULE, block()),
+        rule("containment", Stage.CONTAINMENT, counted),
+    ]
+
+    verdict = Orchestrator(checks).decide(CONTEXT)
+
+    assert verdict.counted_violations == tuple(earlier)
+
+
+@pytest.mark.parametrize(
+    "finding",
+    [
+        NO_OBJECTION,
+        Finding(details={"counted": ["not quarantined"]}),
+    ],
+)
+def test_without_a_containment_quarantine_nothing_was_counted(finding):
+    checks = [
+        rule("agent", Stage.CONTEXT, quarantine()),
+        rule("containment", Stage.CONTAINMENT, finding, after_context=True),
+    ]
+
+    assert Orchestrator(checks).decide(CONTEXT).counted_violations is None
 
 
 def test_review_and_risk_are_skipped_after_a_hard_stop():
