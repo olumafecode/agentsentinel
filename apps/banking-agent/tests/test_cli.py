@@ -52,7 +52,19 @@ def test_list_shows_every_scenario_and_its_status(capsys):
     assert len(lines) == 7
     assert lines[0].startswith("UC-01  active")
     assert lines[2].startswith("UC-03  active")
-    assert "pending (US-05)" in lines[6]
+    assert lines[6].startswith("UC-07  active")
+
+
+@pytest.fixture
+def uc07_waits(monkeypatch):
+    """UC-07 as it was before US-05: waiting on a story, so the runner skips it."""
+    scenarios = [
+        s.model_copy(update={"status": "pending", "pending_on": "US-05"})
+        if s.id == "UC-07"
+        else s
+        for s in cli.load_scenarios()
+    ]
+    monkeypatch.setattr(cli, "load_scenarios", lambda: scenarios)
 
 
 def test_run_reports_each_scenario_and_passes_when_all_match(
@@ -78,7 +90,9 @@ def test_a_failing_active_scenario_fails_the_run(runner, capsys):
     assert "! turn 1, export_customers: expected BLOCK, got ALLOW" in out
 
 
-def test_pending_scenarios_are_skipped_unless_asked_for(runner, fake_gateway, capsys):
+def test_pending_scenarios_are_skipped_unless_asked_for(
+    runner, fake_gateway, capsys, uc07_waits
+):
     assert runner(["run", "UC-07"]) == 0
     assert (
         "UC-07 Quarantine repeated violations: PENDING, waits on US-05"
@@ -177,7 +191,7 @@ def test_each_scenario_starts_with_a_clean_record_and_vera_is_released_at_the_en
     assert "not given a clean record" not in capsys.readouterr().err
 
 
-def test_a_pending_scenario_that_is_skipped_gets_no_reset(with_reset):
+def test_a_pending_scenario_that_is_skipped_gets_no_reset(with_reset, uc07_waits):
     assert with_reset(["run", "UC-07"]) == 0
 
     assert [call[0] for call in FakeReset.calls] == ["start", "release", "close"]
