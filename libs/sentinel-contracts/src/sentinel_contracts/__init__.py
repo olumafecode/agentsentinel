@@ -63,6 +63,8 @@ from sentinel_contracts.explanations import (
 from sentinel_contracts.incidents import (
     AgentQuarantined,
     AgentReleased,
+    ContainmentChange,
+    ContainmentResult,
     Incident,
     IncidentClosed,
     IncidentKind,
@@ -106,6 +108,8 @@ __all__ = [
     "AuditRecord",
     "CheckerDecision",
     "CheckerReview",
+    "ContainmentChange",
+    "ContainmentResult",
     "Decision",
     "ExecutionError",
     "ExecutionResult",

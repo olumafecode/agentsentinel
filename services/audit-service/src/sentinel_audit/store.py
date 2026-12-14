@@ -12,8 +12,9 @@ The gateway also reads recent activity back from the trail (US-04.4, ADR-018):
 ``recent_tool_calls`` for a session's and a customer's earlier actions with the
 gateway's decision on each, and ``agent_actions`` for what an agent proposed in the
 last minute. For containment (US-05, ADR-024) it reads ``latest_containment``, an
-agent's latest quarantine or release, and ``blocked_decisions``, the decisions that
-blocked or quarantined the agent's recent actions.
+agent's latest quarantine or release, ``blocked_decisions``, the decisions that
+blocked or quarantined the agent's recent actions, and ``open_incidents``, the
+incidents about an agent that nobody has closed yet.
 """
 
 import hashlib
@@ -101,6 +102,23 @@ WHERE decided.event_type = 'decision_made'
             AND received.payload->>'authenticated_agent_id' = %(agent_id)s
     )
 ORDER BY decided.position
+"""
+
+
+_OPEN_INCIDENTS = """
+SELECT opened.position
+FROM audit.events opened
+WHERE opened.event_type = 'incident_opened'
+    AND opened.payload->>'agent_id' = %(agent_id)s
+    AND opened.payload->>'kind' = %(kind)s
+    AND NOT EXISTS (
+        SELECT 1 FROM audit.events closed
+        WHERE closed.event_type = 'incident_closed'
+            AND closed.payload->>'agent_id' = %(agent_id)s
+            AND closed.payload->>'incident_id'
+                = 'INC-' || lpad(opened.position::text, 6, '0')
+    )
+ORDER BY opened.position
 """
 
 
@@ -260,6 +278,16 @@ class AuditStore:
         ):
             cursor.execute(_BLOCKED_DECISIONS, params)
             return list(cursor.fetchall())
+
+    def open_incidents(self, *, agent_id: str, kind: str) -> list[int]:
+        """Positions of the ``incident_opened`` events of this kind about the agent
+        that no ``incident_closed`` has closed, oldest first. An incident's ID is
+        ``INC-`` and its position (ADR-024)."""
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                _OPEN_INCIDENTS, {"agent_id": agent_id, "kind": kind}
+            ).fetchall()
+        return [int(position) for (position,) in rows]
 
     @contextmanager
     def exclusive(self, name: str) -> Iterator[bool]:

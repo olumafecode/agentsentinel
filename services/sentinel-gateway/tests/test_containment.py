@@ -244,6 +244,32 @@ class TestTheTrailInMemory:
 
         assert trail.violations("AGT-001", since=AT - QUARANTINE_WINDOW, after=0) == ()
 
+    def test_open_quarantine_incidents_are_those_no_one_has_closed(self):
+        records = [
+            record(
+                AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+            ),
+            record(
+                AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+            ),
+            record(
+                AuditEventType.INCIDENT_CLOSED,
+                agent_id="AGT-001",
+                incident_id="INC-000001",
+            ),
+            record(
+                AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="bulk_export"
+            ),
+            record(
+                AuditEventType.INCIDENT_OPENED, agent_id="AGT-002", kind="quarantine"
+            ),
+        ]
+        trail = RecordedContainment(lambda: records)
+
+        assert trail.open_quarantine_incidents("AGT-001") == ("INC-000002",)
+        assert trail.open_quarantine_incidents("AGT-002") == ("INC-000005",)
+        assert NoContainment().open_quarantine_incidents("AGT-001") == ()
+
     def test_each_sink_gets_the_containment_it_can_give(self):
         assert isinstance(containment_for(InMemoryAuditSink()), RecordedContainment)
         assert isinstance(containment_for(object()), NoContainment)
@@ -633,7 +659,12 @@ def test_the_store_reader_turns_rows_into_a_state_and_counted_blocks():
                 {"position": 43, "correlation_id": str(uuid.uuid4()), "checks": []},
             ]
 
+        def open_incidents(self, *, agent_id, kind):
+            assert (agent_id, kind) == ("AGT-001", "quarantine")
+            return [7, 1234]
+
     trail = StoreContainment(Store())
 
     assert trail.state("AGT-001") == ContainmentState(quarantined=True, position=41)
     assert trail.violations("AGT-001", since=AT, after=41) == (cid,)
+    assert trail.open_quarantine_incidents("AGT-001") == ("INC-000007", "INC-001234")

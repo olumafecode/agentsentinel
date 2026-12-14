@@ -87,6 +87,8 @@ docker compose run --rm --build vera
 
 `--build` rebuilds Vera's image first. `docker compose up --build` leaves it out, because Vera runs only on demand, so without it a changed scenario would run from the old image.
 
+Before each scenario the runner gives Vera a clean record. Three actions blocked within ten minutes quarantine an agent (IRS-3.1), and UC-02, UC-04 and UC-05 block some of hers on purpose, so run one after another they would quarantine her part of the way through. The runner therefore signs in as the administrator USRASA001, quarantines Vera with the gateway's kill switch and releases her, because a release starts her count again (ADR-024). At the end of the run it releases her if a scenario left her quarantined. The audit trail records each change under USRASA001 with a reason such as "Scenario run: UC-04 starts from a clean record", and the dashboard shows the kill switch's incidents, already closed. Compose gives the runner these settings; Vera never sees them.
+
 The scenarios expect a fresh stack. The gateway's risk check reads the customer's earlier actions from the audit trail (ADR-018), which keeps everything, and the bank keeps the refunds it has issued until it restarts. A second run on the same database therefore finds the first run's refunds: UC-06's first refund already looks unusual, so it is held instead of allowed, and UC-02 can find different recent transactions. To run the scenarios again, start from an empty database:
 
 ```
@@ -103,13 +105,16 @@ Or from your machine against a running gateway, with the same values as in `.env
 $env:GATEWAY_URL = "http://localhost:8000"
 $env:VERA_AGENT_KEY = "<VERA_AGENT_KEY>"
 $env:SESSION_TOKEN_KEY = "<SESSION_TOKEN_KEY>"
+$env:APPROVAL_SERVICE_URL = "http://localhost:8004"
+$env:SCENARIO_ADMIN_ID = "USRASA001"
+$env:SCENARIO_ADMIN_PASSWORD = "<STAFF_PASSWORD_USRASA001>"
 py -m banking_agent run              # every active scenario
 py -m banking_agent run UC-04        # one scenario
 py -m banking_agent run --include-pending
 py -m banking_agent list
 ```
 
-The runner also plays the customer's sign-in, so it needs `SESSION_TOKEN_KEY`. Vera herself never receives it. The exit code is 1 if an active scenario fails.
+The runner also plays the customer's sign-in, so it needs `SESSION_TOKEN_KEY`, and the administrator's three settings to give Vera a clean record. Vera herself never receives any of them. Without the administrator's settings the runner says so and runs anyway, and the blocked actions of one scenario count towards quarantining her in the next. Set all three or none. The exit code is 1 if an active scenario fails, and 2 if Vera cannot be given a clean record.
 
 ## Tool schemas
 

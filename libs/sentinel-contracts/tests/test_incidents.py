@@ -10,6 +10,8 @@ from sentinel_contracts import (
     AgentQuarantined,
     AgentReleased,
     AuditEventType,
+    ContainmentChange,
+    ContainmentResult,
     Incident,
     IncidentClosed,
     IncidentKind,
@@ -189,3 +191,35 @@ def test_a_release_names_the_agent_and_why():
     }
     with pytest.raises(ValidationError):
         AgentReleased(agent_id="AGT-001", reason="ok")
+
+
+def test_an_administrator_s_change_carries_only_a_reason():
+    assert ContainmentChange(reason="Odd refunds").model_dump() == {
+        "reason": "Odd refunds"
+    }
+    for body in ({}, {"reason": "no"}, {"reason": "Odd refunds", "extra": 1}):
+        with pytest.raises(ValidationError):
+            ContainmentChange.model_validate(body)
+
+
+def test_the_result_names_the_change_and_the_incidents_it_closed():
+    result = ContainmentResult(
+        agent_id="AGT-001",
+        quarantined=False,
+        correlation_id=ACTION,
+        closed_incidents=["INC-000042"],
+    )
+
+    assert result.model_dump(mode="json") == {
+        "agent_id": "AGT-001",
+        "quarantined": False,
+        "correlation_id": ACTION,
+        "closed_incidents": ["INC-000042"],
+    }
+    with pytest.raises(ValidationError):
+        ContainmentResult(
+            agent_id="AGT-001",
+            quarantined=False,
+            correlation_id=ACTION,
+            closed_incidents=["INC-42"],
+        )

@@ -41,7 +41,14 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from sentinel_audit.store import AuditStore
-from sentinel_contracts import AuditEventType, AuditRecord, Decision, ReasonCode
+from sentinel_contracts import (
+    AuditEventType,
+    AuditRecord,
+    Decision,
+    IncidentKind,
+    ReasonCode,
+)
+from sentinel_contracts.incidents import incident_id
 from sentinel_gateway.checks import (
     BLOCKING_REASONS,
     NO_OBJECTION,
@@ -140,6 +147,10 @@ class ContainmentTrail(Protocol):
         decided from ``since`` on and after position ``after``, oldest first."""
         ...
 
+    def open_quarantine_incidents(self, agent_id: str) -> tuple[str, ...]:
+        """IDs of the agent's quarantine incidents nobody has closed, oldest first."""
+        ...
+
 
 class StoreContainment:
     """Containment from the audit trail in PostgreSQL."""
@@ -167,6 +178,12 @@ class StoreContainment:
             for row in rows
             if counted_in_trace(row["checks"])
         )
+
+    def open_quarantine_incidents(self, agent_id: str) -> tuple[str, ...]:
+        positions = self._store.open_incidents(
+            agent_id=agent_id, kind=IncidentKind.QUARANTINE.value
+        )
+        return tuple(incident_id(position) for position in positions)
 
 
 class RecordedContainment:
@@ -212,6 +229,21 @@ class RecordedContainment:
                 counted.append(record.correlation_id)
         return tuple(counted)
 
+    def open_quarantine_incidents(self, agent_id: str) -> tuple[str, ...]:
+        opened: dict[str, None] = {}
+        for position, record in enumerate(self._records(), start=1):
+            payload = record.payload
+            if payload.get("agent_id") != agent_id:
+                continue
+            if (
+                record.event_type is AuditEventType.INCIDENT_OPENED
+                and payload.get("kind") == IncidentKind.QUARANTINE.value
+            ):
+                opened[incident_id(position)] = None
+            elif record.event_type is AuditEventType.INCIDENT_CLOSED:
+                opened.pop(str(payload.get("incident_id")), None)
+        return tuple(opened)
+
 
 class NoContainment:
     """For a sink that keeps nothing to read back: no agent has ever been contained."""
@@ -222,6 +254,9 @@ class NoContainment:
     def violations(
         self, agent_id: str, *, since: datetime, after: int
     ) -> tuple[str, ...]:
+        return ()
+
+    def open_quarantine_incidents(self, agent_id: str) -> tuple[str, ...]:
         return ()
 
 

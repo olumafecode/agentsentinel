@@ -515,6 +515,38 @@ class TestContainment:
         assert [row["correlation_id"] for row in rows] == [after.correlation_id]
 
 
+class TestOpenIncidents:
+    @pytest.fixture
+    def write(self, store, record):
+        def event(event_type, **payload):
+            return store.record(
+                record(event_type=event_type, decision=None, payload=payload)
+            )
+
+        return event
+
+    def test_an_agent_s_incidents_of_a_kind_that_nobody_closed(self, store, write):
+        first = write(
+            AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+        )
+        second = write(
+            AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+        )
+        write(AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="bulk_export")
+        write(AuditEventType.INCIDENT_OPENED, agent_id="AGT-002", kind="quarantine")
+        write(
+            AuditEventType.INCIDENT_CLOSED,
+            agent_id="AGT-001",
+            incident_id=f"INC-{first.position:06d}",
+            reason="Released after review",
+        )
+
+        assert store.open_incidents(agent_id="AGT-001", kind="quarantine") == [
+            second.position
+        ]
+        assert store.open_incidents(agent_id="AGT-003", kind="quarantine") == []
+
+
 class TestPrivileges:
     @pytest.mark.parametrize(
         "statement",

@@ -5,7 +5,7 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprints 2 and 3 |
-| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions), US-06b (US-06b.1, incidents), US-05 (US-05.1 and US-05.2, quarantine) |
+| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions), US-06b (US-06b.1, incidents), US-05 (US-05.1 to US-05.3, quarantine, kill switch and release) |
 | Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-17, FR-18; NFR-01, NFR-02, NFR-03, NFR-06 |
 | Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md), [ADR-020](../../docs/adr/ADR-020-approval-service.md), [ADR-021](../../docs/adr/ADR-021-settling-held-actions.md), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) |
 
@@ -25,6 +25,8 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | Method and path | What it does |
 |---|---|
 | `POST /v1/actions/evaluate` | Decides on one action and, if it is allowed, runs it at the bank |
+| `POST /v1/agents/{agent_id}/quarantine` | The kill switch: quarantines the agent at once. Administrators only. See "Kill switch and release" below |
+| `POST /v1/agents/{agent_id}/release` | Releases a quarantined agent and closes its quarantine incidents. Administrators only |
 | `GET /healthz` | Liveness: the process is up |
 | `GET /readyz` | Readiness: the audit trail can be written and OPA answers; HTTP 503 while either cannot. It also reports whether the risk engine, the explanation service and the approval service answer, without depending on any of them; `approvals` is `not_configured` without `APPROVAL_SERVICE_KEY` |
 | `GET /docs` | Interactive API documentation |
@@ -172,6 +174,25 @@ The `repeated_violations` check quarantines an agent on its third blocked action
 
 The count and the window are the bank policy's quarantine settings in `policies/opa/agentsentinel/data.json`; `tests/test_gateway_matches_bank.py` fails if the gateway's differ.
 
+## Kill switch and release
+
+An administrator may quarantine any agent at any time (IRS-3.2), and only an administrator may release a quarantined one (IRS-6.1). Both are `POST` requests with the administrator's staff token from the approval service's `POST /v1/staff/sign-in`, and a reason (`control.py`, ADR-024):
+
+```
+POST /v1/agents/AGT-001/quarantine
+Authorization: Bearer <staff token>
+
+{"reason": "Odd refunds tonight; stopping Vera while we look"}
+```
+
+- The gateway asks the approval service who the token belongs to (`GET /v1/staff/me`). Only an active administrator may go on; the auditor and every other role get HTTP 403, and nothing is written. A missing or unknown token gets 401, and 503 means the approval service could not answer.
+- Each change is written under a new correlation ID with the administrator's staff ID as the actor. Quarantine writes `agent_quarantined` and opens a critical quarantine incident. Release writes `agent_released` and closes every quarantine incident about the agent that is still open, the one its repeated violations opened included.
+- The answer names the agent, whether it is quarantined now, the correlation ID and any incidents the release closed. The correlation ID is in `X-Correlation-ID` too.
+- Quarantining an agent that is already quarantined, or releasing one that is not, gets 409 and changes nothing. So does a second change to the same agent while one is under way.
+- A reason must be 3 to 500 characters (422 otherwise), and an unknown agent gets 404.
+
+Vera's scenario runner uses both to give her a clean record before each scenario (`apps/banking-agent`).
+
 ## History
 
 The risk engine and the velocity limits need the actions before the one being decided. The gateway reads them from the audit trail, once per action and only when a check asks (`history.py`, ADR-018):
@@ -235,7 +256,7 @@ Nothing else changes: the orchestrator places the check by stage, applies the pr
 | `RISK_TIMEOUT_SECONDS` | No | Default 1, at most 10. A slower answer counts as the engine being unavailable |
 | `RAG_SERVICE_URL` | No | Default `http://localhost:8003`. The explanation service |
 | `RAG_TIMEOUT_SECONDS` | No | Default 20, at most 60. A slower answer leaves the decision unexplained. Longer than the service's own slowest answer, which falls back to its fixed text after 8 seconds for the language model and 5 for its database |
-| `APPROVAL_SERVICE_URL` | No | Default `http://localhost:8004`. The approval service |
+| `APPROVAL_SERVICE_URL` | No | Default `http://localhost:8004`. The approval service, which holds actions and says who a staff token belongs to |
 | `APPROVAL_SERVICE_KEY` | No | Shared with the approval service, at least 32 characters. Without it no action can be held: HUMAN_REVIEW becomes BLOCK with `DEPENDENCY_UNAVAILABLE` |
 | `APPROVAL_TIMEOUT_SECONDS` | No | Default 3, at most 10. A slower answer when holding an action blocks it |
 | `SETTLEMENT_INTERVAL_SECONDS` | No | Default 2, from 0.5 to 60. How often the gateway collects the actions staff have settled |

@@ -24,6 +24,8 @@ The bank policy gives POLICY_DENY only for a bulk export of customer records
 
 The gateway writes what ``incident_for`` returns as the payload of
 ``incident_opened``, after the action's final event and under its correlation ID.
+An administrator's kill switch opens a critical quarantine incident too
+(``kill_switch_incident``), under the correlation ID of the change (control.py).
 """
 
 from collections.abc import Iterable, Sequence
@@ -155,6 +157,19 @@ def incident_for(
                 agent_id, rule.kind, rule.severity, summary, [correlation_id]
             )
     return None
+
+
+def kill_switch_incident(
+    correlation_id: str, *, agent_id: str, agent_name: str, staff_id: str
+) -> IncidentOpened:
+    """The critical incident an administrator's kill switch opens (IRS-3.2)."""
+    return _opened(
+        agent_id,
+        IncidentKind.QUARANTINE,
+        IncidentSeverity.CRITICAL,
+        f"{agent_name} ({agent_id}) quarantined by {staff_id} with the kill switch",
+        [correlation_id],
+    )
 
 
 def _opened(

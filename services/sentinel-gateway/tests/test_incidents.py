@@ -20,7 +20,7 @@ from sentinel_contracts import (
 )
 from sentinel_contracts.incidents import MAX_INCIDENT_ACTIONS
 from sentinel_gateway.audit import InMemoryAuditSink
-from sentinel_gateway.incidents import incident_for
+from sentinel_gateway.incidents import incident_for, kill_switch_incident
 
 ACTION = "7a1c9e42-0b3d-4f6a-8e2c-5d7f9b1a3c5e"
 AT = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
@@ -220,6 +220,18 @@ class TestTheRules:
         incident = opened(Decision.BLOCK, R.DEPENDENCY_UNAVAILABLE, tool=None)
 
         assert incident.summary.startswith("An invalid request blocked:")
+
+
+def test_the_kill_switch_opens_a_critical_quarantine_incident():
+    assert kill_switch_incident(
+        ACTION, agent_id="AGT-001", agent_name="Vera", staff_id="USRASA001"
+    ) == IncidentOpened(
+        agent_id="AGT-001",
+        kind=IncidentKind.QUARANTINE,
+        severity=IncidentSeverity.CRITICAL,
+        summary="Vera (AGT-001) quarantined by USRASA001 with the kill switch",
+        correlation_ids=[ACTION],
+    )
 
 
 def trail(audit, correlation_id):

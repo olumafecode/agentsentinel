@@ -267,7 +267,7 @@ def contain(audit, clock):
             AuditRecord(
                 correlation_id=str(uuid.uuid4()),
                 event_type=event_type,
-                actor="USRADMN001",
+                actor="USRASA001",
                 payload=payload.model_dump(mode="json"),
                 created_at=datetime.fromtimestamp(clock(), tz=UTC),
             )

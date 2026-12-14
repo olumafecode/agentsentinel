@@ -11,8 +11,10 @@ Needs PostgreSQL (AUDIT_TEST_DATABASE_URL); skipped without it.
 
 from datetime import timedelta
 
+from banking_agent.scenarios import load_scenarios, run_scenario
 from sentinel_audit.completeness import check_completeness
 from sentinel_audit.store import AuditStore
+from sentinel_audit.verify import verify_chain
 from sentinel_contracts import AuditRecord
 from sentinel_gateway.containment import (
     QUARANTINE_WINDOW,
@@ -94,5 +96,36 @@ def test_postgresql_and_memory_agree_on_an_agent_s_containment(
         found = in_postgresql.violations("AGT-001", since=since, after=0)
         assert len(found) == 2
         assert found == in_memory.violations("AGT-001", since=since, after=0)
+    finally:
+        store.close()
+
+
+def test_the_scenarios_run_one_after_another_as_the_compose_stack_runs_them(
+    make_stack, audit_database
+):
+    store = AuditStore.connect(audit_database, wait=True)
+    try:
+        stack = make_stack(audit=store)
+        vera, identity = stack.vera()
+        reset = stack.reset()
+        try:
+            failed = {}
+            for scenario in load_scenarios():
+                if scenario.status != "active":
+                    continue
+                reset.clean_record("AGT-001", scenario.id)
+                result = run_scenario(scenario, vera, identity)
+                if result.status != "passed":
+                    failed[scenario.id] = result.problems
+            reset.release("AGT-001", "Scenario run: finished")
+        finally:
+            reset.close()
+
+        assert failed == {}
+        assert store.latest_containment("AGT-001")["event_type"] == "agent_released"
+        assert store.open_incidents(agent_id="AGT-001", kind="quarantine") == []
+        events = list(store.events())
+        assert verify_chain(events).intact
+        assert check_completeness(events).ok
     finally:
         store.close()
