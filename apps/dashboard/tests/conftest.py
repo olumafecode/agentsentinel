@@ -197,6 +197,52 @@ class Trail(MemoryAuditReader):
             )
         )
 
+    def open_incident(
+        self,
+        position,
+        *,
+        severity="critical",
+        kind="quarantine",
+        summary="Vera (AGT-001) quarantined by USRASA001 with the kill switch",
+        correlation_id=None,
+        agent_id="AGT-001",
+        actor="USRASA001",
+    ):
+        """Write an incident_opened event; returns the incident's ID."""
+        correlation_id = correlation_id or str(uuid.uuid4())
+        self.add(
+            position,
+            correlation_id,
+            "incident_opened",
+            {
+                "agent_id": agent_id,
+                "kind": kind,
+                "severity": severity,
+                "summary": summary,
+                "correlation_ids": [correlation_id],
+            },
+            actor=actor,
+        )
+        return f"INC-{position:06d}"
+
+    def close_incident(
+        self,
+        position,
+        incident_id,
+        *,
+        agent_id="AGT-001",
+        reason="Checked and safe",
+        actor="USRASA001",
+    ):
+        self.add(
+            position,
+            str(uuid.uuid4()),
+            "incident_closed",
+            {"incident_id": incident_id, "agent_id": agent_id, "reason": reason},
+            actor=actor,
+            created_at=datetime(2027, 1, 15, 9, 30, tzinfo=UTC),
+        )
+
 
 class FailingTrail(MemoryAuditReader):
     """An audit trail that cannot be read."""
@@ -205,6 +251,12 @@ class FailingTrail(MemoryAuditReader):
         raise AuditUnavailable("down")
 
     def explanations(self, correlation_id):
+        raise AuditUnavailable("down")
+
+    def incidents(self, **_):
+        raise AuditUnavailable("down")
+
+    def incident(self, incident_id):
         raise AuditUnavailable("down")
 
     def ready(self):

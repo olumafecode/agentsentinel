@@ -7,7 +7,12 @@ import pytest
 from psycopg.conninfo import make_conninfo
 
 from approval_service.staff import SEED_STAFF
-from dashboard.audit import AuditUnavailable, PostgresAuditReader
+from dashboard.audit import (
+    AuditRow,
+    AuditUnavailable,
+    MemoryAuditReader,
+    PostgresAuditReader,
+)
 from dashboard.config import Settings
 from sentinel_audit.store import AuditStore
 from sentinel_contracts import AuditEventType, AuditRecord
@@ -94,6 +99,55 @@ def test_explanations_come_oldest_first(trail, reader):
     assert reader.explanations(str(uuid.uuid4())) == []
 
 
+def incident(trail, *, severity="critical", agent_id="AGT-001"):
+    """Open an incident the way the gateway does; returns its correlation ID."""
+    return trail(
+        (
+            AuditEventType.INCIDENT_OPENED,
+            {
+                "agent_id": agent_id,
+                "kind": "quarantine",
+                "severity": severity,
+                "summary": "Vera (AGT-001) quarantined by USRASA001 with the kill switch",
+                "correlation_ids": [str(uuid.uuid4())],
+            },
+        )
+    )
+
+
+def test_incidents_are_read_with_whether_they_are_closed(trail, reader):
+    incident(trail)
+    incident(trail, severity="high")
+    trail(
+        (
+            AuditEventType.INCIDENT_CLOSED,
+            {
+                "incident_id": "INC-000001",
+                "agent_id": "AGT-001",
+                "reason": "Checked and safe",
+            },
+        )
+    )
+    incident(trail, agent_id="AGT-002")
+
+    every = reader.incidents()
+    assert [row.incident.incident_id for row in every] == [
+        "INC-000004",
+        "INC-000002",
+        "INC-000001",
+    ]
+    first = reader.incident("INC-000001")
+    assert first.incident.status == "closed"
+    assert first.closed_reason == "Checked and safe"
+    assert first.closed_by == "sentinel-gateway"
+    assert first.incident.closed_at == START
+    assert first.kind == "quarantine"
+    still_open = reader.incidents(open_only=True, severity="critical")
+    assert [row.incident.incident_id for row in still_open] == ["INC-000004"]
+    assert reader.incident("INC-000003") is None
+    assert reader.incident("INC-999999") is None
+
+
 def test_the_reader_is_ready_with_an_empty_trail(reader):
     assert reader.ready()
     assert reader.events() == []
@@ -108,6 +162,8 @@ def test_a_wrong_password_makes_the_trail_unavailable(audit_database):
             reader.events()
         with pytest.raises(AuditUnavailable):
             reader.explanations(str(uuid.uuid4()))
+        with pytest.raises(AuditUnavailable):
+            reader.incidents()
     finally:
         reader.close()
 
@@ -128,3 +184,33 @@ def test_the_dashboard_shows_the_trail_it_reads(
         assert viewer.status_code == 200
         assert "5 events of" in viewer.text
         assert browser.get("/readyz").json()["audit"] == "ready"
+
+
+def test_an_incident_that_cannot_be_read_is_left_out(caplog):
+    good = {
+        "agent_id": "AGT-001",
+        "kind": "quarantine",
+        "severity": "critical",
+        "summary": "Vera quarantined",
+        "correlation_ids": [str(uuid.uuid4())],
+    }
+    rows = [
+        AuditRow(
+            position=position,
+            event_id=f"EVT-{position:06d}",
+            correlation_id=str(uuid.uuid4()),
+            event_type="incident_opened",
+            actor="sentinel-gateway",
+            decision=None,
+            policy_version=None,
+            model_version=None,
+            payload=payload,
+            created_at=START,
+        )
+        for position, payload in ((1, good), (2, {"severity": "critical"}))
+    ]
+
+    found = MemoryAuditReader(rows).incidents()
+
+    assert [row.incident.incident_id for row in found] == ["INC-000001"]
+    assert "incident at position 2 could not be read" in caplog.text

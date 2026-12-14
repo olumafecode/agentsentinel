@@ -11,6 +11,8 @@ change or a disabled account takes effect on the next click.
 - Lapse time: for everyone to read, and administrators and auditors to change.
 - Staff, change log and audit trail: administrators manage staff; auditors read all
   three and change nobody (US-35, ADR-023).
+- Incidents: every member of staff sees the open critical incidents at the top of
+  every page, and each incident's own page (US-05.4, ADR-024).
 
 The roles each page needs mirror the approval service's, which decides in the end:
 a page shown to the wrong role would still be refused there.
@@ -23,7 +25,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
@@ -42,6 +44,7 @@ from dashboard.audit import (
     EVENT_TYPES,
     AuditReader,
     AuditUnavailable,
+    IncidentRow,
     PostgresAuditReader,
 )
 from dashboard.config import Settings
@@ -76,7 +79,11 @@ VIEWS = {
     "all": "All",
 }
 AUDIT_PAGE = 50
+INCIDENT_PAGE = 100
+ALERTS_SHOWN = 5
+"""Open critical incidents listed at the top of every page; the rest are a link away."""
 APPROVAL_ID = re.compile(r"APR-\d{6}")
+INCIDENT_ID = re.compile(r"INC-\d{6}")
 STAFF_ID = re.compile(r"USR[A-Z]{2,5}\d{3}")
 SECTIONS = {
     "approvals.html": "approvals",
@@ -86,6 +93,8 @@ SECTIONS = {
     "staff.html": "staff",
     "changes.html": "changes",
     "audit.html": "audit",
+    "incidents.html": "incidents",
+    "incident.html": "incidents",
 }
 """Which menu entry each page belongs to."""
 NOTICES = {
@@ -217,6 +226,20 @@ def create_app(
             raise SignInNeeded(ended=True) from exc
         return Visit(token, member, form_token(settings.session_key, token))
 
+    def alerts(current: Visit | None) -> tuple[list[IncidentRow], str | None]:
+        """The open critical incidents for the top of the page (IRS-4.1)."""
+        if current is None or audit is None:
+            return [], None
+        try:
+            found = audit.incidents(
+                open_only=True, severity="critical", limit=INCIDENT_PAGE
+            )
+        except AuditUnavailable:
+            return [], (
+                "Critical incidents could not be read from the audit trail just now."
+            )
+        return [shown(row, current) for row in found], None
+
     def page(
         request: Request,
         template: str,
@@ -225,12 +248,16 @@ def create_app(
         status_code: int = 200,
         **context: Any,
     ) -> HTMLResponse:
+        critical, alerts_error = alerts(current)
         defaults = {
             "visit": current,
             "audit_on": audit is not None,
             "section": SECTIONS.get(template, ""),
             "notice": None,
             "error": None,
+            "alerts": critical,
+            "alerts_shown": ALERTS_SHOWN,
+            "alerts_error": alerts_error,
         }
         return templates.TemplateResponse(
             request, template, {**defaults, **context}, status_code=status_code
@@ -703,6 +730,56 @@ def create_app(
             request, "changes.html", current, changes=api.admin_changes(current.token)
         )
 
+    # Incidents
+
+    @app.get("/incidents", response_class=HTMLResponse)
+    def incidents_page(request: Request, view: str = "open") -> Response:
+        current = visit(request)
+        view = view if view in ("open", "all") else "open"
+        context: dict[str, Any] = {"view": view, "incidents": [], "error": None}
+        if audit is None:
+            context["error"] = (
+                "The audit trail is not connected: set AUDIT_READER_DATABASE_URL."
+            )
+            return page(request, "incidents.html", current, status_code=503, **context)
+        try:
+            found = audit.incidents(open_only=view == "open", limit=INCIDENT_PAGE)
+        except AuditUnavailable:
+            context["error"] = (
+                "The audit trail could not be read. Try again in a moment."
+            )
+            return page(request, "incidents.html", current, status_code=503, **context)
+        context["incidents"] = [shown(row, current) for row in found]
+        return page(request, "incidents.html", current, **context)
+
+    @app.get("/incidents/{incident_id}", response_class=HTMLResponse)
+    def incident_page(request: Request, incident_id: str) -> Response:
+        current = visit(request)
+        known(INCIDENT_ID, incident_id)
+        if audit is None:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not connected",
+                message="Set AUDIT_READER_DATABASE_URL to read incidents.",
+            )
+        try:
+            found = audit.incident(incident_id)
+        except AuditUnavailable:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not available",
+                message="The incident could not be read. Try again in a moment.",
+            )
+        if found is None:
+            raise StarletteHTTPException(404)
+        return page(request, "incident.html", current, row=shown(found, current))
+
     @app.get("/admin/audit", response_class=HTMLResponse)
     def audit_page(
         request: Request,
@@ -764,9 +841,24 @@ def _environment() -> jinja2.Environment:
         TOOL=wording.TOOL,
         REASON=wording.REASON,
         EVENT=wording.EVENT,
+        SEVERITY=wording.SEVERITY,
+        INCIDENT_STATUS=wording.INCIDENT_STATUS,
+        INCIDENT_KIND=wording.INCIDENT_KIND,
     )
     env.filters["pretty"] = _pretty
     return env
+
+
+def shown(row: IncidentRow, current: Visit) -> IncidentRow:
+    """The incident as this member of staff may see it: account, transaction and
+    dispute numbers masked unless their roles show them in full."""
+    if current.full_numbers:
+        return row
+    incident = row.incident.model_copy(
+        update={"summary": wording.mask(row.incident.summary)}
+    )
+    reason = wording.mask(row.closed_reason) if row.closed_reason else None
+    return replace(row, incident=incident, closed_reason=reason)
 
 
 def _pretty(value: Any) -> str:

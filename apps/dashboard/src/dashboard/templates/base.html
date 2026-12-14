@@ -14,6 +14,7 @@
     <nav aria-label="Main">
       <ul>
         <li><a href="/approvals"{% if section == "approvals" %} aria-current="page"{% endif %}>Approvals</a></li>
+        <li><a href="/incidents"{% if section == "incidents" %} aria-current="page"{% endif %}>Incidents</a></li>
         {% if visit.reports %}
         <li><a href="/reports"{% if section == "reports" %} aria-current="page"{% endif %}>Reports</a></li>
         {% endif %}
@@ -36,6 +37,18 @@
     {% endif %}
   </header>
   <main id="main" tabindex="-1">
+    {% if alerts %}
+    <section class="alarm" aria-label="Open critical incidents">
+      <p><strong>{{ alerts | length }} critical incident{% if alerts | length != 1 %}s{% endif %} open.</strong> Look into {% if alerts | length == 1 %}it{% else %}them{% endif %} now.</p>
+      <ul>
+        {% for row in alerts[:alerts_shown] %}
+        <li><a href="/incidents/{{ row.incident.incident_id }}">{{ row.incident.incident_id }}</a>: {{ row.incident.summary }} (opened {{ when(row.incident.opened_at) }})</li>
+        {% endfor %}
+      </ul>
+      {% if alerts | length > alerts_shown %}<p><a href="/incidents">See all {{ alerts | length }} open critical incidents</a></p>{% endif %}
+    </section>
+    {% endif %}
+    {% if alerts_error %}<p class="problem" role="alert">{{ alerts_error }}</p>{% endif %}
     {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
     {% if error %}<p class="problem" role="alert">{{ error }}</p>{% endif %}
     {% block content %}{% endblock %}
