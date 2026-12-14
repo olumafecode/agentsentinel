@@ -50,6 +50,9 @@ th { background: var(--panel); }
 .empty { color: var(--muted); }
 .notice { background: var(--good-bg); color: var(--good-ink); padding: 0.75rem 1rem; border-left: 4px solid var(--good-ink); }
 .problem { background: var(--bad-bg); color: var(--bad-ink); padding: 0.75rem 1rem; border-left: 4px solid var(--bad-ink); }
+.alarm { background: var(--bad-bg); color: var(--bad-ink); padding: 0.75rem 1rem; border: 2px solid var(--bad-ink); margin-bottom: 1rem; }
+.alarm p, .alarm ul { margin: 0.25rem 0; }
+.alarm a { color: var(--bad-ink); font-weight: 700; }
 .status { font-size: 1.1rem; }
 .big { font-size: 2rem; font-weight: 700; margin: 0.5rem 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1.5rem; }

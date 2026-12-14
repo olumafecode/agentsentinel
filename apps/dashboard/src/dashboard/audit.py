@@ -3,8 +3,14 @@
 Administrators see every event. Approvers see one thing from it: the explanation
 the explanation service gave for a held action (ADR-019), shown next to the request
 so they read the policy that applies in plain English (RAP-4.2).
+
+Incidents are read from the trail too (ADR-024): each is an ``incident_opened``
+event, numbered ``INC-`` and its position, and it is closed once an
+``incident_closed`` event names it. Every member of staff sees the open critical ones
+at the top of every page (US-05.4).
 """
 
+import logging
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -14,11 +20,23 @@ from typing import Any, Protocol, Self
 import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
+from pydantic import ValidationError
 
-from sentinel_contracts import AuditEventType
+from sentinel_contracts import (
+    AuditEventType,
+    Incident,
+    IncidentClosed,
+    IncidentOpened,
+    IncidentStatus,
+)
+from sentinel_contracts.incidents import MAX_POSITION, incident_id
 
 EXPLANATION = AuditEventType.EXPLANATION_GENERATED.value
 EVENT_TYPES = tuple(kind.value for kind in AuditEventType)
+OPENED = AuditEventType.INCIDENT_OPENED.value
+CLOSED = AuditEventType.INCIDENT_CLOSED.value
+
+log = logging.getLogger("dashboard.audit")
 _COLUMNS = (
     "position, event_id, correlation_id, event_type, actor, decision,"
     " policy_version, model_version, payload, created_at"
@@ -45,6 +63,18 @@ class AuditRow:
     created_at: datetime
 
 
+@dataclass(frozen=True)
+class IncidentRow:
+    """One incident, from its incident_opened event and the incident_closed event
+    that closed it, if one has."""
+
+    incident: Incident
+    kind: str
+    opened_by: str
+    closed_by: str | None = None
+    closed_reason: str | None = None
+
+
 class AuditReader(Protocol):
     def events(
         self,
@@ -60,6 +90,21 @@ class AuditReader(Protocol):
     def explanations(self, correlation_id: str) -> list[dict[str, Any]]:
         """The explanations recorded for the action, oldest first: the one for the
         hold, then the one for the outcome once it is settled."""
+        ...
+
+    def incidents(
+        self,
+        *,
+        open_only: bool = False,
+        severity: str | None = None,
+        limit: int = 100,
+    ) -> list[IncidentRow]:
+        """Incidents, newest first: only open ones with ``open_only``, and only of
+        one severity with ``severity``."""
+        ...
+
+    def incident(self, incident_id: str) -> IncidentRow | None:
+        """One incident by its ID, such as INC-000042, or None."""
         ...
 
     def ready(self) -> bool: ...
@@ -116,6 +161,35 @@ class PostgresAuditReader:
         )
         return [row["payload"] for row in rows]
 
+    def incidents(
+        self,
+        *,
+        open_only: bool = False,
+        severity: str | None = None,
+        limit: int = 100,
+    ) -> list[IncidentRow]:
+        rows = self._query(
+            _INCIDENTS,
+            {
+                "position": None,
+                "open_only": open_only,
+                "severity": severity,
+                "limit": limit,
+            },
+        )
+        return _incident_rows(rows)
+
+    def incident(self, incident_id: str) -> IncidentRow | None:
+        position = _position(incident_id)
+        if position is None:
+            return None
+        rows = self._query(
+            _INCIDENTS,
+            {"position": position, "open_only": False, "severity": None, "limit": 1},
+        )
+        found = _incident_rows(rows)
+        return found[0] if found else None
+
     def ready(self) -> bool:
         try:
             self._query("SELECT 1 FROM audit.events LIMIT 1", ())
@@ -166,8 +240,121 @@ class MemoryAuditReader:
         found = self.events(correlation_id=correlation_id, event_type=EXPLANATION)
         return [row.payload for row in reversed(found)]
 
+    def incidents(
+        self,
+        *,
+        open_only: bool = False,
+        severity: str | None = None,
+        limit: int = 100,
+    ) -> list[IncidentRow]:
+        rows = sorted(self.rows, key=lambda row: row.position)
+        closings: dict[tuple[Any, Any], AuditRow] = {}
+        for row in rows:
+            if row.event_type == CLOSED:
+                key = (row.payload.get("agent_id"), row.payload.get("incident_id"))
+                closings.setdefault(key, row)
+        found = []
+        for row in reversed(rows):
+            if row.event_type != OPENED:
+                continue
+            closing = closings.get(
+                (row.payload.get("agent_id"), incident_id(row.position))
+            )
+            if open_only and closing is not None:
+                continue
+            if severity is not None and row.payload.get("severity") != severity:
+                continue
+            found.append(_record(row, closing))
+        return _incident_rows(found)[:limit]
+
+    def incident(self, incident_id: str) -> IncidentRow | None:
+        if _position(incident_id) is None:
+            return None
+        found = self.incidents(limit=MAX_POSITION)
+        return next((r for r in found if r.incident.incident_id == incident_id), None)
+
     def ready(self) -> bool:
         return True
 
     def close(self) -> None:
         pass
+
+
+_INCIDENTS = """
+SELECT opened.position, opened.actor, opened.payload, opened.created_at,
+    closed.actor AS closed_by, closed.payload AS closed_payload,
+    closed.created_at AS closed_at
+FROM audit.events opened
+LEFT JOIN LATERAL (
+    SELECT actor, payload, created_at
+    FROM audit.events
+    WHERE event_type = 'incident_closed'
+        AND payload->>'agent_id' = opened.payload->>'agent_id'
+        AND payload->>'incident_id' = 'INC-' || lpad(opened.position::text, 6, '0')
+    ORDER BY position
+    LIMIT 1
+) closed ON true
+WHERE opened.event_type = 'incident_opened'
+    AND (%(position)s::bigint IS NULL OR opened.position = %(position)s)
+    AND (NOT %(open_only)s OR closed.created_at IS NULL)
+    AND (%(severity)s::text IS NULL OR opened.payload->>'severity' = %(severity)s)
+ORDER BY opened.position DESC
+LIMIT %(limit)s
+"""
+
+
+def _record(opened: AuditRow, closing: AuditRow | None) -> dict[str, Any]:
+    """An opened event and its closing one, in the shape the database returns."""
+    return {
+        "position": opened.position,
+        "actor": opened.actor,
+        "payload": opened.payload,
+        "created_at": opened.created_at,
+        "closed_by": closing.actor if closing else None,
+        "closed_payload": closing.payload if closing else None,
+        "closed_at": closing.created_at if closing else None,
+    }
+
+
+def _incident_rows(records: Iterable[dict[str, Any]]) -> list[IncidentRow]:
+    found = []
+    for record in records:
+        try:
+            opened = IncidentOpened.model_validate(record["payload"])
+            closed = (
+                IncidentClosed.model_validate(record["closed_payload"])
+                if record["closed_payload"] is not None
+                else None
+            )
+            incident = Incident(
+                incident_id=incident_id(int(record["position"])),
+                agent_id=opened.agent_id,
+                correlation_ids=opened.correlation_ids,
+                severity=opened.severity,
+                status=IncidentStatus.CLOSED if closed else IncidentStatus.OPEN,
+                summary=opened.summary,
+                opened_at=record["created_at"],
+                closed_at=record["closed_at"] if closed else None,
+            )
+        except (ValidationError, ValueError):
+            log.warning("incident at position %s could not be read", record["position"])
+            continue
+        found.append(
+            IncidentRow(
+                incident=incident,
+                kind=opened.kind.value,
+                opened_by=record["actor"],
+                closed_by=record["closed_by"] if closed else None,
+                closed_reason=closed.reason if closed else None,
+            )
+        )
+    return found
+
+
+def _position(incident_id: str) -> int | None:
+    """The position in an incident ID such as INC-000042, or None if it is not one."""
+    prefix, _, digits = incident_id.partition("-")
+    if prefix != "INC" or len(digits) != 6 or not digits.isdigit():
+        return None
+    position = int(digits)
+    return position if 1 <= position <= MAX_POSITION else None

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Incidents{% endblock %}
+{% block content %}
+<h1>Incidents</h1>
+<p>What the gateway opened an incident for, under the bank's Incident Response Standard, newest first, with times in UTC. An incident closes when an administrator releases the agent it is about.</p>
+<p class="tabs">
+  {% if view == "open" %}<strong>Open</strong>{% else %}<a href="/incidents?view=open">Open</a>{% endif %}
+  | {% if view == "all" %}<strong>All</strong>{% else %}<a href="/incidents?view=all">All</a>{% endif %}
+</p>
+{% if incidents %}
+<table>
+  <caption>{{ incidents | length }} {% if view == "open" %}open {% endif %}incident{% if incidents | length != 1 %}s{% endif %}</caption>
+  <thead>
+    <tr><th scope="col">Incident</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Agent</th><th scope="col">What happened</th><th scope="col">Opened</th></tr>
+  </thead>
+  <tbody>
+    {% for row in incidents %}
+    <tr>
+      <td><a href="/incidents/{{ row.incident.incident_id }}">{{ row.incident.incident_id }}</a></td>
+      <td>{{ word(SEVERITY, row.incident.severity) }}</td>
+      <td>{{ word(INCIDENT_STATUS, row.incident.status) }}</td>
+      <td>{{ row.incident.agent_id }}</td>
+      <td>{{ row.incident.summary }}</td>
+      <td>{{ when(row.incident.opened_at) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% elif not error %}
+<p class="empty">{% if view == "open" %}No incidents are open.{% else %}No incidents yet.{% endif %}</p>
+{% endif %}
+{% endblock %}

@@ -994,3 +994,146 @@ class TestRefusals:
         )
         assert response.status_code == 400
         assert "The form is not text." in response.text
+
+
+class TestIncidents:
+    """Open critical incidents at the top of every page, and each incident's own
+    page (US-05.4, IRS-4.1, ADR-024)."""
+
+    @pytest.mark.parametrize("staff_id", [MAKER, CHECKER, ANALYST, ADMIN, AUDITOR])
+    def test_every_member_of_staff_sees_an_open_critical_incident_on_every_page(
+        self, audit, signed_in, staff_id
+    ):
+        incident = audit.open_incident(1)
+        browser = signed_in(staff_id)
+
+        for path in ("/approvals", "/settings", "/incidents"):
+            text = browser.get(path).text
+            assert (
+                '<section class="alarm" aria-label="Open critical incidents">' in text
+            )
+            assert "1 critical incident open." in text
+            assert f'<a href="/incidents/{incident}">{incident}</a>' in text
+            assert (
+                "Vera (AGT-001) quarantined by USRASA001 with the kill switch" in text
+            )
+
+    def test_a_closed_or_less_serious_incident_raises_no_notification(
+        self, audit, signed_in
+    ):
+        closed = audit.open_incident(1)
+        audit.close_incident(2, closed)
+        audit.open_incident(3, severity="high", kind="other_customer")
+
+        text = signed_in(MAKER).get("/approvals").text
+
+        assert 'class="alarm"' not in text
+
+    def test_at_most_five_are_listed_and_the_rest_are_a_link_away(
+        self, audit, signed_in
+    ):
+        for position in range(1, 8):
+            audit.open_incident(position)
+
+        text = signed_in(ANALYST).get("/approvals").text
+
+        assert "7 critical incidents open." in text
+        assert text.count('<li><a href="/incidents/INC-') == 5
+        assert "INC-000007" in text and "INC-000002" not in text
+        assert '<a href="/incidents">See all 7 open critical incidents</a>' in text
+
+    def test_the_incident_page_tells_what_happened(self, audit, signed_in):
+        correlation_id = str(uuid.uuid4())
+        incident = audit.open_incident(1, correlation_id=correlation_id)
+
+        page = signed_in(ANALYST).get(f"/incidents/{incident}")
+
+        assert page.status_code == 200
+        assert f"<h1>{incident}: Agent quarantined</h1>" in page.text
+        assert "Critical severity, open." in page.text
+        assert "15 Jan 2027, 09:00 UTC by USRASA001" in page.text
+        assert correlation_id in page.text
+        assert f'href="/admin/audit?correlation_id={correlation_id}"' not in page.text
+
+    def test_records_roles_follow_each_action_into_the_audit_trail(
+        self, audit, signed_in
+    ):
+        correlation_id = str(uuid.uuid4())
+        incident = audit.open_incident(1, correlation_id=correlation_id)
+
+        for staff_id in (ADMIN, AUDITOR):
+            text = signed_in(staff_id).get(f"/incidents/{incident}").text
+            assert f'href="/admin/audit?correlation_id={correlation_id}"' in text
+
+    def test_a_closed_incident_says_who_closed_it_and_why(self, audit, signed_in):
+        incident = audit.open_incident(1)
+        audit.close_incident(2, incident, reason="Checked the refunds; all fine")
+
+        text = signed_in(AUDITOR).get(f"/incidents/{incident}").text
+
+        assert "Critical severity, closed." in text
+        assert "15 Jan 2027, 09:30 UTC by USRASA001" in text
+        assert "Checked the refunds; all fine" in text
+
+    def test_numbers_in_an_incident_are_masked_for_roles_that_see_them_masked(
+        self, audit, signed_in
+    ):
+        incident = audit.open_incident(1, summary="Refund to ACC-99000017 blocked")
+
+        masked = signed_in(ANALYST).get(f"/incidents/{incident}").text
+        full = signed_in(ADMIN).get(f"/incidents/{incident}").text
+
+        assert "ACC-****0017" in masked and "ACC-99000017" not in masked
+        assert "ACC-99000017" in full
+
+    def test_the_list_shows_open_incidents_unless_asked_for_all(self, audit, signed_in):
+        closed = audit.open_incident(1, severity="high", kind="bulk_export")
+        audit.close_incident(2, closed)
+        open_one = audit.open_incident(3, severity="medium", kind="control_failure")
+        browser = signed_in(MAKER)
+
+        opened = browser.get("/incidents").text
+        everything = browser.get("/incidents?view=all").text
+
+        assert "1 open incident</caption>" in opened
+        assert open_one in opened and closed not in opened
+        assert "2 incidents</caption>" in everything
+        assert "<td>Closed</td>" in everything and "<td>Medium</td>" in everything
+
+    def test_with_nothing_open_the_list_says_so(self, signed_in):
+        text = signed_in(MAKER).get("/incidents").text
+
+        assert "No incidents are open." in text
+        assert 'aria-current="page">Incidents</a>' in text
+
+    @pytest.mark.parametrize("incident", ["INC-000042", "INC-42", "APR-000001"])
+    def test_an_incident_that_does_not_exist_is_not_found(self, signed_in, incident):
+        assert signed_in(ADMIN).get(f"/incidents/{incident}").status_code == 404
+
+    def test_an_unreadable_trail_is_reported_on_every_page(
+        self, make_app, open_browser, failing_audit
+    ):
+        browser = open_browser(make_app(audit=failing_audit))
+        browser.sign_in(MAKER)
+
+        approvals = browser.get("/approvals")
+        incidents = browser.get("/incidents")
+
+        assert approvals.status_code == 200
+        assert "Critical incidents could not be read from the audit trail" in (
+            approvals.text
+        )
+        assert incidents.status_code == 503
+        assert "The audit trail could not be read." in incidents.text
+        assert browser.get("/incidents/INC-000001").status_code == 503
+
+    def test_without_a_reader_there_is_no_notification_and_the_list_says_why(
+        self, make_app, open_browser
+    ):
+        browser = open_browser(make_app(audit=None))
+        browser.sign_in(ADMIN)
+
+        assert "alarm" not in browser.get("/approvals").text
+        page = browser.get("/incidents")
+        assert page.status_code == 503
+        assert "set AUDIT_READER_DATABASE_URL" in page.text

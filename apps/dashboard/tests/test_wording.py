@@ -13,6 +13,9 @@ from sentinel_contracts import (
     ApprovalStatus,
     AuditEventType,
     CheckerDecision,
+    IncidentKind,
+    IncidentSeverity,
+    IncidentStatus,
     MakerDecision,
     ReasonCode,
     StaffRole,
@@ -27,6 +30,9 @@ from sentinel_contracts import (
         (wording.OUTCOME, ApprovalOutcome),
         (wording.REASON, ReasonCode),
         (wording.EVENT, AuditEventType),
+        (wording.SEVERITY, IncidentSeverity),
+        (wording.INCIDENT_STATUS, IncidentStatus),
+        (wording.INCIDENT_KIND, IncidentKind),
     ],
 )
 def test_every_code_has_words(table, codes):

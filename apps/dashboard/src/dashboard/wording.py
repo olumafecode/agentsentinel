@@ -76,6 +76,22 @@ EVENT = {
     "incident_opened": "Incident opened",
     "incident_closed": "Incident closed",
 }
+SEVERITY = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "critical": "Critical",
+}
+INCIDENT_STATUS = {"open": "Open", "closed": "Closed"}
+INCIDENT_KIND = {
+    "quarantine": "Agent quarantined",
+    "fraud_report": "Customer reported fraud",
+    "untrusted_content": "Details came from untrusted content",
+    "other_customer": "Reached for another customer's data",
+    "bulk_export": "Tried to export customer records",
+    "abnormal_sequence": "Unusual sequence of actions",
+    "control_failure": "A safety check could not run",
+}
 _NUMBER = re.compile(r"\b(ACC|TXN|DSP)-(\d+)\b")
 
 

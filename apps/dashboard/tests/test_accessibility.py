@@ -117,6 +117,9 @@ def every_page(desk, audit, signed_in, browser):
     other, _ = desk.hold("update_address", ("HIGH_RISK",))
     audit.add(1, correlation_id, "action_received", {"request": {"tool": "x"}})
     audit.add(2, correlation_id, "decision_made", decision="HUMAN_REVIEW")
+    critical = audit.open_incident(3)
+    closed = audit.open_incident(4, severity="high", kind="other_customer")
+    audit.close_incident(5, closed)
     signed_in(ADMIN).submit("/settings", "/settings", {"lapse_minutes": "90"})
     pages = [
         ("anyone", browser, "/sign-in"),
@@ -138,6 +141,11 @@ def every_page(desk, audit, signed_in, browser):
             "/admin/audit",
             f"/admin/audit?correlation_id={correlation_id}",
             f"/approvals/{uuid.uuid4().hex[:6]}",
+            "/incidents",
+            "/incidents?view=all",
+            f"/incidents/{critical}",
+            f"/incidents/{closed}",
+            "/incidents/INC-999999",
         ]
         pages.extend((staff_id, member, path) for path in paths)
     return pages
@@ -153,7 +161,7 @@ def test_every_page_is_well_structured(every_page):
         except AssertionError as exc:
             raise AssertionError(f"{path} as {who}: {exc}") from exc
         checked += 1
-    assert checked == 63
+    assert checked == 88
 
 
 def test_a_page_with_a_refused_form_is_well_structured(desk, signed_in):
