@@ -31,14 +31,11 @@ def test_every_tool_the_bank_offers_is_known():
     assert "wire_transfer" not in tools
 
 
-def test_an_agents_status_can_change_while_the_gateway_runs():
+def test_the_registry_gives_each_agent_its_starting_status_and_never_changes_it():
     registry = AgentRegistry.load()
 
-    updated = registry.set_status("AGT-001", AgentStatus.QUARANTINED)
-
-    assert updated.status is AgentStatus.QUARANTINED
-    assert registry.get("AGT-001").status is AgentStatus.QUARANTINED
-    assert registry.get("AGT-001").name == "Vera"
+    assert registry.get("AGT-001").status is AgentStatus.ACTIVE
+    assert not hasattr(registry, "set_status")
 
 
 def test_an_unknown_agent_is_not_found():

@@ -38,5 +38,6 @@ def test_the_gateway_runs_context_then_bank_policy_scope_and_risk():
         ("known_tool", Stage.CONTEXT),
         ("bank_policy", Stage.HARD_RULE),
         ("customer_scope", Stage.HARD_RULE),
+        ("repeated_violations", Stage.CONTAINMENT),
         ("risk_model", Stage.RISK),
     ]

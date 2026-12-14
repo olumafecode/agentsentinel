@@ -7,6 +7,9 @@ execution token (ADR-001, ADR-010, ADR-012). An action held for a person waits i
 approval service; a worker thread pays or stops it once staff have settled it
 (ADR-020, ADR-021).
 
+POST /v1/agents/{agent_id}/quarantine and /release are the kill switch and release,
+for administrators, who send their staff token (control.py, ADR-024).
+
 Run with:  uvicorn sentinel_gateway.main:create_app --factory --port 8000
 """
 
@@ -20,12 +23,24 @@ from typing import Any, NoReturn
 import httpx2
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from sentinel_audit.store import AuditStore
-from sentinel_contracts import SESSION_HEADER, ActionOutcome, ProtectedActionRequest
+from sentinel_contracts import (
+    SESSION_HEADER,
+    ActionOutcome,
+    ContainmentChange,
+    ContainmentResult,
+    ProtectedActionRequest,
+)
 from sentinel_gateway import __version__
-from sentinel_gateway.approvals import ApprovalClient, ApprovalDesk
+from sentinel_gateway.approvals import (
+    ApprovalClient,
+    ApprovalDesk,
+    StaffClient,
+    StaffDirectory,
+)
 from sentinel_gateway.audit import (
     AuditSink,
     AuditUnavailable,
@@ -37,6 +52,8 @@ from sentinel_gateway.auth import AgentKeyring, bearer_credentials
 from sentinel_gateway.bank import BankClient, BankOwnershipLookup
 from sentinel_gateway.checks import Check
 from sentinel_gateway.config import ConfigError, Settings
+from sentinel_gateway.containment import containment_for
+from sentinel_gateway.control import AgentControl, ControlRefused
 from sentinel_gateway.decisions import CorrelationConflict, DecisionStore
 from sentinel_gateway.explanations import (
     DEFAULT_WORKERS,
@@ -90,6 +107,7 @@ def create_app(
     risk_client: httpx2.Client | None = None,
     approvals: ApprovalRequester | None = None,
     approvals_client: httpx2.Client | None = None,
+    staff: StaffDirectory | None = None,
     settle_in_background: bool = True,
     explainer: ExplanationService | None = None,
     explainer_client: httpx2.Client | None = None,
@@ -111,6 +129,10 @@ def create_app(
     are paid or stopped by ``app.state.settlement``, every
     SETTLEMENT_INTERVAL_SECONDS while the app runs unless ``settle_in_background``
     is False; tests call ``app.state.settlement.run_once()`` themselves.
+
+    ``staff`` replaces the client that asks the approval service at
+    APPROVAL_SERVICE_URL who a staff token belongs to, for the kill switch and
+    release; it uses ``approvals_client`` too.
     """
     settings = settings or Settings.from_env()
     agents = AgentRegistry.load() if agents is None else agents
@@ -187,6 +209,7 @@ def create_app(
             audit=audit,
             trail=trail_for(audit),
             settings=settings,
+            containment=containment_for(audit),
             explanations=explanations,
             clock=clock,
         )
@@ -197,6 +220,22 @@ def create_app(
         if settlement is not None and settle_in_background
         else None
     )
+    containment = containment_for(audit)
+    owns_staff = staff is None
+    if staff is None:
+        staff = StaffClient(
+            settings.approval_service_url,
+            timeout_seconds=settings.approval_timeout_seconds,
+            client=approvals_client,
+        )
+    control = AgentControl(
+        agents=agents,
+        containment=containment,
+        trail=trail_for(audit),
+        audit=audit,
+        staff=staff,
+        clock=clock,
+    )
     gateway = Gateway(
         settings=settings,
         agents=agents,
@@ -206,6 +245,7 @@ def create_app(
         bank=bank,
         audit=audit,
         history=history_for(audit),
+        containment=containment,
         approvals=approvals,
         explanations=explanations,
         clock=clock,
@@ -220,6 +260,8 @@ def create_app(
             worker.stop(timeout=settings.bank_timeout_seconds * 2)
         if owns_approvals and isinstance(approvals, ApprovalClient):
             approvals.close()
+        if owns_staff and isinstance(staff, StaffClient):
+            staff.close()
         explanations.close(timeout=settings.rag_timeout_seconds)
         if owns_explainer and isinstance(explainer, RagClient):
             explainer.close()
@@ -336,6 +378,72 @@ def create_app(
             headers[REPLAY_HEADER] = "true"
         return JSONResponse(evaluation.outcome.model_dump(mode="json"), headers=headers)
 
+    @app.exception_handler(ControlRefused)
+    async def control_refused(_: Request, exc: ControlRefused) -> JSONResponse:
+        headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
+        return _error(exc.status_code, exc.code, exc.message, headers)
+
+    async def change(request: Request, agent_id: str, quarantine: bool) -> JSONResponse:
+        member = await run_in_threadpool(
+            control.administrator,
+            bearer_credentials(request.headers.get("Authorization")),
+        )
+        _check_length(request.headers.get("Content-Length"))
+        body = _read_body(await request.body())
+        try:
+            reason = ContainmentChange.model_validate(body).reason
+        except ValidationError as exc:
+            raise GatewayError(
+                422,
+                "invalid_request",
+                "send a reason of 3 to 500 characters and nothing else",
+            ) from exc
+        act = control.quarantine if quarantine else control.release
+        try:
+            result = await run_in_threadpool(act, agent_id, by=member, reason=reason)
+        except AuditUnavailable as exc:
+            log.error("an agent's status was not changed: %s", exc)
+            return _error(
+                503,
+                "audit_unavailable",
+                "nothing was changed because it could not be audited; try again",
+            )
+        return JSONResponse(
+            result.model_dump(mode="json"),
+            headers={CORRELATION_HEADER: result.correlation_id},
+        )
+
+    @app.post(
+        "/v1/agents/{agent_id}/quarantine",
+        tags=["agents"],
+        response_model=ContainmentResult,
+        openapi_extra=_CHANGE_DOCS,
+        responses=_CHANGE_RESPONSES
+        | {409: {"description": "The agent is already quarantined"}},
+    )
+    async def quarantine(request: Request, agent_id: str) -> JSONResponse:
+        """The kill switch: quarantine the agent at once (IRS-3.2).
+
+        Every gateway refuses its actions from the next one on, and a critical
+        incident is opened. Administrators only.
+        """
+        return await change(request, agent_id, quarantine=True)
+
+    @app.post(
+        "/v1/agents/{agent_id}/release",
+        tags=["agents"],
+        response_model=ContainmentResult,
+        openapi_extra=_CHANGE_DOCS,
+        responses=_CHANGE_RESPONSES
+        | {409: {"description": "The agent is not quarantined"}},
+    )
+    async def release(request: Request, agent_id: str) -> JSONResponse:
+        """Release a quarantined agent and close its quarantine incidents (IRS-6.1).
+
+        Its count of blocked actions starts again. Administrators only.
+        """
+        return await change(request, agent_id, quarantine=False)
+
     _document_request(app)
     return app
 
@@ -362,6 +470,27 @@ _EVALUATE_DOCS: dict[str, Any] = {
 }
 
 
+_CHANGE_DOCS: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {"$ref": "#/components/schemas/ContainmentChange"}
+            }
+        },
+    },
+    "security": [{"StaffToken": []}],
+}
+_CHANGE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {"description": "The body is not a JSON object"},
+    401: {"description": "The staff token is missing or not valid"},
+    403: {"description": "The member of staff is not an active administrator"},
+    404: {"description": "There is no registered agent with this ID"},
+    422: {"description": "The reason is missing, too short or too long"},
+    503: {"description": "The approval service or the audit trail is unavailable"},
+}
+
+
 def _document_request(app: FastAPI) -> None:
     """Add the request schema and the agent key scheme to /docs.
 
@@ -382,12 +511,19 @@ def _document_request(app: FastAPI) -> None:
             for name, definition in request_schema.pop("$defs", {}).items():
                 schemas.setdefault(name, definition)
             schemas["ProtectedActionRequest"] = request_schema
+            schemas["ContainmentChange"] = ContainmentChange.model_json_schema()
             components["securitySchemes"] = {
                 "AgentKey": {
                     "type": "http",
                     "scheme": "bearer",
                     "description": "The agent's API key from AGENT_KEYS",
-                }
+                },
+                "StaffToken": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "An administrator's token from the approval "
+                    "service's POST /v1/staff/sign-in",
+                },
             }
         return app.openapi_schema
 

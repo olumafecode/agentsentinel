@@ -18,7 +18,7 @@ from sentinel_audit.events import GENESIS_HASH
 from sentinel_audit.migrate import READER_ROLE, migrate
 from sentinel_audit.store import AuditStore
 from sentinel_audit.verify import verify_chain
-from sentinel_contracts import AuditEventType
+from sentinel_contracts import AuditEventType, Decision
 
 READER_PASSWORD = "reader-password-for-tests-only"
 
@@ -406,6 +406,145 @@ class TestHistory:
 
         assert counts == {"get_transactions": 1, "get_customer": 1, "": 1}
         assert store.agent_actions(agent_id="AGT-009", since=NOW) == {}
+
+
+class TestContainment:
+    """What the gateway reads back to know whether an agent is quarantined and how
+    often its actions were blocked (US-05, ADR-024)."""
+
+    @pytest.fixture
+    def contain(self, store, record):
+        def write(event_type, agent_id="AGT-001"):
+            return store.record(
+                record(
+                    event_type=event_type,
+                    decision=None,
+                    payload={"agent_id": agent_id, "reason": "Recorded in a test"},
+                )
+            )
+
+        return write
+
+    @pytest.fixture
+    def decide(self, store, record):
+        """Write one action's action_received and decision_made, and return the
+        stored decision_made event."""
+
+        def write(*, agent="AGT-001", decision=Decision.BLOCK, at=NOW, checks=None):
+            cid = str(uuid.uuid4())
+            store.record(
+                record(
+                    correlation_id=cid,
+                    event_type=AuditEventType.ACTION_RECEIVED,
+                    decision=None,
+                    payload={
+                        **request_payload(cid, agent_id=agent),
+                        "authenticated_agent_id": agent,
+                    },
+                    created_at=at,
+                )
+            )
+            return store.record(
+                record(
+                    correlation_id=cid,
+                    decision=decision,
+                    payload={
+                        "reason_codes": ["OUTSIDE_CUSTOMER_SCOPE"],
+                        "checks": checks or [{"check": "customer_scope"}],
+                    },
+                    created_at=at,
+                )
+            )
+
+        return write
+
+    def test_an_agent_never_contained_has_no_containment_event(self, store, contain):
+        contain(AuditEventType.AGENT_QUARANTINED, agent_id="AGT-002")
+
+        assert store.latest_containment("AGT-001") is None
+
+    def test_the_latest_quarantine_or_release_is_found(self, store, contain):
+        contain(AuditEventType.AGENT_QUARANTINED)
+        released = contain(AuditEventType.AGENT_RELEASED)
+        contain(AuditEventType.INCIDENT_CLOSED)
+
+        assert store.latest_containment("AGT-001") == {
+            "position": released.position,
+            "event_type": "agent_released",
+            "created_at": released.created_at,
+        }
+
+    def test_blocked_decisions_come_oldest_first_with_their_checks(self, store, decide):
+        checks = [{"check": "bank_policy", "decision": "BLOCK"}]
+        first = decide(at=NOW - timedelta(minutes=10), checks=checks)
+        second = decide(decision=Decision.QUARANTINE)
+
+        rows = store.blocked_decisions(
+            agent_id="AGT-001", since=NOW - timedelta(minutes=10), after=0
+        )
+
+        assert rows == [
+            {
+                "position": first.position,
+                "correlation_id": first.correlation_id,
+                "checks": checks,
+            },
+            {
+                "position": second.position,
+                "correlation_id": second.correlation_id,
+                "checks": [{"check": "customer_scope"}],
+            },
+        ]
+
+    def test_only_the_agent_s_blocks_in_the_window_after_the_position_are_read(
+        self, store, decide
+    ):
+        decide(at=NOW - timedelta(minutes=10, seconds=1))
+        before = decide()
+        decide(agent="AGT-002")
+        decide(decision=Decision.ALLOW)
+        decide(decision=Decision.HUMAN_REVIEW)
+        after = decide()
+
+        rows = store.blocked_decisions(
+            agent_id="AGT-001",
+            since=NOW - timedelta(minutes=10),
+            after=before.position,
+        )
+
+        assert [row["correlation_id"] for row in rows] == [after.correlation_id]
+
+
+class TestOpenIncidents:
+    @pytest.fixture
+    def write(self, store, record):
+        def event(event_type, **payload):
+            return store.record(
+                record(event_type=event_type, decision=None, payload=payload)
+            )
+
+        return event
+
+    def test_an_agent_s_incidents_of_a_kind_that_nobody_closed(self, store, write):
+        first = write(
+            AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+        )
+        second = write(
+            AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+        )
+        write(AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="bulk_export")
+        write(AuditEventType.INCIDENT_OPENED, agent_id="AGT-002", kind="quarantine")
+        write(
+            AuditEventType.INCIDENT_CLOSED,
+            agent_id="AGT-001",
+            incident_id=f"INC-{first.position:06d}",
+            reason="Released after review",
+        )
+
+        assert store.open_incidents(agent_id="AGT-001", kind="quarantine") == [
+            second.position
+        ]
+        assert store.open_incidents(agent_id="AGT-003", kind="quarantine") == []
 
 
 class TestPrivileges:

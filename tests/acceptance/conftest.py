@@ -37,6 +37,7 @@ from approval_service.staff import SEED_STAFF
 from banking_agent.agent import Vera
 from banking_agent.gateway import GatewayClient
 from banking_agent.identity import IdentityStandIn
+from banking_agent.reset import AgentReset, ResetSettings
 from dashboard.audit import AuditRow, MemoryAuditReader
 from dashboard.config import Settings as DashboardSettings
 from dashboard.main import create_app as create_dashboard
@@ -224,6 +225,27 @@ class Stack:
             "http://gateway:8000", self.agent_key, client=self.gateway
         )
         return Vera(client, agent_id="AGT-001"), IdentityStandIn(self.session_key)
+
+    def reset(self, staff_id=ADMIN):
+        """The scenario runner's administrator, who gives Vera a clean record."""
+        return AgentReset(
+            "http://gateway:8000",
+            ResetSettings(
+                approval_service_url=APPROVAL_SERVICE_URL,
+                admin_id=staff_id,
+                admin_password=STAFF_PASSWORDS[staff_id],
+            ),
+            gateway_client=self.gateway,
+            approvals_client=self.approvals,
+        )
+
+    def change(self, agent_id, change, *, staff_id=ADMIN, reason="Testing a change"):
+        """Quarantine or release an agent through the gateway as a member of staff."""
+        return self.gateway.post(
+            f"/v1/agents/{agent_id}/{change}",
+            json={"reason": reason},
+            headers=self.staff(staff_id),
+        )
 
     def sign_in(self, *, customer=CUSTOMER_A, task="account_inquiry"):
         """A new session for ``customer``: its ID and its signed token."""

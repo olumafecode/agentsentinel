@@ -61,12 +61,17 @@ from sentinel_contracts.explanations import (
     SectionId,
 )
 from sentinel_contracts.incidents import (
+    AgentQuarantined,
+    AgentReleased,
+    ContainmentChange,
+    ContainmentResult,
     Incident,
     IncidentClosed,
     IncidentKind,
     IncidentOpened,
     IncidentSeverity,
     IncidentStatus,
+    QuarantineCause,
 )
 from sentinel_contracts.ownership import OwnershipAnswer, OwnershipQuery
 from sentinel_contracts.risk import (
@@ -89,6 +94,8 @@ __all__ = [
     "ActionOutcome",
     "AdminAction",
     "AdminChange",
+    "AgentQuarantined",
+    "AgentReleased",
     "ApprovalClosure",
     "ApprovalDetail",
     "ApprovalKind",
@@ -101,6 +108,8 @@ __all__ = [
     "AuditRecord",
     "CheckerDecision",
     "CheckerReview",
+    "ContainmentChange",
+    "ContainmentResult",
     "Decision",
     "ExecutionError",
     "ExecutionResult",
@@ -128,6 +137,7 @@ __all__ = [
     "PastAction",
     "ProtectedActionRequest",
     "Provenance",
+    "QuarantineCause",
     "ReasonCode",
     "ReplayGuard",
     "RiskAssessment",

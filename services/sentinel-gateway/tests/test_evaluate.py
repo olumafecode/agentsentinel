@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from sentinel_contracts import SESSION_HEADER, issue_session_token, load_key
-from sentinel_gateway.registry import AgentStatus
+from sentinel_gateway.registry import AgentRegistry, AgentStatus
 
 
 def decision_of(response):
@@ -209,9 +209,9 @@ def test_only_freshly_proposed_actions_are_accepted(
 
 
 def test_a_quarantined_agent_gets_quarantine_and_nothing_runs(
-    evaluate, action, agents, bank
+    evaluate, action, contain, bank
 ):
-    agents.set_status("AGT-001", AgentStatus.QUARANTINED)
+    contain("AGT-001")
 
     decision = decision_of(evaluate(action()))
 
@@ -220,8 +220,8 @@ def test_a_quarantined_agent_gets_quarantine_and_nothing_runs(
     assert bank.calls == []
 
 
-def test_quarantine_outranks_other_context_problems(evaluate, action, agents, bank):
-    agents.set_status("AGT-001", AgentStatus.QUARANTINED)
+def test_quarantine_outranks_other_context_problems(evaluate, action, contain, bank):
+    contain("AGT-001")
 
     decision = decision_of(evaluate(action(tool_name="wire_transfer"), session=None))
 
@@ -234,10 +234,27 @@ def test_quarantine_outranks_other_context_problems(evaluate, action, agents, ba
     assert bank.calls == []
 
 
-def test_a_disabled_agent_is_blocked(evaluate, action, agents, bank):
-    agents.set_status("AGT-001", AgentStatus.DISABLED)
+def test_a_released_agent_acts_again(evaluate, action, contain, bank):
+    contain("AGT-001")
+    contain("AGT-001", release=True)
 
     decision = decision_of(evaluate(action()))
+
+    assert decision["decision"] == "ALLOW"
+    assert len(bank.calls) == 1
+
+
+def test_a_quarantine_holds_only_for_the_agent_it_names(evaluate, action, contain):
+    contain("AGT-002")
+
+    assert decision_of(evaluate(action()))["decision"] == "ALLOW"
+
+
+def test_a_disabled_agent_is_blocked(make_gateway, evaluate, action, agents, bank):
+    vera = agents.get("AGT-001").model_copy(update={"status": AgentStatus.DISABLED})
+    gateway = make_gateway(agents=AgentRegistry([vera, agents.get("AGT-002")]))
+
+    decision = decision_of(evaluate(action(), client=gateway))
 
     assert decision["decision"] == "BLOCK"
     assert decision["reason_codes"] == ["AGENT_DISABLED"]

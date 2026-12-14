@@ -276,7 +276,10 @@ services:
     restart: unless-stopped
 
   # Vera holds the gateway address and her own key, never the bank's. The runner also
-  # plays the customer's sign-in, so it gets SESSION_TOKEN_KEY (ADR-012).
+  # plays the customer's sign-in, so it gets SESSION_TOKEN_KEY (ADR-012), and acts as
+  # the administrator USRASA001 to give Vera a clean record before each scenario, so
+  # the blocked actions of one never quarantine her in the next (ADR-024). Vera
+  # herself never sees either.
   vera:
     <<: *hardened
     build:
@@ -289,6 +292,9 @@ services:
       GATEWAY_URL: http://gateway:8000
       VERA_AGENT_KEY: ${VERA_AGENT_KEY}
       SESSION_TOKEN_KEY: ${SESSION_TOKEN_KEY}
+      APPROVAL_SERVICE_URL: http://approval-service:8004
+      SCENARIO_ADMIN_ID: USRASA001
+      SCENARIO_ADMIN_PASSWORD: ${STAFF_PASSWORD_USRASA001}
     depends_on:
       gateway:
         condition: service_healthy

@@ -16,6 +16,7 @@ from sentinel_gateway.checks import (
     KnownToolCheck,
     RequestFreshnessCheck,
 )
+from sentinel_gateway.containment import ContainmentCheck
 from sentinel_gateway.policy import PolicyCheck, PolicyEngine
 from sentinel_gateway.risk import RiskCheck, RiskEngine
 from sentinel_gateway.scope import CustomerScopeCheck, OwnershipLookup
@@ -35,6 +36,9 @@ def default_checks(
         # then customer scope (US-01)
         PolicyCheck(policy),
         CustomerScopeCheck(ownership),
+        # CONTAINMENT: the third blocked action within the window quarantines the
+        # agent (US-05.1), also after a CONTEXT check has blocked an unknown tool
+        ContainmentCheck(),
         # RISK: the machine learning score (US-04.4), also after a hard stop, for
         # the record only
         RiskCheck(risk),
@@ -48,7 +52,8 @@ def payment_checks(*, ownership: OwnershipLookup, policy: PolicyEngine) -> list[
     customer's session may have ended while the action waited, and the person who
     approved it has judged it since. The bank policy reads no recent activity, so
     the velocity limits, which judged how fast actions were proposed, are not
-    applied twice.
+    applied twice. A recheck that blocks is not counted towards a quarantine: the
+    agent proposed nothing new.
     """
     return [
         AgentStatusCheck(),

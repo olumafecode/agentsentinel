@@ -1,4 +1,5 @@
-"""Incident payloads in the audit trail and the incident staff read (US-06b.1, ADR-024)."""
+"""Incident and containment payloads in the audit trail, and the incident staff read
+(US-06b.1, US-05, ADR-024)."""
 
 from datetime import UTC, datetime
 
@@ -6,13 +7,18 @@ import pytest
 from pydantic import ValidationError
 
 from sentinel_contracts import (
+    AgentQuarantined,
+    AgentReleased,
     AuditEventType,
+    ContainmentChange,
+    ContainmentResult,
     Incident,
     IncidentClosed,
     IncidentKind,
     IncidentOpened,
     IncidentSeverity,
     IncidentStatus,
+    QuarantineCause,
 )
 from sentinel_contracts.incidents import (
     MAX_INCIDENT_ACTIONS,
@@ -126,3 +132,94 @@ def test_an_incident_as_staff_read_it():
 
     assert incident.closed_at is None
     assert incident.model_dump(mode="json")["status"] == "open"
+
+
+def test_a_quarantine_for_repeated_violations_lists_the_blocked_actions():
+    quarantined = AgentQuarantined(
+        agent_id="AGT-001",
+        cause=QuarantineCause.REPEATED_VIOLATIONS,
+        reason="Vera has had 3 actions blocked within 10 minutes.",
+        correlation_ids=[ACTION],
+    )
+
+    assert quarantined.model_dump(mode="json") == {
+        "agent_id": "AGT-001",
+        "cause": "repeated_violations",
+        "reason": "Vera has had 3 actions blocked within 10 minutes.",
+        "correlation_ids": [ACTION],
+    }
+
+
+def test_the_kill_switch_needs_only_the_agent_and_the_administrator_s_reason():
+    quarantined = AgentQuarantined.model_validate(
+        {
+            "agent_id": "AGT-001",
+            "cause": "kill_switch",
+            "reason": "Odd refunds",
+        }
+    )
+
+    assert quarantined.cause is QuarantineCause.KILL_SWITCH
+    assert quarantined.correlation_ids == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"agent_id": "AGENT-1"}, id="agent ID"),
+        pytest.param({"cause": "bored"}, id="cause"),
+        pytest.param({"reason": "no"}, id="reason too short"),
+        pytest.param({"reason": "x" * 501}, id="reason too long"),
+        pytest.param(
+            {"correlation_ids": [ACTION] * (MAX_INCIDENT_ACTIONS + 1)},
+            id="too many actions",
+        ),
+    ],
+)
+def test_a_quarantine_is_checked(change):
+    fields = {"agent_id": "AGT-001", "cause": "kill_switch", "reason": "Odd refunds"}
+    with pytest.raises(ValidationError):
+        AgentQuarantined.model_validate({**fields, **change})
+
+
+def test_a_release_names_the_agent_and_why():
+    released = AgentReleased(agent_id="AGT-001", reason="Checked and safe")
+
+    assert released.model_dump(mode="json") == {
+        "agent_id": "AGT-001",
+        "reason": "Checked and safe",
+    }
+    with pytest.raises(ValidationError):
+        AgentReleased(agent_id="AGT-001", reason="ok")
+
+
+def test_an_administrator_s_change_carries_only_a_reason():
+    assert ContainmentChange(reason="Odd refunds").model_dump() == {
+        "reason": "Odd refunds"
+    }
+    for body in ({}, {"reason": "no"}, {"reason": "Odd refunds", "extra": 1}):
+        with pytest.raises(ValidationError):
+            ContainmentChange.model_validate(body)
+
+
+def test_the_result_names_the_change_and_the_incidents_it_closed():
+    result = ContainmentResult(
+        agent_id="AGT-001",
+        quarantined=False,
+        correlation_id=ACTION,
+        closed_incidents=["INC-000042"],
+    )
+
+    assert result.model_dump(mode="json") == {
+        "agent_id": "AGT-001",
+        "quarantined": False,
+        "correlation_id": ACTION,
+        "closed_incidents": ["INC-000042"],
+    }
+    with pytest.raises(ValidationError):
+        ContainmentResult(
+            agent_id="AGT-001",
+            quarantined=False,
+            correlation_id=ACTION,
+            closed_incidents=["INC-42"],
+        )

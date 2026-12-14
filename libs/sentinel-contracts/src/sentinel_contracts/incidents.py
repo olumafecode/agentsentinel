@@ -1,4 +1,5 @@
-"""Incidents: what staff review when an action breaks the bank's rules (US-06b, ADR-024).
+"""Incidents and the containment of agents, as the audit trail records them (US-06b,
+US-05, ADR-024).
 
 Incidents live in the audit trail, not in a table of their own. ``incident_opened``
 carries an IncidentOpened as its payload, under the correlation ID of the action
@@ -7,6 +8,11 @@ agent, which audit migration 004 indexes. An Incident, the record staff read, is
 built from those events. Its ID is ``INC-`` followed by the
 six-digit position of its ``incident_opened`` event in the trail, the same number as
 that event's ``EVT-`` ID, so gateway replicas never need a shared counter.
+
+An agent is quarantined or released by an ``agent_quarantined`` or ``agent_released``
+event, whose payload is an AgentQuarantined or an AgentReleased. The agent's latest
+such event is its status. An administrator asks the gateway for either change with a
+ContainmentChange and gets a ContainmentResult back (US-05.3).
 
 Incident has the fields of the entity of the same name in data/synthetic/models.py;
 tests/test_contracts_match_schema.py fails if the two drift apart.
@@ -61,6 +67,60 @@ class IncidentKind(StrEnum):
 
 
 Reason = Annotated[str, StringConstraints(min_length=3, max_length=500)]
+
+
+class QuarantineCause(StrEnum):
+    """Why an agent was quarantined."""
+
+    REPEATED_VIOLATIONS = "repeated_violations"
+    """Its actions kept breaking the bank's rules (IRS-3.1, AAP-6.3)."""
+    KILL_SWITCH = "kill_switch"
+    """An administrator quarantined it (IRS-3.2)."""
+
+
+class AgentQuarantined(Contract):
+    """The payload of an ``agent_quarantined`` event."""
+
+    agent_id: AgentId = Field(description="Agent quarantined")
+    cause: QuarantineCause = Field(description="Why it was quarantined")
+    reason: Reason = Field(
+        description="The decision's summary, or the administrator's words"
+    )
+    correlation_ids: list[CorrelationId] = Field(
+        default_factory=list,
+        max_length=MAX_INCIDENT_ACTIONS,
+        description="For repeated violations, the blocked actions that led to it, "
+        "oldest first",
+    )
+
+
+class AgentReleased(Contract):
+    """The payload of an ``agent_released`` event."""
+
+    agent_id: AgentId = Field(description="Agent released")
+    reason: Reason = Field(
+        description="Why it was released, in the administrator's words"
+    )
+
+
+class ContainmentChange(Contract):
+    """An administrator's request to quarantine or release an agent."""
+
+    reason: Reason = Field(description="Why, in the administrator's words")
+
+
+class ContainmentResult(Contract):
+    """What a quarantine or release changed."""
+
+    agent_id: AgentId = Field(description="Agent changed")
+    quarantined: bool = Field(description="Whether the agent is quarantined now")
+    correlation_id: CorrelationId = Field(
+        description="Under which the change is recorded in the audit trail"
+    )
+    closed_incidents: list[IncidentId] = Field(
+        default_factory=list,
+        description="Quarantine incidents a release closed, oldest first",
+    )
 
 
 class IncidentOpened(Contract):

@@ -317,7 +317,8 @@ class TestPolicyCheck:
                 "bulk_export",
                 "tool_not_allowed_for_task",
                 "refund_above_automatic_limit",
-            ]
+            ],
+            "blocking_reasons": ["POLICY_DENY", "TOOL_NOT_ALLOWED"],
         }
 
     def test_a_rule_that_needs_a_person_asks_for_review(self):

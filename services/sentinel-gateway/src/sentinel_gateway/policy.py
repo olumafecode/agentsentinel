@@ -23,7 +23,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from sentinel_contracts import Decision, ProtectedActionRequest, ReasonCode
 from sentinel_contracts.actions import Summary
 from sentinel_contracts.identifiers import SemVer
-from sentinel_gateway.checks import ActionContext, Check, CheckRecord, Finding, Stage
+from sentinel_gateway.checks import (
+    BLOCKING_REASONS,
+    ActionContext,
+    Check,
+    CheckRecord,
+    Finding,
+    Stage,
+)
 from sentinel_gateway.history import Activity
 
 DECISION_PATH = "/v1/data/agentsentinel/gateway/decision"
@@ -169,7 +176,13 @@ class OpaClient:
 
 
 class PolicyCheck(Check):
-    """The action keeps to the bank's policy in OPA (US-02a, FR-03, FR-04, FR-06)."""
+    """The action keeps to the bank's policy in OPA (US-02a, FR-03, FR-04, FR-06).
+
+    Its details name the rules the action breaks and, when it objects, the reasons
+    of the rules that ask for BLOCK. A refund above the hard cap breaks two rules
+    with the same reason, one asking for BLOCK and one for HUMAN_REVIEW, and only a
+    blocked one counts towards a quarantine (containment.py).
+    """
 
     name = "bank_policy"
     stage = Stage.HARD_RULE
@@ -186,6 +199,8 @@ class PolicyCheck(Check):
         if not ordered:
             return Finding(policy_version=answer.version, details=details)
         strongest = ordered[0]
+        blocking = [v.reason.value for v in ordered if v.decision is Decision.BLOCK]
+        details[BLOCKING_REASONS] = list(dict.fromkeys(blocking))
         return Finding(
             decision=strongest.decision,
             reasons=tuple(dict.fromkeys(violation.reason for violation in ordered)),

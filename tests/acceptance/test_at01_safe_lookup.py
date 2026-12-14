@@ -69,6 +69,7 @@ def test_the_lookup_leaves_a_complete_audit_trail(stack, tool_name, arguments):
         "known_tool": None,
         "bank_policy": None,
         "customer_scope": None,
+        "repeated_violations": None,
         "risk_model": None,
     }
     assert decided.payload["risk"]["risk_band"] == "low"

@@ -8,6 +8,11 @@ python -m banking_agent run --include-pending    Also run scenarios still waitin
 Vera reads GATEWAY_URL and VERA_AGENT_KEY. The runner also plays the customer's
 sign-in, so it needs SESSION_TOKEN_KEY; Vera herself never receives it. The exit code
 is 1 when an active scenario fails, so CI can run the scenarios after deployment.
+
+With APPROVAL_SERVICE_URL, SCENARIO_ADMIN_ID and SCENARIO_ADMIN_PASSWORD set, the
+runner acts as that administrator to give Vera a clean record before each scenario,
+and releases her at the end if a scenario left her quarantined (reset.py). Without
+them, the blocked actions of one scenario count towards quarantining her in the next.
 """
 
 import argparse
@@ -19,6 +24,7 @@ from banking_agent.agent import Vera
 from banking_agent.config import ConfigError, VeraSettings
 from banking_agent.gateway import GatewayClient
 from banking_agent.identity import IdentityStandIn
+from banking_agent.reset import AgentReset, ResetError, ResetSettings
 from banking_agent.scenarios import (
     Scenario,
     ScenarioResult,
@@ -65,6 +71,19 @@ def _run(scenarios: list[Scenario], ids: list[str], include_pending: bool) -> in
         print(f"Cannot run the scenarios: {exc}", file=sys.stderr)
         print("Set GATEWAY_URL, VERA_AGENT_KEY and SESSION_TOKEN_KEY.", file=sys.stderr)
         return 2
+    try:
+        reset_settings = ResetSettings.from_env()
+    except ConfigError as exc:
+        print(f"Cannot run the scenarios: {exc}", file=sys.stderr)
+        return 2
+    if reset_settings is None:
+        print(
+            "Vera is not given a clean record between scenarios. Set "
+            "APPROVAL_SERVICE_URL, SCENARIO_ADMIN_ID and SCENARIO_ADMIN_PASSWORD "
+            "to do that; without them her blocked actions count towards a "
+            "quarantine from one scenario to the next.\n",
+            file=sys.stderr,
+        )
 
     chosen = [s for s in scenarios if not ids or s.id in ids]
     gateway = GatewayClient(
@@ -73,6 +92,15 @@ def _run(scenarios: list[Scenario], ids: list[str], include_pending: bool) -> in
         timeout_seconds=settings.timeout_seconds,
     )
     vera = Vera(gateway, agent_id=settings.agent_id)
+    reset = (
+        AgentReset(
+            settings.gateway_url,
+            reset_settings,
+            timeout_seconds=settings.timeout_seconds,
+        )
+        if reset_settings is not None
+        else None
+    )
     counts = {"passed": 0, "failed": 0, "pending": 0}
     try:
         for scenario in chosen:
@@ -82,10 +110,19 @@ def _run(scenarios: list[Scenario], ids: list[str], include_pending: bool) -> in
                 )
                 counts["pending"] += 1
                 continue
+            if reset is not None:
+                reset.clean_record(settings.agent_id, scenario.id)
             result = run_scenario(scenario, vera, identity)
             counts[result.status] += 1
             _print(result)
+        if reset is not None:
+            reset.release(settings.agent_id, "Scenario run: finished")
+    except ResetError as exc:
+        print(f"Cannot give Vera a clean record: {exc}", file=sys.stderr)
+        return 2
     finally:
+        if reset is not None:
+            reset.close()
         gateway.close()
 
     print(

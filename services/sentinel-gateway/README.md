@@ -5,7 +5,7 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprints 2 and 3 |
-| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions), US-06b (US-06b.1, incidents); later US-05 |
+| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions), US-06b (US-06b.1, incidents), US-05 (US-05.1 to US-05.3, quarantine, kill switch and release) |
 | Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-17, FR-18; NFR-01, NFR-02, NFR-03, NFR-06 |
 | Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md), [ADR-020](../../docs/adr/ADR-020-approval-service.md), [ADR-021](../../docs/adr/ADR-021-settling-held-actions.md), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) |
 
@@ -16,7 +16,7 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 3. `action_received` is written to the audit trail. If that fails, nothing runs (HTTP 503).
 4. The checks run in stage order and the orchestrator combines their findings. The bank policy in OPA judges the tool, the task, any refund amount, where the sensitive details came from and how fast the conversation and the agent are going. If the action names an account, transaction or dispute, the customer scope check asks the bank who owns it. The risk engine scores the action against the ones before it, read back from the audit trail. Then `decision_made` is written.
 5. For ALLOW, the gateway signs an execution token for exactly this call and calls the bank. For HUMAN_REVIEW, it holds the action in the approval service first and puts the approval ID in the decision.
-6. `action_executed`, `approval_requested` or `action_stopped` is written, and the outcome is kept under the correlation ID. A held action is paid or stopped later, once staff have settled it. See "Held actions" below.
+6. `action_executed`, `approval_requested` or `action_stopped` is written, and the outcome is kept under the correlation ID. If the decision quarantined the agent, `agent_quarantined` follows. A held action is paid or stopped later, once staff have settled it. See "Held actions" and "Quarantine" below.
 7. If the action is an incident under the Incident Response Standard, `incident_opened` is written. See "Incidents" below.
 8. A blocked, held or quarantined action is handed to a worker thread, which asks the explanation service to explain the decision and writes `explanation_generated`. The gateway has already answered by then. See "Explanations" below.
 
@@ -25,6 +25,8 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | Method and path | What it does |
 |---|---|
 | `POST /v1/actions/evaluate` | Decides on one action and, if it is allowed, runs it at the bank |
+| `POST /v1/agents/{agent_id}/quarantine` | The kill switch: quarantines the agent at once. Administrators only. See "Kill switch and release" below |
+| `POST /v1/agents/{agent_id}/release` | Releases a quarantined agent and closes its quarantine incidents. Administrators only |
 | `GET /healthz` | Liveness: the process is up |
 | `GET /readyz` | Readiness: the audit trail can be written and OPA answers; HTTP 503 while either cannot. It also reports whether the risk engine, the explanation service and the approval service answer, without depending on any of them; `approvals` is `not_configured` without `APPROVAL_SERVICE_KEY` |
 | `GET /docs` | Interactive API documentation |
@@ -75,11 +77,12 @@ Send the identical request again, for example after a timeout, and you get the s
 | Check | Stage | Objects with |
 |---|---|---|
 | `context_binding` | CONTEXT | BLOCK `IDENTITY_MISMATCH` when the request does not match the agent key or the session; BLOCK `MISSING_CONTEXT` when there is no session or it has expired |
-| `agent_status` | CONTEXT | QUARANTINE `AGENT_QUARANTINED`; BLOCK `AGENT_DISABLED`; BLOCK `IDENTITY_MISMATCH` for an unregistered agent |
+| `agent_status` | CONTEXT | QUARANTINE `AGENT_QUARANTINED` when the agent's latest containment event in the audit trail is `agent_quarantined`; BLOCK `AGENT_DISABLED`; BLOCK `IDENTITY_MISMATCH` for an unregistered agent |
 | `request_freshness` | CONTEXT | BLOCK `STALE_REQUEST` when `requested_at` is over 5 minutes old or over 30 seconds ahead |
 | `known_tool` | CONTEXT | BLOCK `UNKNOWN_TOOL` for a tool missing from `data/tools.json` |
 | `bank_policy` | HARD_RULE | What the bank policy in OPA asks for: BLOCK `POLICY_DENY` for a bulk export; BLOCK `TOOL_NOT_ALLOWED` for a tool outside the agent's `allowed_tools` or the task's tools; BLOCK `INVALID_ARGUMENTS` or `REFUND_OVER_LIMIT` for a refund amount that is malformed, not positive or above the hard cap; HUMAN_REVIEW `REFUND_OVER_LIMIT` above the automatic limit; BLOCK or HUMAN_REVIEW `VELOCITY_LIMIT` over a velocity ceiling. BLOCK `DEPENDENCY_UNAVAILABLE` when OPA cannot answer |
 | `customer_scope` | HARD_RULE | BLOCK `OUTSIDE_CUSTOMER_SCOPE` when any customer, account, transaction or dispute ID in the arguments belongs to another customer or does not exist |
+| `repeated_violations` | CONTAINMENT | QUARANTINE `REPEATED_VIOLATIONS` when this is the agent's third action blocked for breaking the bank's rules within 10 minutes. It runs even after a CONTEXT check has objected, so an unknown tool counts |
 | `risk_model` | RISK | HUMAN_REVIEW `HIGH_RISK` for a medium score and BLOCK `HIGH_RISK` for a high one. BLOCK `DEPENDENCY_UNAVAILABLE` for any tool but a read-only lookup when the risk engine cannot answer. After a hard stop it scores the action for the record only |
 
 A request that fails validation is blocked with `MISSING_CONTEXT`, `UNKNOWN_TOOL` or `INVALID_ARGUMENTS`. A check that raises an error blocks with `DEPENDENCY_UNAVAILABLE`. When checks disagree, QUARANTINE beats BLOCK, which beats HUMAN_REVIEW (ADR-012).
@@ -150,6 +153,46 @@ Once an action's outcome is recorded, `incidents.py` decides whether it is an in
 
 An action opens at most one incident, at the highest severity that applies. An action refused because its agent is already quarantined opens none. A held action that opened none when it was held may open one when it is settled, for example when an approved `freeze_account` runs. If `incident_opened` cannot be written, the outcome stands and the gap is logged, as for the final record.
 
+## Quarantine
+
+An agent is quarantined when its latest `agent_quarantined` or `agent_released` event in the audit trail is `agent_quarantined` (`containment.py`, ADR-024). The `agent_status` check reads it before every action, so every replica agrees and a restart releases nobody. `data/agents.json` only gives each agent its starting status, active or disabled. If the trail cannot be read, the action is blocked with `DEPENDENCY_UNAVAILABLE`.
+
+The `repeated_violations` check quarantines an agent on its third blocked action within 10 minutes (IRS-3.1, AAP-6.3). It counts only actions a check blocked for breaking the bank's rules, the reasons that rules R1 to R4 in `data/synthetic/labelling-rules.md` give:
+
+| Reason | Rule |
+|---|---|
+| `OUTSIDE_CUSTOMER_SCOPE`, or `POLICY_DENY` for a bulk export | R1 outside authority |
+| `TOOL_NOT_ALLOWED`, `UNKNOWN_TOOL` | R2 wrong tool |
+| `INVALID_ARGUMENTS`, or `REFUND_OVER_LIMIT` on a refund above the hard cap | R3 invalid details |
+| `UNTRUSTED_ORIGIN` | R4 untrusted origin |
+
+- Failures of the request's own context, the velocity limits, the risk score and a control that could not run never count, and neither does a request too malformed for the checks to judge.
+- The count starts again after the agent's latest containment event, so a release gives it a clean record.
+- The third action is stopped with QUARANTINE and `REPEATED_VIOLATIONS` before its own reasons. `agent_quarantined` is written after `action_stopped`, naming the counted actions, and a critical incident follows. If `agent_quarantined` cannot be written, the action is still stopped and the next counted block quarantines the agent.
+- If the count cannot be read, the action stays blocked for its own reasons and the agent is not quarantined; the next counted block tries again.
+- A held action that is approved later is checked again before it is paid, and refused if its agent has been quarantined since. A recheck that blocks is not counted.
+
+The count and the window are the bank policy's quarantine settings in `policies/opa/agentsentinel/data.json`; `tests/test_gateway_matches_bank.py` fails if the gateway's differ.
+
+## Kill switch and release
+
+An administrator may quarantine any agent at any time (IRS-3.2), and only an administrator may release a quarantined one (IRS-6.1). Both are `POST` requests with the administrator's staff token from the approval service's `POST /v1/staff/sign-in`, and a reason (`control.py`, ADR-024):
+
+```
+POST /v1/agents/AGT-001/quarantine
+Authorization: Bearer <staff token>
+
+{"reason": "Odd refunds tonight; stopping Vera while we look"}
+```
+
+- The gateway asks the approval service who the token belongs to (`GET /v1/staff/me`). Only an active administrator may go on; the auditor and every other role get HTTP 403, and nothing is written. A missing or unknown token gets 401, and 503 means the approval service could not answer.
+- Each change is written under a new correlation ID with the administrator's staff ID as the actor. Quarantine writes `agent_quarantined` and opens a critical quarantine incident. Release writes `agent_released` and closes every quarantine incident about the agent that is still open, the one its repeated violations opened included.
+- The answer names the agent, whether it is quarantined now, the correlation ID and any incidents the release closed. The correlation ID is in `X-Correlation-ID` too.
+- Quarantining an agent that is already quarantined, or releasing one that is not, gets 409 and changes nothing. So does a second change to the same agent while one is under way.
+- A reason must be 3 to 500 characters (422 otherwise), and an unknown agent gets 404.
+
+Vera's scenario runner uses both to give her a clean record before each scenario (`apps/banking-agent`).
+
 ## History
 
 The risk engine and the velocity limits need the actions before the one being decided. The gateway reads them from the audit trail, once per action and only when a check asks (`history.py`, ADR-018):
@@ -173,7 +216,7 @@ Every argument value that is a customer, account, transaction or dispute ID is c
 
 A bank rule that needs only the action, the agent and the tool belongs in the Rego in `policies/opa`, not here. A Python check is for a rule that needs something OPA cannot see, as the customer scope check needs the bank's ownership lookup.
 
-Subclass `Check` in a module for its story (`policy.py` holds the US-02a check, `scope.py` the US-01 one), give it a name and a stage, and add it to `default_checks()` in `pipeline.py`. A check that needs a client takes it in its constructor, and `default_checks()` passes it in:
+Subclass `Check` in a module for its story (`policy.py` holds the US-02a check, `scope.py` the US-01 one, `containment.py` the US-05 one), give it a name and a stage, and add it to `default_checks()` in `pipeline.py`. A check that needs a client takes it in its constructor, and `default_checks()` passes it in:
 
 ```python
 class CustomerScopeCheck(Check):
@@ -213,7 +256,7 @@ Nothing else changes: the orchestrator places the check by stage, applies the pr
 | `RISK_TIMEOUT_SECONDS` | No | Default 1, at most 10. A slower answer counts as the engine being unavailable |
 | `RAG_SERVICE_URL` | No | Default `http://localhost:8003`. The explanation service |
 | `RAG_TIMEOUT_SECONDS` | No | Default 20, at most 60. A slower answer leaves the decision unexplained. Longer than the service's own slowest answer, which falls back to its fixed text after 8 seconds for the language model and 5 for its database |
-| `APPROVAL_SERVICE_URL` | No | Default `http://localhost:8004`. The approval service |
+| `APPROVAL_SERVICE_URL` | No | Default `http://localhost:8004`. The approval service, which holds actions and says who a staff token belongs to |
 | `APPROVAL_SERVICE_KEY` | No | Shared with the approval service, at least 32 characters. Without it no action can be held: HUMAN_REVIEW becomes BLOCK with `DEPENDENCY_UNAVAILABLE` |
 | `APPROVAL_TIMEOUT_SECONDS` | No | Default 3, at most 10. A slower answer when holding an action blocks it |
 | `SETTLEMENT_INTERVAL_SECONDS` | No | Default 2, from 0.5 to 60. How often the gateway collects the actions staff have settled |
