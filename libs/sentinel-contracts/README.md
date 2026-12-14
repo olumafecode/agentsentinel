@@ -5,9 +5,9 @@ The messages that pass between Vera, the Sentinel Gateway, the risk engine, the 
 | | |
 |---|---|
 | First built in | Sprint 1 |
-| Stories | US-18 (US-18.1 contracts, US-18.2 outcome and session token, US-18.4 tokens), used by US-16 and US-19; US-04 (risk engine contracts); US-06a (explanation contracts) |
-| Requirements | FR-01, FR-02, FR-05, FR-07, FR-08, FR-09, FR-12, FR-13; NFR-01, NFR-03, NFR-06, NFR-07 |
-| Decision records | [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md) |
+| Stories | US-18 (US-18.1 contracts, US-18.2 outcome and session token, US-18.4 tokens), used by US-16 and US-19; US-04 (risk engine contracts); US-06a (explanation contracts); US-06b (incident and containment events, the timeline); US-05 (the kill switch) |
+| Requirements | FR-01, FR-02, FR-05, FR-07, FR-08, FR-09, FR-12, FR-13, FR-14, FR-15; NFR-01, NFR-03, NFR-06, NFR-07 |
+| Decision records | [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md), [ADR-025](../../docs/adr/ADR-025-incident-timeline.md) |
 
 ## What is in it
 
@@ -16,6 +16,8 @@ The messages that pass between Vera, the Sentinel Gateway, the risk engine, the 
 | `sentinel_contracts.actions` | `ProtectedActionRequest` (what the agent proposes), `GovernanceDecision` (what the gateway decides), `ActionOutcome` and `ExecutionResult` (what the evaluate endpoint returns), and the `Decision`, `ReasonCode`, `Provenance`, `TaskType` and `ExecutionStatus` values |
 | `sentinel_contracts.audit` | `AuditRecord`, one step in the life of an action before the audit service adds it to the hash chain, and `AuditEventType` |
 | `sentinel_contracts.explanations` | `ExplainRequest` (a decision the gateway has made and enforced, with its reason codes and the sentence of every check that objected), `Explanation` (the explanation service's answer: the `ExplanationEvidence` to store, its `ExplanationSource`, the `FallbackReason` when the fallback was used, the sections retrieved and the corpus checksum) and `SectionId` (ADR-019) |
+| `sentinel_contracts.incidents` | The containment and incident events in the audit trail (`AgentQuarantined`, `AgentReleased`, `IncidentOpened`, `IncidentClosed`), the `Incident` staff read, the kill switch's `ContainmentChange` and `ContainmentResult`, and `incident_id` (ADR-024) |
+| `sentinel_contracts.timeline` | `build_timeline`, which turns one action's audit events into a `Timeline` of `TimelineStep`s in trail order, each with its event's ID, time, actor and hashes (ADR-025) |
 | `sentinel_contracts.execution_token` | `issue_token` (gateway), `verify_token` and `ReplayGuard` (protected tools), `TOKEN_HEADER` |
 | `sentinel_contracts.ownership` | `OwnershipQuery` and `OwnershipAnswer`, the gateway's lookup of who owns a bank record (ADR-013) |
 | `sentinel_contracts.risk` | `ScoreRequest` (what the gateway sends the risk engine: the action, the conversation's earlier actions and the customer's from the last 24 hours as `PastAction`s with their decisions, and optional `RiskThresholds`), `RiskAssessment` (the score, its `RiskBand` and the model version) (ADR-017, ADR-018) |

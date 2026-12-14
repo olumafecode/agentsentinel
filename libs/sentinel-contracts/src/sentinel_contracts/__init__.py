@@ -87,6 +87,13 @@ from sentinel_contracts.session_token import (
     issue_session_token,
     verify_session_token,
 )
+from sentinel_contracts.timeline import (
+    Timeline,
+    TimelineOutcome,
+    TimelineStage,
+    TimelineStep,
+    build_timeline,
+)
 
 __all__ = [
     "SESSION_HEADER",
@@ -153,9 +160,14 @@ __all__ = [
     "StaffMember",
     "StaffRole",
     "TaskType",
+    "Timeline",
+    "TimelineOutcome",
+    "TimelineStage",
+    "TimelineStep",
     "TokenClaims",
     "TokenError",
     "arguments_digest",
+    "build_timeline",
     "issue_session_token",
     "issue_token",
     "load_key",

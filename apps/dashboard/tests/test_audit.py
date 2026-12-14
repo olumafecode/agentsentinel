@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 import pytest
 from psycopg.conninfo import make_conninfo
@@ -15,7 +16,8 @@ from dashboard.audit import (
 )
 from dashboard.config import Settings
 from sentinel_audit.store import AuditStore
-from sentinel_contracts import AuditEventType, AuditRecord
+from sentinel_contracts import AuditEventType, AuditRecord, build_timeline
+from sentinel_contracts.timeline import MAX_STEPS
 
 ADMIN = SEED_STAFF[3].staff_id
 START = datetime(2027, 1, 15, 9, 0, tzinfo=UTC)
@@ -87,6 +89,34 @@ def test_events_come_newest_first_and_filter(trail, reader):
     ]
     page = reader.events(before=4, limit=2)
     assert [e.position for e in page] == [3, 2]
+
+
+def test_each_event_comes_with_its_link_in_the_hash_chain(trail, reader):
+    held(trail)
+
+    events = list(reversed(reader.events()))
+
+    assert all(len(event.event_hash) == 64 for event in events)
+    assert events[0].previous_event_hash == "0" * 64
+    for earlier, later in pairwise(events):
+        assert later.previous_event_hash == earlier.event_hash
+
+
+def test_the_timeline_reads_an_action_through_audit_reader(trail, reader):
+    correlation_id = held(trail)
+    held(trail)
+
+    timeline = build_timeline(
+        correlation_id, reader.events(correlation_id=correlation_id, limit=MAX_STEPS)
+    )
+
+    assert timeline is not None
+    assert [step.event_id for step in timeline.steps][:2] == [
+        "EVT-000001",
+        "EVT-000001",
+    ]
+    assert timeline.steps[-1].event_id == "EVT-000005"
+    assert all(step.event_hash for step in timeline.steps)
 
 
 def test_explanations_come_oldest_first(trail, reader):
