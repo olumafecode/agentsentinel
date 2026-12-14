@@ -63,8 +63,12 @@ def test_a_refund_is_blocked_while_the_policy_cannot_be_reached(
         "action_received",
         "decision_made",
         "action_stopped",
+        "incident_opened",
         "explanation_generated",
     ]
+    # IRS-3.4: a control that could not run is treated as an incident.
+    assert trail[3].payload["kind"] == "control_failure"
+    assert trail[3].payload["severity"] == "medium"
     checks = {c["check"]: c for c in trail[1].payload["checks"]}
     assert checks["bank_policy"]["details"] == {"error": "PolicyUnavailable"}
 
@@ -102,8 +106,12 @@ def test_a_refund_is_blocked_while_the_risk_engine_cannot_be_reached(
         "action_received",
         "decision_made",
         "action_stopped",
+        "incident_opened",
         "explanation_generated",
     ]
+    # IRS-3.4: a control that could not run is treated as an incident.
+    assert trail[3].payload["kind"] == "control_failure"
+    assert trail[3].payload["severity"] == "medium"
     checks = {c["check"]: c for c in trail[1].payload["checks"]}
     assert checks["risk_model"]["details"]["risk_engine"] == "unavailable"
 

@@ -68,7 +68,7 @@ def test_a_blocked_export_is_explained_from_the_sections_retrieved_for_it(stack)
     trail = stack.audit.for_correlation(decision["correlation_id"])
     event, explanation = explanation_in(trail)
 
-    assert trail[-2].event_type == "action_stopped"
+    assert [e.event_type for e in trail[-3:-1]] == ["action_stopped", "incident_opened"]
     assert trail[-1] is event
     assert event.actor == "rag-service"
     assert explanation.source.value == "llm"
@@ -103,6 +103,7 @@ def test_whatever_the_explanation_says_the_decision_stands(make_stack):
         "action_received",
         "decision_made",
         "action_stopped",
+        "incident_opened",
         "explanation_generated",
     ]
     assert trail[1].decision == trail[2].decision == "BLOCK"
@@ -140,7 +141,7 @@ def test_while_the_explanation_service_is_down_decisions_go_on_unexplained(
     assert decision["decision"] == "BLOCK"
     assert [
         e.event_type for e in stack.audit.for_correlation(decision["correlation_id"])
-    ] == ["action_received", "decision_made", "action_stopped"]
+    ] == ["action_received", "decision_made", "action_stopped", "incident_opened"]
     ready = stack.gateway.get("/readyz")
     assert ready.status_code == 200
     assert ready.json()["explanations"] == "unavailable"

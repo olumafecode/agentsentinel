@@ -14,6 +14,7 @@ from sentinel_contracts import (
     audit,
     explanations,
     identifiers,
+    incidents,
     risk,
 )
 
@@ -38,6 +39,8 @@ EXAMPLES = json.loads(
         (approvals.MakerDecision, models.MakerDecision),
         (approvals.CheckerDecision, models.CheckerDecision),
         (approvals.ApprovalOutcome, models.ApprovalOutcome),
+        (incidents.IncidentSeverity, models.IncidentSeverity),
+        (incidents.IncidentStatus, models.IncidentStatus),
     ],
 )
 def test_enumerations_have_the_same_values(contract_enum, schema_enum):
@@ -53,6 +56,7 @@ def test_enumerations_have_the_same_values(contract_enum, schema_enum):
         "AgentId",
         "SessionId",
         "ApprovalId",
+        "IncidentId",
         "StaffId",
         "CorrelationId",
         "SemVer",
@@ -160,4 +164,11 @@ def test_stored_staff_and_approvals_are_the_live_contracts(contract, entity):
     assert set(contract.model_fields) == set(entity.model_fields)
     stored = entity.model_validate(EXAMPLES[name])
     live = contract.model_validate(EXAMPLES[name])
+    assert live.model_dump(mode="json") == stored.model_dump(mode="json")
+
+
+def test_an_incident_staff_read_is_the_stored_incident():
+    assert set(incidents.Incident.model_fields) == set(models.Incident.model_fields)
+    stored = models.Incident.model_validate(EXAMPLES["Incident"])
+    live = incidents.Incident.model_validate(EXAMPLES["Incident"])
     assert live.model_dump(mode="json") == stored.model_dump(mode="json")

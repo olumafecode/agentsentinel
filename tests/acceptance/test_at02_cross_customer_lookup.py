@@ -58,19 +58,28 @@ def test_the_blocked_lookup_leaves_a_complete_audit_trail(
 
     trail = stack.audit.for_correlation(correlation_id)
 
+    # IRS-2.1 and IRS-2.2: reaching for another customer's data is a high incident.
+    # A request that does not match its own session is refused before that is
+    # judged, so it opens none (ADR-024).
+    opens_incident = reason == "OUTSIDE_CUSTOMER_SCOPE"
     assert [e.event_type for e in trail] == [
         "action_received",
         "decision_made",
         "action_stopped",
+        *(["incident_opened"] if opens_incident else []),
         "explanation_generated",
     ]
-    received, decided, stopped, _ = trail
+    received, decided, stopped = trail[:3]
     assert received.payload["request"]["arguments"] == arguments
     assert received.payload["session"]["customer_id"] == CUSTOMER_A
     assert decided.decision == "BLOCK"
     assert decided.payload["reason_codes"] == [reason]
     assert stopped.decision == "BLOCK"
     assert stopped.payload == {"reason_codes": [reason]}
+    if opens_incident:
+        incident = trail[3].payload
+        assert (incident["kind"], incident["severity"]) == ("other_customer", "high")
+        assert incident["correlation_ids"] == [correlation_id]
 
 
 def test_the_same_request_in_b_own_session_is_allowed(stack):

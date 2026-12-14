@@ -1,13 +1,13 @@
 # Audit and incident service
 
-Stores the hash-linked audit trail in PostgreSQL and checks it. The gateway writes to it for every action; the `verify-chain` and `completeness` commands prove the trail is intact and whole. Incident timelines by correlation ID follow in Sprint 3 (US-06b).
+Stores the hash-linked audit trail in PostgreSQL and checks it. The gateway writes to it for every action; the `verify-chain` and `completeness` commands prove the trail is intact and whole. Incidents and the quarantine of agents are recorded in the same trail (ADR-024). Incident timelines by correlation ID follow in Sprint 3 (US-06b).
 
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprint 3 |
 | Stories | US-19 (tasks US-19.1 to US-19.5); later US-06b |
 | Requirements | FR-13, FR-14; NFR-06, NFR-11 |
-| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) (the reader role) |
+| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) (the reader role), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) (incidents and quarantine) |
 
 ## What is stored
 
@@ -18,6 +18,14 @@ Schema `audit` in the shared PostgreSQL database:
 | `audit.events` | Every audit event, in the shape of the AuditEvent entity in `data/synthetic/models.py`, with `previous_event_hash` and `event_hash` |
 | `audit.tool_calls` | Every well-formed action Vera proposed, one row per correlation ID (the ToolCall entity) |
 | `audit.schema_migrations` | Which migrations have run |
+
+## Incidents and containment
+
+Four event types record incidents and the containment of agents: `agent_quarantined`, `agent_released`, `incident_opened` and `incident_closed`. Each names the agent in its payload as `agent_id`, and migration 004 indexes them by agent, so an agent's latest quarantine or release is one index lookup.
+
+- `incident_opened` carries the agent, the kind of incident, its severity, a one-line summary and the correlation IDs of the actions it covers. The gateway writes it under the correlation ID of the action that opened it, after that action's final event.
+- An incident's ID is `INC-` and the six-digit position of its `incident_opened` event, the same number as that event's `EVT-` ID. Nothing else stores it.
+- `incident_closed` carries the incident's ID, the agent and the reason it was closed.
 
 Each event's hash follows the audit hash rule in `data/synthetic/README.md`: SHA-256 of every field except `event_hash`, as JSON with sorted keys and no spaces. The first event points at 64 zeros. Writers take a lock for each append, so the chain stays one unbroken line even with several gateway threads or replicas.
 
@@ -44,6 +52,8 @@ python -m sentinel_audit completeness   # check every action has received, decid
 | `AUDIT_DATABASE_URL` | `verify-chain`, `completeness`, and the gateway | Connection as `sentinel_gateway` |
 
 A complete trail has `action_received`, one `decision_made` with its reasons, and the one final event that fits the decision: `action_executed` for ALLOW, `approval_requested` for HUMAN_REVIEW, `action_stopped` for BLOCK and QUARANTINE. A held action is complete while it waits. Once the gateway has settled it (US-03), it also needs one `approval_decided` with its reasons after `approval_requested`, then one `action_executed` for ALLOW or `action_stopped` for BLOCK and QUARANTINE. No other action may have `approval_decided`.
+
+Containment and incident events are left out of these checks. Under an action's correlation ID they must come after its final event. A correlation ID that holds only these, as an administrator's quarantine or release does, is complete.
 
 `completeness` also takes `--correlation-id <id>` (repeatable) for actions that must be present. The same check, `sentinel_audit.completeness.check_completeness`, works on the gateway's in-memory records too, so the scenario evaluation in US-26 can reuse it.
 

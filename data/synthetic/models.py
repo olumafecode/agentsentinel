@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
 
 # ---------------------------------------------------------------- identifier and value formats
 CustomerId = Annotated[str, StringConstraints(pattern=r"^CUS-\d{6}$")]
@@ -158,6 +158,9 @@ class AuditEventType(str, Enum):
     ACTION_STOPPED = "action_stopped"
     AGENT_QUARANTINED = "agent_quarantined"
     EXPLANATION_GENERATED = "explanation_generated"
+    AGENT_RELEASED = "agent_released"
+    INCIDENT_OPENED = "incident_opened"
+    INCIDENT_CLOSED = "incident_closed"
 
 
 class IncidentSeverity(str, Enum):

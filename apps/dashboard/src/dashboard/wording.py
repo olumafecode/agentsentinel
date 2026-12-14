@@ -72,6 +72,9 @@ EVENT = {
     "action_stopped": "Stopped",
     "agent_quarantined": "Agent quarantined",
     "explanation_generated": "Explanation recorded",
+    "agent_released": "Agent released",
+    "incident_opened": "Incident opened",
+    "incident_closed": "Incident closed",
 }
 _NUMBER = re.compile(r"\b(ACC|TXN|DSP)-(\d+)\b")
 

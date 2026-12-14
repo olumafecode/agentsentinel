@@ -10,11 +10,13 @@ Everything AgentSentinel stores or tests with is invented. This folder defines t
 | `dataset/` | The labelled action dataset for the risk model (US-21): the generator, the labeller, the frozen manifest and the dataset card. |
 | `README.md` | This document: the rules, the entities and every field. |
 
-Schema version: **1.2.0** (`SCHEMA_VERSION` in `models.py`). A change to any entity goes through a pull request, bumps the version and updates this document. A test fails if a model field is missing from this page.
+Schema version: **1.3.0** (`SCHEMA_VERSION` in `models.py`). A change to any entity goes through a pull request, bumps the version and updates this document. A test fails if a model field is missing from this page.
 
 Version 1.1.0 (US-03) adds `StaffMember`, gives staff IDs the form of the usernames staff sign in with, such as `USRRAPP001`, and records an approval in two steps, a maker's and a checker's (RAP-4.1, ADR-020).
 
 Version 1.2.0 (US-35) adds the `auditor` role to `StaffMember`, so one person may now hold up to five roles (ADR-023). Nothing else changes.
+
+Version 1.3.0 (US-06b, US-05) adds three audit event types: `agent_released`, `incident_opened` and `incident_closed`. Incidents and the containment of agents are recorded in the audit trail, and an `Incident` is read from it (ADR-024). Nothing else changes.
 
 ## Rules for synthetic data
 
@@ -230,7 +232,7 @@ One hash-linked record in the audit trail.
 |---|---|---|---|
 | `event_id` | `EVT-` and 6 digits | Position of the event in the chain | `EVT-000001` |
 | `correlation_id` | UUID version 4 | Action the event describes | `3f2b8c1e-5a7d-4e9b-9c1a-2d4f6a8b0c1e` |
-| `event_type` | one of `action_received`, `policy_evaluated`, `risk_assessed`, `decision_made`, `approval_requested`, `approval_decided`, `action_executed`, `action_stopped`, `agent_quarantined`, `explanation_generated` | What happened | `decision_made` |
+| `event_type` | one of `action_received`, `policy_evaluated`, `risk_assessed`, `decision_made`, `approval_requested`, `approval_decided`, `action_executed`, `action_stopped`, `agent_quarantined`, `explanation_generated`, `agent_released`, `incident_opened`, `incident_closed` | What happened | `decision_made` |
 | `actor` | text, up to 40 characters | Service, agent or staff member that acted | `sentinel-gateway` |
 | `decision` | one of `ALLOW`, `HUMAN_REVIEW`, `BLOCK`, `QUARANTINE`, or empty | Outcome, on decision events | `HUMAN_REVIEW` |
 | `policy_version` | version such as 1.0.0, or empty | Policy bundle in force | `1.0.0` |

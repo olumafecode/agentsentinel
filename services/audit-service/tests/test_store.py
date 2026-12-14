@@ -44,6 +44,7 @@ class TestMigrations:
             "001_audit_trail",
             "002_history_indexes",
             "003_audit_reader",
+            "004_containment_and_incidents",
         ]
         assert migrate(database.admin_url, database.password) == []
 
@@ -60,7 +61,25 @@ class TestMigrations:
             "tool_calls_by_session",
             "tool_calls_by_customer",
             "events_by_type_and_time",
+            "events_by_agent_containment",
         } <= names
+
+    def test_an_agents_latest_quarantine_or_release_is_read_from_the_index(
+        self, migrated
+    ):
+        with migrated.admin() as conn:
+            conn.execute("SET enable_seqscan = off")
+            plan = "\n".join(
+                row[0]
+                for row in conn.execute(
+                    "EXPLAIN SELECT position FROM audit.events"
+                    " WHERE event_type IN ('agent_quarantined', 'agent_released')"
+                    " AND payload->>'agent_id' = 'AGT-001'"
+                    " ORDER BY position DESC LIMIT 1"
+                )
+            )
+
+        assert "events_by_agent_containment" in plan
 
     def test_migrate_refuses_a_short_gateway_password(self, database):
         with pytest.raises(ValueError, match="at least 16"):
@@ -106,8 +125,8 @@ class TestMigrations:
         assert main(["migrate"]) == 0
         out = capsys.readouterr().out
         assert (
-            "Applied 3 migration(s): 001_audit_trail, 002_history_indexes, "
-            "003_audit_reader" in out
+            "Applied 4 migration(s): 001_audit_trail, 002_history_indexes, "
+            "003_audit_reader, 004_containment_and_incidents" in out
         )
         assert "already up to date" in out
 
@@ -183,6 +202,53 @@ class TestAppending:
             "decision_made",
             "action_executed",
         ]
+
+    @pytest.mark.parametrize(
+        ("event_type", "payload"),
+        [
+            (AuditEventType.AGENT_QUARANTINED, {"agent_id": "AGT-001"}),
+            (AuditEventType.AGENT_RELEASED, {"agent_id": "AGT-001"}),
+            (
+                AuditEventType.INCIDENT_OPENED,
+                {
+                    "agent_id": "AGT-001",
+                    "kind": "other_customer",
+                    "severity": "high",
+                    "summary": "get_transactions blocked",
+                    "correlation_ids": ["7a1c9e42-0b3d-4f6a-8e2c-5d7f9b1a3c5e"],
+                },
+            ),
+            (
+                AuditEventType.INCIDENT_CLOSED,
+                {
+                    "incident_id": "INC-000001",
+                    "agent_id": "AGT-001",
+                    "reason": "Released after review",
+                },
+            ),
+        ],
+    )
+    def test_containment_and_incident_events_are_accepted(
+        self, store, record, event_type, payload
+    ):
+        written = store.record(
+            record(event_type=event_type, decision=None, payload=payload)
+        )
+
+        [read] = list(store.events())
+        assert read == written
+        assert read.event_type == event_type.value
+        assert verify_chain([read]).intact
+
+    def test_an_unknown_event_type_is_refused(self, migrated):
+        with migrated.admin() as conn, pytest.raises(errors.CheckViolation):
+            conn.execute(
+                "INSERT INTO audit.events (position, event_id, correlation_id,"
+                " event_type, actor, payload, created_at, previous_event_hash,"
+                " event_hash) VALUES (1, 'EVT-000001', %s, 'incident_reopened',"
+                " 'sentinel-gateway', '{}', now(), %s, %s)",
+                (str(uuid.uuid4()), GENESIS_HASH, "a" * 64),
+            )
 
     def test_concurrent_writers_keep_one_unbroken_chain(self, store, record):
         def write():

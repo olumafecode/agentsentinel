@@ -173,8 +173,10 @@ def test_a_held_action_is_blocked_while_there_is_no_approval_service(
     assert decision["reason_codes"] == ["DEPENDENCY_UNAVAILABLE", "REFUND_OVER_LIMIT"]
     assert "approval service is not available" in decision["summary"]
     assert bank.calls == []
-    stopped, explained = audit.for_correlation(body["correlation_id"])[-2:]
+    stopped, incident, explained = audit.for_correlation(body["correlation_id"])[-3:]
     assert stopped.event_type == "action_stopped"
+    assert incident.event_type == "incident_opened"
+    assert incident.payload["kind"] == "control_failure"
     assert explained.event_type == "explanation_generated"
     [asked] = explainer.requests
     assert asked.decision is Decision.BLOCK
