@@ -1,13 +1,13 @@
 # Audit and incident service
 
-Stores the hash-linked audit trail in PostgreSQL and checks it. The gateway writes to it for every action; the `verify-chain` and `completeness` commands prove the trail is intact and whole. Incidents and the quarantine of agents are recorded in the same trail (ADR-024). Incident timelines by correlation ID follow in Sprint 3 (US-06b).
+Stores the hash-linked audit trail in PostgreSQL and checks it. The gateway writes to it for every action; the `verify-chain` and `completeness` commands prove the trail is intact and whole. Incidents and the quarantine of agents are recorded in the same trail (ADR-024), and the `timeline` command tells one action's events in order, as the dashboard does (ADR-025).
 
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprint 3 |
-| Stories | US-19 (tasks US-19.1 to US-19.5); later US-06b |
+| Stories | US-19 (tasks US-19.1 to US-19.5); US-06b (US-06b.2 the timeline command) |
 | Requirements | FR-13, FR-14; NFR-06, NFR-11 |
-| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) (the reader role), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) (incidents and quarantine) |
+| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) (the reader role), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) (incidents and quarantine), [ADR-025](../../docs/adr/ADR-025-incident-timeline.md) (the timeline) |
 
 ## What is stored
 
@@ -45,6 +45,7 @@ Each event's hash follows the audit hash rule in `data/synthetic/README.md`: SHA
 python -m sentinel_audit migrate        # create or update the schema and the two roles
 python -m sentinel_audit verify-chain   # check every link; exit code 1 if the chain is broken
 python -m sentinel_audit completeness   # check every action has received, decided and final events
+python -m sentinel_audit timeline <correlation-id>   # one action's timeline as JSON, then check the chain
 ```
 
 | Variable | Used by | Meaning |
@@ -52,13 +53,15 @@ python -m sentinel_audit completeness   # check every action has received, decid
 | `AUDIT_ADMIN_DATABASE_URL` | `migrate` | An account that owns the schema, for example the PostgreSQL superuser |
 | `AUDIT_GATEWAY_DB_PASSWORD` | `migrate` | Password for `sentinel_gateway`, at least 16 characters |
 | `AUDIT_READER_DB_PASSWORD` | `migrate` | Password for `audit_reader`, at least 16 characters. Optional: without it the role cannot sign in |
-| `AUDIT_DATABASE_URL` | `verify-chain`, `completeness`, and the gateway | Connection as `sentinel_gateway` |
+| `AUDIT_DATABASE_URL` | `verify-chain`, `completeness`, `timeline`, and the gateway | Connection as `sentinel_gateway` |
 
 A complete trail has `action_received`, one `decision_made` with its reasons, and the one final event that fits the decision: `action_executed` for ALLOW, `approval_requested` for HUMAN_REVIEW, `action_stopped` for BLOCK and QUARANTINE. A held action is complete while it waits. Once the gateway has settled it (US-03), it also needs one `approval_decided` with its reasons after `approval_requested`, then one `action_executed` for ALLOW or `action_stopped` for BLOCK and QUARANTINE. No other action may have `approval_decided`.
 
 Containment and incident events are left out of these checks. Under an action's correlation ID they must come after its final event. A correlation ID that holds only these, as an administrator's quarantine or release does, is complete.
 
 `completeness` also takes `--correlation-id <id>` (repeatable) for actions that must be present. The same check, `sentinel_audit.completeness.check_completeness`, works on the gateway's in-memory records too, so the scenario evaluation in US-26 can reuse it.
+
+`timeline` prints the action's steps in the order of the trail, from the request to how it ended, each with its event ID, time, actor, correlation ID and hashes. The timeline is built by `sentinel_contracts.build_timeline`, the same function the dashboard uses. The JSON goes to standard output and the chain check to standard error, so `> timeline.json` saves the JSON alone. It exits with 1 if the action has no events or the chain is broken anywhere, and the JSON is still printed in the second case.
 
 ## With Docker Compose
 
@@ -67,6 +70,7 @@ Containment and incident events are left out of these checks. Under an action's 
 ```
 docker compose run --rm audit verify-chain
 docker compose run --rm audit completeness
+docker compose run --rm audit timeline <correlation-id>
 ```
 
 ## Tests

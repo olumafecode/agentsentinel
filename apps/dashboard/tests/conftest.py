@@ -188,12 +188,14 @@ class Trail(MemoryAuditReader):
                 event_type=event_type,
                 actor=changes.get("actor", "sentinel-gateway"),
                 decision=changes.get("decision"),
-                policy_version=None,
-                model_version=None,
+                policy_version=changes.get("policy_version"),
+                model_version=changes.get("model_version"),
                 payload=payload or {},
                 created_at=changes.get(
                     "created_at", datetime(2027, 1, 15, 9, 0, tzinfo=UTC)
                 ),
+                previous_event_hash=changes.get("previous_event_hash"),
+                event_hash=changes.get("event_hash"),
             )
         )
 

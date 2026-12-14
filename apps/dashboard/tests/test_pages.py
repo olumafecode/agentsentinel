@@ -1137,3 +1137,208 @@ class TestIncidents:
         page = browser.get("/incidents")
         assert page.status_code == 503
         assert "set AUDIT_READER_DATABASE_URL" in page.text
+
+
+class TestTimelines:
+    """An action's timeline as JSON, for auditors, administrators and analysts
+    (US-06b.2, ADR-025)."""
+
+    @staticmethod
+    def held_refund(audit, correlation_id):
+        """A refund to ACC-99000017, held, approved and paid, each event linked to
+        the one before."""
+        hashes = [f"{position:064x}" for position in range(6)]
+        events = [
+            (
+                "action_received",
+                {
+                    "authenticated_agent_id": "AGT-001",
+                    "session": {"customer_id": "CUS-000123"},
+                    "session_error": None,
+                    "request": {
+                        "tool_name": "issue_refund",
+                        "customer_scope": "CUS-000123",
+                        "arguments": {"account_id": "ACC-99000017", "amount": 250},
+                        "provenance_labels": {"account_id": "trusted_user_input"},
+                    },
+                },
+                {},
+            ),
+            (
+                "decision_made",
+                {
+                    "reason_codes": ["REFUND_OVER_LIMIT"],
+                    "summary": "Refund to ACC-99000017 needs approval",
+                    "approval_id": "APR-000007",
+                    "risk": {"risk_score": 0.41, "risk_band": "medium"},
+                    "checks": [],
+                },
+                {
+                    "decision": "HUMAN_REVIEW",
+                    "policy_version": "1.4.0",
+                    "model_version": "1.2.0",
+                },
+            ),
+            (
+                "approval_requested",
+                {"reason_codes": ["REFUND_OVER_LIMIT"], "approval_id": "APR-000007"},
+                {"decision": "HUMAN_REVIEW"},
+            ),
+            (
+                "approval_decided",
+                {"approval_id": "APR-000007", "status": "approved"},
+                {"decision": "ALLOW"},
+            ),
+            (
+                "action_executed",
+                {"tool_name": "issue_refund", "status": "succeeded"},
+                {"decision": "ALLOW"},
+            ),
+        ]
+        for position, (event_type, payload, changes) in enumerate(events, start=1):
+            audit.add(
+                position,
+                correlation_id,
+                event_type,
+                payload,
+                previous_event_hash=hashes[position - 1],
+                event_hash=hashes[position],
+                **changes,
+            )
+
+    @pytest.mark.parametrize("staff_id", [ANALYST, ADMIN, AUDITOR])
+    def test_auditors_administrators_and_analysts_get_the_steps_in_order(
+        self, audit, signed_in, staff_id
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        response = signed_in(staff_id).get(f"/timelines/{correlation_id}.json")
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/json"
+        assert response.headers["Cache-Control"] == "no-store"
+        timeline = response.json()
+        assert timeline["correlation_id"] == correlation_id
+        assert timeline["decision"] == "ALLOW"
+        assert timeline["outcome"] == "executed"
+        assert [step["stage"] for step in timeline["steps"]] == [
+            "request",
+            "tool_call",
+            "data_origin",
+            "policy",
+            "risk",
+            "decision",
+            "approval",
+            "approval",
+            "outcome",
+        ]
+
+    def test_every_step_carries_the_correlation_id_and_its_link_in_the_chain(
+        self, audit, signed_in
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        steps = (
+            signed_in(AUDITOR).get(f"/timelines/{correlation_id}.json").json()["steps"]
+        )
+
+        assert {step["correlation_id"] for step in steps} == {correlation_id}
+        executed = steps[-1]
+        assert executed["event_id"] == "EVT-000005"
+        assert executed["event_hash"] == f"{5:064x}"
+        assert executed["previous_event_hash"] == f"{4:064x}"
+        assert executed["at"] == "2027-01-15T09:00:00Z"
+        assert executed["actor"] == "sentinel-gateway"
+
+    def test_analysts_see_numbers_masked_and_records_roles_see_them_in_full(
+        self, audit, signed_in
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+        path = f"/timelines/{correlation_id}.json"
+
+        masked = signed_in(ANALYST).get(path).text
+        full = signed_in(AUDITOR).get(path).text
+
+        assert "ACC-99000017" not in masked
+        assert masked.count("ACC-****0017") == 2
+        assert full.count("ACC-99000017") == 2
+        assert "CUS-000123" in masked and "APR-000007" in masked
+
+    @pytest.mark.parametrize("staff_id", [MAKER, CHECKER])
+    def test_approval_makers_and_checkers_are_refused(self, audit, signed_in, staff_id):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        response = signed_in(staff_id).get(f"/timelines/{correlation_id}.json")
+
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "not_for_your_role"
+        assert "ACC-" not in response.text
+
+    def test_without_a_sign_in_the_answer_is_401_not_a_page(self, audit, browser):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        response = browser.get(f"/timelines/{correlation_id}.json")
+
+        assert response.status_code == 401
+        assert response.json() == {
+            "error": {
+                "code": "sign_in_needed",
+                "message": "Sign in to the dashboard first.",
+            }
+        }
+
+    def test_a_correlation_id_in_capitals_is_read_as_the_same_action(
+        self, audit, signed_in
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        response = signed_in(ADMIN).get(f"/timelines/{correlation_id.upper()}.json")
+
+        assert response.status_code == 200
+        assert response.json()["correlation_id"] == correlation_id
+
+    @pytest.mark.parametrize(
+        "correlation_id", [str(uuid.uuid4()), "not-a-correlation-id", "INC-000001"]
+    )
+    def test_an_unknown_or_malformed_action_is_not_found(
+        self, signed_in, correlation_id
+    ):
+        response = signed_in(AUDITOR).get(f"/timelines/{correlation_id}.json")
+
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "not_found"
+
+    def test_an_unreadable_or_missing_trail_is_503(
+        self, make_app, open_browser, failing_audit
+    ):
+        path = f"/timelines/{uuid.uuid4()}.json"
+        for audit in (failing_audit, None):
+            browser = open_browser(make_app(audit=audit))
+            browser.sign_in(AUDITOR)
+
+            response = browser.get(path)
+
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "audit_unavailable"
+
+    def test_without_the_approval_service_the_answer_is_503_json(
+        self, settings, audit, open_browser
+    ):
+        app = create_app(
+            settings,
+            api=StaffApi("http://127.0.0.1:9", timeout_seconds=1.0),
+            audit=audit,
+        )
+        browser = open_browser(app)
+        browser.client.cookies.set(SESSION_COOKIE, "st1.anything")
+
+        response = browser.get(f"/timelines/{uuid.uuid4()}.json")
+
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "approvals_unavailable"

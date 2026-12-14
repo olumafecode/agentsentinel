@@ -39,7 +39,8 @@ CLOSED = AuditEventType.INCIDENT_CLOSED.value
 log = logging.getLogger("dashboard.audit")
 _COLUMNS = (
     "position, event_id, correlation_id, event_type, actor, decision,"
-    " policy_version, model_version, payload, created_at"
+    " policy_version, model_version, payload, created_at,"
+    " previous_event_hash, event_hash"
 )
 
 
@@ -61,6 +62,10 @@ class AuditRow:
     model_version: str | None
     payload: dict[str, Any]
     created_at: datetime
+    previous_event_hash: str | None = None
+    event_hash: str | None = None
+    """The event's link in the hash chain, which an action's timeline shows
+    (US-06b.2)."""
 
 
 @dataclass(frozen=True)

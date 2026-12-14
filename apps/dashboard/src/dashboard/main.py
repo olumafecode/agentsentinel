@@ -13,6 +13,8 @@ change or a disabled account takes effect on the next click.
   three and change nobody (US-35, ADR-023).
 - Incidents: every member of staff sees the open critical incidents at the top of
   every page, and each incident's own page (US-05.4, ADR-024).
+- Timelines: an action's audit events as steps in order, as JSON for auditors,
+  administrators and analysts, with numbers masked for analysts (US-06b, ADR-025).
 
 The roles each page needs mirror the approval service's, which decides in the end:
 a page shown to the wrong role would still be refused there.
@@ -61,7 +63,8 @@ from dashboard.security import (
     same,
 )
 from dashboard.staff_api import ApiError, ApiUnavailable, StaffApi
-from sentinel_contracts import ApprovalDetail, StaffMember
+from sentinel_contracts import ApprovalDetail, StaffMember, build_timeline
+from sentinel_contracts.timeline import MAX_STEPS
 
 ROLES = tuple(wording.ROLE)
 REPORT_ROLES = ("analyst", "administrator", "auditor")
@@ -70,6 +73,8 @@ RECORD_ROLES = ("administrator", "auditor")
 LAPSE_ROLES = ("administrator", "auditor")
 FULL_NUMBER_ROLES = ("administrator", "auditor")
 """See account, transaction and dispute numbers in full."""
+TIMELINE_ROLES = ("analyst", "administrator", "auditor")
+"""May open an action's timeline (US-06b, ADR-025)."""
 OPEN = ("pending_review", "pending_approval")
 SETTLED = ("approved", "rejected", "expired")
 VIEWS = {
@@ -84,6 +89,9 @@ ALERTS_SHOWN = 5
 """Open critical incidents listed at the top of every page; the rest are a link away."""
 APPROVAL_ID = re.compile(r"APR-\d{6}")
 INCIDENT_ID = re.compile(r"INC-\d{6}")
+CORRELATION_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+)
 STAFF_ID = re.compile(r"USR[A-Z]{2,5}\d{3}")
 SECTIONS = {
     "approvals.html": "approvals",
@@ -168,6 +176,10 @@ class Visit:
     @property
     def full_numbers(self) -> bool:
         return self.has(*FULL_NUMBER_ROLES)
+
+    @property
+    def timelines(self) -> bool:
+        return self.has(*TIMELINE_ROLES)
 
 
 def create_app(
@@ -780,6 +792,55 @@ def create_app(
             raise StarletteHTTPException(404)
         return page(request, "incident.html", current, row=shown(found, current))
 
+    # Timelines
+
+    @app.get("/timelines/{correlation_id}.json")
+    def timeline_json(request: Request, correlation_id: str) -> JSONResponse:
+        """One action's timeline as JSON, steps in trail order (US-06b.2, ADR-025).
+
+        Errors come back as JSON in the gateway's shape, not as pages, so a script
+        that signs in with the dashboard's cookie can read them."""
+        try:
+            current = visit(request)
+        except SignInNeeded:
+            return _api_error(401, "sign_in_needed", "Sign in to the dashboard first.")
+        except ApiUnavailable:
+            return _api_error(
+                503,
+                "approvals_unavailable",
+                "The approval service could not say who is signed in. Try again.",
+            )
+        if not current.timelines:
+            return _api_error(
+                403,
+                "not_for_your_role",
+                "Timelines are for auditors, administrators and analysts.",
+            )
+        correlation_id = correlation_id.lower()
+        if not CORRELATION_ID.fullmatch(correlation_id):
+            return _api_error(404, "not_found", "That is not a correlation ID.")
+        if audit is None:
+            return _api_error(
+                503,
+                "audit_unavailable",
+                "The audit trail is not connected: set AUDIT_READER_DATABASE_URL.",
+            )
+        try:
+            rows = audit.events(correlation_id=correlation_id, limit=MAX_STEPS)
+        except AuditUnavailable:
+            return _api_error(
+                503,
+                "audit_unavailable",
+                "The audit trail could not be read. Try again.",
+            )
+        found = build_timeline(correlation_id, rows)
+        if found is None:
+            return _api_error(
+                404, "not_found", "The audit trail holds no events for that action."
+            )
+        body = found.model_dump(mode="json")
+        return JSONResponse(body if current.full_numbers else _masked(body))
+
     @app.get("/admin/audit", response_class=HTMLResponse)
     def audit_page(
         request: Request,
@@ -859,6 +920,24 @@ def shown(row: IncidentRow, current: Visit) -> IncidentRow:
     )
     reason = wording.mask(row.closed_reason) if row.closed_reason else None
     return replace(row, incident=incident, closed_reason=reason)
+
+
+def _masked(value: Any) -> Any:
+    """``value`` with every account, transaction and dispute number in its text
+    masked, however deep it sits."""
+    if isinstance(value, str):
+        return wording.mask(value)
+    if isinstance(value, list):
+        return [_masked(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _masked(item) for name, item in value.items()}
+    return value
+
+
+def _api_error(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code, content={"error": {"code": code, "message": message}}
+    )
 
 
 def _pretty(value: Any) -> str:

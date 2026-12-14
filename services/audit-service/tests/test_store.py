@@ -3,6 +3,7 @@
 These tests need AUDIT_TEST_DATABASE_URL and are skipped without it.
 """
 
+import json
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -669,11 +670,86 @@ class TestCompletenessCommand:
         assert f"{missing}: no audit events at all" in out
 
 
+class TestTimelineCommand:
+    """One action's timeline, with the whole chain checked (US-06b.2, ADR-025)."""
+
+    def test_it_prints_the_timeline_and_confirms_the_chain(
+        self, migrated, store, trail, capsys
+    ):
+        mine = trail("BLOCK")
+        for event in trail("ALLOW") + mine:
+            store.record(event)
+        correlation_id = mine[0].correlation_id
+
+        code = main(
+            ["timeline", correlation_id.upper(), "--database-url", migrated.gateway_url]
+        )
+
+        captured = capsys.readouterr()
+        assert code == 0
+        timeline = json.loads(captured.out)
+        assert timeline["correlation_id"] == correlation_id
+        assert timeline["outcome"] == "stopped"
+        assert [step["event_id"] for step in timeline["steps"]] == [
+            "EVT-000004",
+            "EVT-000004",
+            "EVT-000004",
+            "EVT-000005",
+            "EVT-000005",
+            "EVT-000006",
+        ]
+        assert all(len(step["event_hash"]) == 64 for step in timeline["steps"])
+        assert (
+            "Checked 6 events, the timeline's 3 among them: the chain is intact."
+            in captured.err
+        )
+
+    def test_a_broken_chain_fails_even_outside_the_action(
+        self, migrated, store, trail, capsys
+    ):
+        other, mine = trail("ALLOW"), trail("BLOCK")
+        for event in other + mine:
+            store.record(event)
+        TestTampering().tamper(
+            migrated,
+            "UPDATE audit.events SET actor = 'someone-else'"
+            " WHERE event_id = 'EVT-000001'",
+        )
+
+        code = main(
+            [
+                "timeline",
+                mine[0].correlation_id,
+                "--database-url",
+                migrated.gateway_url,
+            ]
+        )
+
+        captured = capsys.readouterr()
+        assert code == 1
+        assert json.loads(captured.out)["correlation_id"] == mine[0].correlation_id
+        assert "the chain is broken" in captured.err
+        assert "EVT-000001: event_hash does not match its content" in captured.err
+
+    def test_an_action_with_no_events_fails(self, migrated, store, trail, capsys):
+        for event in trail():
+            store.record(event)
+        missing = "9b0c4c55-0c9d-4a64-9e5d-4f2d4d8a7a11"
+
+        code = main(["timeline", missing, "--database-url", migrated.gateway_url])
+
+        captured = capsys.readouterr()
+        assert code == 1
+        assert captured.out == ""
+        assert f"No audit events for {missing}." in captured.err
+
+
 def test_commands_explain_a_missing_or_unreachable_database(monkeypatch, capsys):
     monkeypatch.delenv("AUDIT_DATABASE_URL", raising=False)
     monkeypatch.delenv("AUDIT_ADMIN_DATABASE_URL", raising=False)
 
     assert main(["verify-chain"]) == 2
+    assert main(["timeline", "9b0c4c55-0c9d-4a64-9e5d-4f2d4d8a7a11"]) == 2
     assert main(["migrate"]) == 2
     assert (
         main(["verify-chain", "--database-url", "postgresql://x:y@127.0.0.1:1/z"]) == 2
