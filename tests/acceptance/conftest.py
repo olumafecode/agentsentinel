@@ -9,19 +9,23 @@ hash stand-in for its embedding model and its mock language model; each explanat
 is recorded before the gateway answers, so a trail is complete when a test reads it.
 The bank records every request it receives, so a test can prove that a blocked
 action never reached it. Audit records are kept in memory, or in a fresh PostgreSQL
-database when a test asks for ``audit_database``.
+database when a test asks for ``audit_database``, or for ``audit_roles`` to have a
+connection for each database role.
 
 Held actions go to the real approval service, kept in memory, with the five seeded
 members of staff. Its clock can be moved forward, so a test can let a request lapse.
 The gateway settles what staff have decided when a test calls ``stack.settle()``.
 Staff can also use the real dashboard (``stack.screens(staff_id)``), which reads the
-gateway's audit records as it would read the trail in PostgreSQL.
+gateway's audit records as it would read the trail in PostgreSQL, or, when a test sets
+``stack.dashboard_audit``, the trail through that reader.
 """
 
 import os
 import re
 import secrets
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -46,7 +50,7 @@ from demo_bank_api.main import create_app as create_bank
 from rag_service.config import Settings as RagSettings
 from rag_service.main import create_app as create_rag_service
 from risk_engine.main import create_app as create_risk_engine
-from sentinel_audit.migrate import GATEWAY_ROLE, migrate
+from sentinel_audit.migrate import GATEWAY_ROLE, READER_ROLE, migrate
 from sentinel_contracts import SESSION_HEADER, issue_session_token, load_key
 from sentinel_gateway.audit import InMemoryAuditSink
 from sentinel_gateway.config import Settings as GatewaySettings
@@ -137,6 +141,7 @@ class Stack:
     approval_clock: ApprovalClock
     service_key: str
     bank_requests: list = field(default_factory=list)
+    dashboard_audit: object = None
     _staff_tokens: dict = field(default_factory=dict)
     _screens: dict = field(default_factory=dict)
     _dashboard: object = None
@@ -149,7 +154,9 @@ class Stack:
                     session_key=secrets.token_urlsafe(48), secure_cookies=False
                 ),
                 api_client=self.approvals,
-                audit=GatewayTrail(self.audit),
+                audit=GatewayTrail(self.audit)
+                if self.dashboard_audit is None
+                else self.dashboard_audit,
             )
         if staff_id not in self._screens:
             self._screens[staff_id] = Screens(self._dashboard, staff_id)
@@ -396,9 +403,19 @@ def stack(make_stack):
     return make_stack()
 
 
-@pytest.fixture
-def audit_database():
-    """A fresh PostgreSQL database with the audit schema, as the gateway's role sees it.
+@dataclass(frozen=True)
+class AuditDatabase:
+    """Connections to one fresh audit database, one for each role."""
+
+    admin: str
+    gateway: str
+    reader: str | None
+
+
+@contextmanager
+def fresh_audit_database(*, reader: bool = False) -> Iterator[AuditDatabase]:
+    """A fresh PostgreSQL database with the audit schema, dropped afterwards. With
+    ``reader`` the dashboard's read-only role can sign in to it too.
 
     Needs AUDIT_TEST_DATABASE_URL (an account that can create databases); skips without it.
     """
@@ -407,15 +424,40 @@ def audit_database():
         pytest.skip("set AUDIT_TEST_DATABASE_URL to run the PostgreSQL tests")
     name = f"acceptance_{uuid.uuid4().hex[:12]}"
     password = "gateway-password-for-acceptance-tests"
+    reader_password = "reader-password-for-acceptance-tests" if reader else None
     with psycopg.connect(admin_url, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     try:
-        migrate(make_conninfo(admin_url, dbname=name), password)
-        yield make_conninfo(
-            admin_url, dbname=name, user=GATEWAY_ROLE, password=password
+        admin = make_conninfo(admin_url, dbname=name)
+        migrate(admin, password, reader_password)
+        yield AuditDatabase(
+            admin=admin,
+            gateway=make_conninfo(
+                admin_url, dbname=name, user=GATEWAY_ROLE, password=password
+            ),
+            reader=make_conninfo(
+                admin_url, dbname=name, user=READER_ROLE, password=reader_password
+            )
+            if reader_password
+            else None,
         )
     finally:
         with psycopg.connect(admin_url, autocommit=True) as conn:
             conn.execute(
                 sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name))
             )
+
+
+@pytest.fixture
+def audit_database():
+    """A fresh audit database, as the gateway's role sees it."""
+    with fresh_audit_database() as database:
+        yield database.gateway
+
+
+@pytest.fixture
+def audit_roles():
+    """A fresh audit database, with connections for its administrator, the gateway's
+    role and the dashboard's read-only audit_reader."""
+    with fresh_audit_database(reader=True) as database:
+        yield database
