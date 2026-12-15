@@ -15,6 +15,9 @@
       <ul>
         <li><a href="/approvals"{% if section == "approvals" %} aria-current="page"{% endif %}>Approvals</a></li>
         <li><a href="/incidents"{% if section == "incidents" %} aria-current="page"{% endif %}>Incidents</a></li>
+        {% if visit.timelines %}
+        <li><a href="/timelines"{% if section == "timelines" %} aria-current="page"{% endif %}>Timelines</a></li>
+        {% endif %}
         {% if visit.reports %}
         <li><a href="/reports"{% if section == "reports" %} aria-current="page"{% endif %}>Reports</a></li>
         {% endif %}

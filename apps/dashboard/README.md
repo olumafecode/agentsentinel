@@ -1,11 +1,11 @@
 # Dashboard
 
-The web screens for Veridane's staff. In Sprint 2 they cover approvals: approvers decide held actions, analysts watch them and download reports, administrators manage staff, the lapse time and the audit trail, and auditors read every record in full without an administrator's rights. Since US-05.4 every member of staff sees the open critical incidents at the top of every page, and each incident has a page of its own. Since US-06b.2 auditors, administrators and analysts can read any action's timeline as JSON. Recent decisions, agent status and service health follow in Sprint 3.
+The web screens for Veridane's staff. In Sprint 2 they cover approvals: approvers decide held actions, analysts watch them and download reports, administrators manage staff, the lapse time and the audit trail, and auditors read every record in full without an administrator's rights. Since US-05.4 every member of staff sees the open critical incidents at the top of every page, and each incident has a page of its own. Since US-06b auditors, administrators and analysts can read any action's timeline, in plain English or as JSON. Recent decisions, agent status and service health follow in Sprint 3.
 
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-03 (#183 the approval screens); US-35 (#190, the auditor's pages); US-05 (#203, the critical incident notification); US-06b (#212, the timeline API; the timeline screen follows); later US-22, US-09 (health tiles), US-08 (admin form, Should) |
+| Stories | US-03 (#183 the approval screens); US-35 (#190, the auditor's pages); US-05 (#203, the critical incident notification); US-06b (#212 the timeline API, #213 the timeline screen); later US-22, US-09 (health tiles), US-08 (admin form, Should) |
 | Requirements | FR-10, FR-12, FR-13, FR-15; NFR-01, NFR-06, NFR-12 |
 | Policy | RAP-4.2, IRS-4.1, IRS-4.2 in `data/policy-documents` |
 | Decision record | [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md); the auditor role in [ADR-023](../../docs/adr/ADR-023-auditor-role.md); incidents in [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md); timelines in [ADR-025](../../docs/adr/ADR-025-incident-timeline.md) |
@@ -18,7 +18,7 @@ Only members of staff an administrator created can sign in, with their staff ID 
 |---|---|
 | Approval maker (`USRRAPP001`) | Approvals: the refunds waiting for a review. On a refund, passes it on to a checker or declines it, which ends it, with a reason |
 | Approval checker (`USRRAPP002`) | Approvals: what waits for a decision. Approves or rejects a refund a maker passed on, or any other held action alone. Nobody approves a refund they reviewed |
-| Analyst (`USRRAV001`) | Approvals: every request, its status and who it waits for. Reports: the CSV download, with every step's time in UTC |
+| Analyst (`USRRAV001`) | Approvals: every request, its status and who it waits for. Reports: the CSV download, with every step's time in UTC. Timelines: any action, step by step |
 | Administrator (`USRASA001`) | Everything above, with account and transaction numbers in full. Staff: add members, change roles, disable or enable accounts. Change log. Lapse time: change it. Audit trail: every event, newest first |
 | Auditor (`USRAUDIT001`) | What an analyst sees, with account and transaction numbers in full. Staff: the list, without the forms. Change log. Lapse time: change it. Audit trail: every event, newest first. No decision forms, and every change to staff is refused |
 
@@ -38,14 +38,17 @@ A request's page shows what was asked, with where each detail came from; why it 
 
 ## Timelines
 
-An action's timeline tells its audit events in order, from what was asked to how it ended (ADR-025). `GET /timelines/<correlation-id>.json` returns it to a signed-in auditor, administrator or analyst; open it in the browser you signed in with. Approval makers and checkers get 403.
+An action's timeline tells its audit events in order, from what was asked to how it ended (ADR-025). Auditors, administrators and analysts open it in two forms; approval makers and checkers get 403.
+
+- **The screen**, `/timelines/<correlation-id>`, tells each step in plain English: a heading, what happened, the facts behind it, the time to the second and who or what took it (the gateway, the explanation service, or a member of staff by staff ID). "Timelines" in the menu opens any action by its correlation ID. Incidents link each of their actions to its timeline, a held action's page links to its own, and the audit trail links to the timeline when it shows one action's events.
+- **The JSON**, `GET /timelines/<correlation-id>.json`, holds the same steps as data; open it in the browser you signed in with.
 
 - **Steps.** Each event gives one or more steps, in the order of the trail: the request, the tool call and where each detail came from; the result of every check, the risk score when the action was scored, and the decision; the approval, the outcome and the explanation; and any quarantine, release or incident under the same correlation ID.
-- **Every step can be checked.** It carries its event ID, time (UTC), actor, correlation ID, and the event's hash with the hash before it, the same values `verify-chain` checks. The gateway logs each decision, and the bank's API each tool call, under the same correlation ID.
+- **Every step can be checked.** It carries its event ID, time (UTC), actor, correlation ID, and the event's hash with the hash before it, the same values `verify-chain` checks. The screen shows the correlation ID under every step and the hashes under "Link in the hash chain". The gateway logs each decision, and the bank's API each tool call, under the same correlation ID.
 - **Masking.** Analysts get account, transaction and dispute numbers with only their last four digits, as on every page.
-- **Errors** come back as JSON, `{"error": {"code": ..., "message": ...}}`, as the gateway's do: 401 `sign_in_needed`, 403 `not_for_your_role`, 404 `not_found`, 503 `audit_unavailable` or `approvals_unavailable`.
+- **Errors** from the JSON come back as JSON, `{"error": {"code": ..., "message": ...}}`, as the gateway's do: 401 `sign_in_needed`, 403 `not_for_your_role`, 404 `not_found`, 503 `audit_unavailable` or `approvals_unavailable`.
 
-The same timeline comes from `python -m sentinel_audit timeline <correlation-id>`, which also checks the chain (`services/audit-service/README.md`). The timeline screen in plain English follows with US-06b.3.
+The same timeline comes from `python -m sentinel_audit timeline <correlation-id>`, which also checks the chain (`services/audit-service/README.md`). The screen's sentences are written by `dashboard/story.py` from the same steps.
 
 ## How it is built
 

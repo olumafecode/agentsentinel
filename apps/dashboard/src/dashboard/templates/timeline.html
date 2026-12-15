@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Timeline of {{ timeline.correlation_id[:8] }}{% endblock %}
+{% block content %}
+<p><a href="/timelines">Open another timeline</a></p>
+<h1>Timeline of action {{ timeline.correlation_id[:8] }}</h1>
+<p class="status"><strong>{{ story.headline }}</strong>{% if story.ending %} {{ story.ending }}{% endif %}</p>
+<dl class="facts">
+  <dt>Correlation ID</dt><dd><code>{{ timeline.correlation_id }}</code></dd>
+  <dt>First event</dt><dd>{{ when(timeline.started_at, seconds=True) }}</dd>
+  <dt>Last event</dt><dd>{{ when(timeline.ended_at, seconds=True) }}</dd>
+  {% if timeline.decision %}<dt>Decision in force</dt><dd>{{ word(VERDICT, timeline.decision) }}</dd>{% endif %}
+</dl>
+{% if masked %}<p class="hint">Account, transaction and dispute numbers show their last four digits; only administrators and auditors see them in full.</p>{% endif %}
+<p>{{ story.steps | length }} step{% if story.steps | length != 1 %}s{% endif %}, in the order the audit trail recorded them. Times are in UTC.{% if visit.records %} <a href="/admin/audit?correlation_id={{ timeline.correlation_id }}">See the same events in the audit trail</a>.{% endif %}</p>
+<ol class="timeline">
+  {% for step in story.steps %}
+  <li id="step-{{ step.sequence }}">
+    <h2>{{ step.sequence }}. {{ step.heading }}</h2>
+    <p class="when">{{ when(step.at, seconds=True) }}, by {{ step.by }}</p>
+    {% for line in step.sentences %}
+    <p>{{ line }}</p>
+    {% endfor %}
+    {% if step.facts %}
+    <dl class="facts">
+      {% for fact in step.facts %}
+      <dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd>
+      {% endfor %}
+    </dl>
+    {% endif %}
+    {% if step.links %}
+    <ul>
+      {% for link in step.links %}
+      <li><a href="{{ link.href }}">{{ link.text }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <p class="hint">Event {{ step.event_id }} ({{ step.event | lower }}), correlation ID <code>{{ step.correlation_id }}</code></p>
+    {% if step.event_hash %}
+    <details>
+      <summary>Link in the hash chain<span class="visually-hidden"> for step {{ step.sequence }}</span></summary>
+      <dl class="facts">
+        <dt>Event hash</dt><dd><code class="hash">{{ step.event_hash }}</code></dd>
+        <dt>Hash before it</dt><dd><code class="hash">{{ step.previous_event_hash }}</code></dd>
+      </dl>
+    </details>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% endblock %}

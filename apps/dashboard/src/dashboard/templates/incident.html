@@ -14,10 +14,10 @@
   {% endif %}
 </dl>
 <h2>Actions</h2>
-<p>The actions this incident is about, oldest first, by correlation ID.{% if visit.records %} Each opens the action's events in the audit trail.{% endif %}</p>
+<p>The actions this incident is about, oldest first, by correlation ID.{% if visit.timelines %} Each opens the action's timeline{% if visit.records %}, and its events in the audit trail{% endif %}.{% endif %}</p>
 <ul>
   {% for correlation_id in incident.correlation_ids %}
-  <li>{% if visit.records %}<a href="/admin/audit?correlation_id={{ correlation_id }}">{{ correlation_id }}</a>{% else %}{{ correlation_id }}{% endif %}</li>
+  <li>{% if visit.timelines %}<a href="/timelines/{{ correlation_id }}">{{ correlation_id }}</a>{% else %}{{ correlation_id }}{% endif %}{% if visit.records %} (<a href="/admin/audit?correlation_id={{ correlation_id }}">audit trail<span class="visually-hidden"> of {{ correlation_id }}</span></a>){% endif %}</li>
   {% endfor %}
 </ul>
 <p><a href="/incidents">Back to the incidents</a></p>
