@@ -63,7 +63,8 @@ from dashboard.security import (
     same,
 )
 from dashboard.staff_api import ApiError, ApiUnavailable, StaffApi
-from sentinel_contracts import ApprovalDetail, StaffMember, build_timeline
+from dashboard.story import tell
+from sentinel_contracts import ApprovalDetail, StaffMember, Timeline, build_timeline
 from sentinel_contracts.timeline import MAX_STEPS
 
 ROLES = tuple(wording.ROLE)
@@ -103,6 +104,8 @@ SECTIONS = {
     "audit.html": "audit",
     "incidents.html": "incidents",
     "incident.html": "incidents",
+    "timelines.html": "timelines",
+    "timeline.html": "timelines",
 }
 """Which menu entry each page belongs to."""
 NOTICES = {
@@ -794,6 +797,40 @@ def create_app(
 
     # Timelines
 
+    def read_timeline(
+        audit: AuditReader, correlation_id: str, current: Visit
+    ) -> Timeline | None:
+        """The action's timeline as this member of staff may see it: numbers masked
+        unless their roles show them in full. None when the trail holds no events
+        for it; AuditUnavailable when the trail cannot be read."""
+        rows = audit.events(correlation_id=correlation_id, limit=MAX_STEPS)
+        found = build_timeline(correlation_id, rows)
+        if found is None or current.full_numbers:
+            return found
+        return Timeline.model_validate(_masked(found.model_dump(mode="json")))
+
+    @app.get("/timelines", response_class=HTMLResponse)
+    def timelines(request: Request, correlation_id: str = "") -> Response:
+        """Open an action's timeline by its correlation ID (US-06b.3)."""
+        current = visit(request)
+        require(current, *TIMELINE_ROLES)
+        wanted = correlation_id.strip().lower()
+        if CORRELATION_ID.fullmatch(wanted):
+            return RedirectResponse(f"/timelines/{wanted}", status_code=303)
+        error = (
+            "That is not a correlation ID. One looks like"
+            " 42ca70d9-3346-4fab-b95b-e4ab99213f6f."
+            if wanted
+            else None
+        )
+        return page(
+            request,
+            "timelines.html",
+            current,
+            correlation_id=correlation_id.strip(),
+            error=error,
+        )
+
     @app.get("/timelines/{correlation_id}.json")
     def timeline_json(request: Request, correlation_id: str) -> JSONResponse:
         """One action's timeline as JSON, steps in trail order (US-06b.2, ADR-025).
@@ -826,20 +863,56 @@ def create_app(
                 "The audit trail is not connected: set AUDIT_READER_DATABASE_URL.",
             )
         try:
-            rows = audit.events(correlation_id=correlation_id, limit=MAX_STEPS)
+            found = read_timeline(audit, correlation_id, current)
         except AuditUnavailable:
             return _api_error(
                 503,
                 "audit_unavailable",
                 "The audit trail could not be read. Try again.",
             )
-        found = build_timeline(correlation_id, rows)
         if found is None:
             return _api_error(
                 404, "not_found", "The audit trail holds no events for that action."
             )
-        body = found.model_dump(mode="json")
-        return JSONResponse(body if current.full_numbers else _masked(body))
+        return JSONResponse(found.model_dump(mode="json"))
+
+    @app.get("/timelines/{correlation_id}", response_class=HTMLResponse)
+    def timeline_page(request: Request, correlation_id: str) -> Response:
+        """One action's timeline in plain English, from what was asked to how it
+        ended (US-06b.3, ADR-025)."""
+        current = visit(request)
+        require(current, *TIMELINE_ROLES)
+        correlation_id = known(CORRELATION_ID, correlation_id.lower())
+        if audit is None:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not connected",
+                message="Set AUDIT_READER_DATABASE_URL to read timelines.",
+            )
+        try:
+            found = read_timeline(audit, correlation_id, current)
+        except AuditUnavailable:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not available",
+                message="The timeline could not be read. Try again in a moment.",
+            )
+        if found is None:
+            raise StarletteHTTPException(404)
+        return page(
+            request,
+            "timeline.html",
+            current,
+            timeline=found,
+            story=tell(found),
+            masked=not current.full_numbers,
+        )
 
     @app.get("/admin/audit", response_class=HTMLResponse)
     def audit_page(
@@ -894,6 +967,8 @@ def _environment() -> jinja2.Environment:
     env.globals.update(
         word=wording.word,
         when=wording.when,
+        ORIGIN=wording.ORIGIN,
+        VERDICT=wording.VERDICT,
         STATUS=wording.STATUS,
         ROLE=wording.ROLE,
         KIND=wording.KIND,

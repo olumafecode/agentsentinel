@@ -1342,3 +1342,167 @@ class TestTimelines:
 
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "approvals_unavailable"
+
+
+class TestTimelineScreen:
+    """An action's timeline in plain English, and the ways to open it (US-06b.3)."""
+
+    held_refund = staticmethod(TestTimelines.held_refund)
+
+    @pytest.mark.parametrize("staff_id", [ANALYST, ADMIN, AUDITOR])
+    def test_it_tells_the_action_in_order_with_each_steps_time_and_actor(
+        self, audit, signed_in, staff_id
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        page = signed_in(staff_id).get(f"/timelines/{correlation_id}")
+
+        assert page.status_code == 200
+        text = page.text
+        assert f"<h1>Timeline of action {correlation_id[:8]}</h1>" in text
+        assert (
+            "Agent AGT-001 asked to issue a refund while serving customer CUS-000123."
+            in text
+        )
+        assert "It was sent to the bank. The bank ran it." in text
+        headings = [
+            "1. What was asked",
+            "2. The tool it called",
+            "3. Where each detail came from",
+            "4. The gateway&#39;s checks",
+            "5. The risk score",
+            "6. The decision",
+            "7. Held for approval",
+            "8. Approval settled",
+            "9. Sent to the bank",
+        ]
+        places = [text.index(f"<h2>{heading}</h2>") for heading in headings]
+        assert places == sorted(places)
+        assert text.count("15 Jan 2027, 09:00:00 UTC, by the gateway") == 9
+        assert 'aria-current="page">Timelines</a>' in text
+
+    def test_every_step_shows_the_correlation_id_and_its_link_in_the_chain(
+        self, audit, signed_in
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        text = signed_in(AUDITOR).get(f"/timelines/{correlation_id}").text
+
+        assert text.count(f"correlation ID <code>{correlation_id}</code>") == 9
+        assert "Event EVT-000005 (sent to the bank)" in text
+        assert f'<code class="hash">{5:064x}</code>' in text
+        assert f'<code class="hash">{4:064x}</code>' in text
+
+    def test_analysts_see_numbers_masked_and_are_told_so(self, audit, signed_in):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+        path = f"/timelines/{correlation_id}"
+
+        masked = signed_in(ANALYST).get(path).text
+        full = signed_in(AUDITOR).get(path).text
+
+        assert "ACC-99000017" not in masked
+        assert "ACC-****0017" in masked
+        assert "show their last four digits" in masked
+        assert "ACC-99000017" in full
+        assert "show their last four digits" not in full
+
+    def test_records_roles_can_jump_to_the_same_events_in_the_audit_trail(
+        self, audit, signed_in
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+        link = f'href="/admin/audit?correlation_id={correlation_id}"'
+
+        assert link in signed_in(AUDITOR).get(f"/timelines/{correlation_id}").text
+        assert link not in signed_in(ANALYST).get(f"/timelines/{correlation_id}").text
+
+    @pytest.mark.parametrize("staff_id", [MAKER, CHECKER])
+    def test_approval_makers_and_checkers_are_refused(self, audit, signed_in, staff_id):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+        member = signed_in(staff_id)
+
+        assert member.get(f"/timelines/{correlation_id}").status_code == 403
+        assert member.get("/timelines").status_code == 403
+        assert 'href="/timelines"' not in member.get("/approvals").text
+
+    def test_without_a_sign_in_it_sends_you_to_sign_in(self, audit, browser):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+
+        response = browser.get(f"/timelines/{correlation_id}")
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/sign-in"
+
+    @pytest.mark.parametrize("path", [str(uuid.uuid4()), "not-a-correlation-id"])
+    def test_an_unknown_or_malformed_action_is_not_found(self, signed_in, path):
+        assert signed_in(ADMIN).get(f"/timelines/{path}").status_code == 404
+
+    def test_an_unreadable_or_missing_trail_is_503(
+        self, make_app, open_browser, failing_audit
+    ):
+        path = f"/timelines/{uuid.uuid4()}"
+        for audit in (failing_audit, None):
+            browser = open_browser(make_app(audit=audit))
+            browser.sign_in(ANALYST)
+
+            response = browser.get(path)
+
+            assert response.status_code == 503
+            assert "audit trail" in response.text
+
+    def test_a_correlation_id_typed_in_opens_its_timeline(self, signed_in):
+        analyst = signed_in(ANALYST)
+        correlation_id = str(uuid.uuid4())
+
+        form = analyst.get("/timelines")
+        opened = analyst.get(f"/timelines?correlation_id=+{correlation_id.upper()}+")
+        wrong = analyst.get("/timelines?correlation_id=INC-000001")
+
+        assert form.status_code == 200
+        assert '<label for="correlation_id">Correlation ID</label>' in form.text
+        assert opened.status_code == 303
+        assert opened.headers["location"] == f"/timelines/{correlation_id}"
+        assert wrong.status_code == 200
+        assert "That is not a correlation ID." in wrong.text
+        assert 'value="INC-000001"' in wrong.text
+
+    def test_an_incident_links_each_action_to_its_timeline(self, audit, signed_in):
+        correlation_id = str(uuid.uuid4())
+        incident = audit.open_incident(1, correlation_id=correlation_id)
+        link = f'href="/timelines/{correlation_id}"'
+
+        for staff_id in (ANALYST, ADMIN, AUDITOR):
+            assert link in signed_in(staff_id).get(f"/incidents/{incident}").text
+        for staff_id in (MAKER, CHECKER):
+            page = signed_in(staff_id).get(f"/incidents/{incident}").text
+            assert link not in page
+            assert correlation_id in page
+
+    def test_the_audit_trail_links_an_actions_events_to_its_timeline(
+        self, audit, signed_in
+    ):
+        correlation_id = str(uuid.uuid4())
+        self.held_refund(audit, correlation_id)
+        admin = signed_in(ADMIN)
+
+        filtered = admin.get(f"/admin/audit?correlation_id={correlation_id}").text
+        everything = admin.get("/admin/audit").text
+
+        assert f'<a href="/timelines/{correlation_id}">' in filtered
+        assert f'<a href="/timelines/{correlation_id}">' not in everything
+
+    def test_a_held_action_links_to_its_timeline_for_timeline_roles(
+        self, desk, signed_in
+    ):
+        approval_id, correlation_id = desk.hold()
+        link = f'href="/timelines/{correlation_id}"'
+
+        for staff_id in (ANALYST, ADMIN, AUDITOR):
+            assert link in signed_in(staff_id).get(f"/approvals/{approval_id}").text
+        for staff_id in (MAKER, CHECKER):
+            assert link not in signed_in(staff_id).get(f"/approvals/{approval_id}").text

@@ -146,6 +146,10 @@ def every_page(desk, audit, signed_in, browser):
             f"/incidents/{critical}",
             f"/incidents/{closed}",
             "/incidents/INC-999999",
+            "/timelines",
+            "/timelines?correlation_id=not-a-correlation-id",
+            f"/timelines/{correlation_id}",
+            f"/timelines/{uuid.uuid4()}",
         ]
         pages.extend((staff_id, member, path) for path in paths)
     return pages
@@ -161,7 +165,7 @@ def test_every_page_is_well_structured(every_page):
         except AssertionError as exc:
             raise AssertionError(f"{path} as {who}: {exc}") from exc
         checked += 1
-    assert checked == 88
+    assert checked == 108
 
 
 def test_a_page_with_a_refused_form_is_well_structured(desk, signed_in):

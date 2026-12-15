@@ -13,7 +13,7 @@
     <dt>Action</dt><dd>{{ word(TOOL, call.tool_name) }} (<code>{{ call.tool_name }}</code>)</dd>
     {% for name, value in call.arguments.items() %}
     <dt>{{ name | replace("_", " ") | capitalize }}</dt>
-    <dd>{{ value }}{% if call.provenance_labels.get(name) %} <span class="hint">from {{ {"system": "the bank's records", "trusted_user_input": "the customer", "untrusted_content": "a forwarded email or document"}.get(call.provenance_labels[name], call.provenance_labels[name]) }}</span>{% endif %}</dd>
+    <dd>{{ value }}{% if call.provenance_labels.get(name) %} <span class="hint">from {{ word(ORIGIN, call.provenance_labels[name]) }}</span>{% endif %}</dd>
     {% endfor %}
     <dt>Customer</dt><dd>{{ call.customer_id }}</dd>
     <dt>Asked by</dt><dd>Agent {{ call.agent_id }}, in session {{ call.session_id }}, at {{ when(call.requested_at) }}</dd>
@@ -80,6 +80,7 @@
   {% elif held.status.value in ("approved", "rejected", "expired") %}
   <p class="hint">The gateway is settling it; refresh the page in a few seconds.</p>
   {% endif %}
+  {% if visit.timelines %}<p><a href="/timelines/{{ held.correlation_id }}">See every step of this action on its timeline</a></p>{% endif %}
 </section>
 
 {% if can_review or can_decide %}
