@@ -1,4 +1,5 @@
-/* AgentSentinel dashboard. Colours meet WCAG AA contrast on white (NFR-12). */
+/* AgentSentinel dashboard. Every colour meets WCAG AA contrast where it is drawn (NFR-12);
+   apps/dashboard/tests/test_contrast.py checks each one, so give a new colour a variable and a check. */
 :root {
   --ink: #1b1f24;
   --muted: #4a5560;
