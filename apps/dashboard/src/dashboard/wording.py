@@ -90,6 +90,14 @@ QUARANTINE_CAUSE = {
     "kill_switch": "with the kill switch",
 }
 """Why an agent was quarantined, to follow "quarantined" in a sentence."""
+HEALTH = {
+    "ready": "Ready",
+    "not_ready": "Not ready",
+    "no_answer": "No answer yet",
+    "unreachable": "Not reachable",
+    "not_set_up": "Not set up",
+}
+"""A service's state on the overview's health panel (US-22.3)."""
 INCIDENT_KIND = {
     "quarantine": "Agent quarantined",
     "fraud_report": "Customer reported fraud",

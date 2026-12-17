@@ -1,11 +1,11 @@
 # Dashboard
 
-The web screens for Veridane's staff. In Sprint 2 they cover approvals: approvers decide held actions, analysts watch them and download reports, administrators manage staff, the lapse time and the audit trail, and auditors read every record in full without an administrator's rights. Since US-05.4 every member of staff sees the open critical incidents at the top of every page, and each incident has a page of its own. Since US-06b auditors, administrators and analysts can read any action's timeline, in plain English or as JSON. Since US-22 the same three roles have an overview: what needs attention, each agent's status and the gateway's decisions; service health joins it later in Sprint 3.
+The web screens for Veridane's staff. In Sprint 2 they cover approvals: approvers decide held actions, analysts watch them and download reports, administrators manage staff, the lapse time and the audit trail, and auditors read every record in full without an administrator's rights. Since US-05.4 every member of staff sees the open critical incidents at the top of every page, and each incident has a page of its own. Since US-06b auditors, administrators and analysts can read any action's timeline, in plain English or as JSON. Since US-22 the same three roles have an overview: whether each service is ready, what needs attention, each agent's status and the gateway's decisions.
 
 | | |
 |---|---|
 | First built in | Sprint 2 |
-| Stories | US-03 (#183 the approval screens); US-35 (#190, the auditor's pages); US-05 (#203, the critical incident notification); US-06b (#212 the timeline API, #213 the timeline screen); US-22 (#215 the decision feed, #216 what needs attention and the agent panel); later US-09 (health tiles), US-08 (admin form, Should) |
+| Stories | US-03 (#183 the approval screens); US-35 (#190, the auditor's pages); US-05 (#203, the critical incident notification); US-06b (#212 the timeline API, #213 the timeline screen); US-22 (#215 the decision feed, #216 what needs attention and the agent panel, #217 the service health panel); later US-09 (metrics), US-08 (admin form, Should) |
 | Requirements | FR-10, FR-12, FR-13, FR-15, FR-20; NFR-01, NFR-06, NFR-12 |
 | Policy | RAP-4.2, IRS-4.1, IRS-4.2 in `data/policy-documents` |
 | Decision record | [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md); the auditor role in [ADR-023](../../docs/adr/ADR-023-auditor-role.md); incidents in [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md); timelines in [ADR-025](../../docs/adr/ADR-025-incident-timeline.md); no page reloads itself, as [ADR-009](../../docs/adr/ADR-009-render-free-tier.md) needs |
@@ -26,8 +26,9 @@ Everyone else sees account, transaction and dispute numbers with only their last
 
 ## Overview
 
-The overview is the security dashboard for analysts, administrators and auditors (US-22); approval makers and checkers get 403 and no menu entry. It has three parts, read from the approval service and from the trail as `audit_reader`.
+The overview is the security dashboard for analysts, administrators and auditors (US-22); approval makers and checkers get 403 and no menu entry. It has four parts, read from the services, the approval service and the trail as `audit_reader`.
 
+- **Services** (US-22.3): each service's answer to its readiness check (`/readyz`, or OPA's `/health`), asked all at once, with how long it took, and the audit trail, which the dashboard reads itself. A service waits up to 3 seconds; one that answers 503 is not ready, and the gateway also says which of its helpers it cannot reach. On Render's free tier a service sleeps after 15 minutes without use, and the panel's question is what wakes it: one that has no answer yet is shown as such, with a note to press Refresh in a minute. Nothing asks on a schedule, so the free hours last (ADR-009). A service whose address is not set is shown as not set up, never hidden.
 - **Needs attention** (US-22.2): every open critical incident and the approvals waiting, those that lapse soonest first, each highlighted with a link to its page. Five approvals are listed, with a link to all of them; when nothing waits, it says so.
 - **Agents** (US-22.2): each agent that has acted or been quarantined. Its status is its latest quarantine or release in the trail, the record the gateway itself checks before every action (ADR-024): when it changed, who changed it (a staff ID, or the gateway after repeated violations) and why, the open quarantine incident, and its last action with a link to its timeline.
 - **Decisions** (US-22.1): the gateway's decisions, newest first, as below.
@@ -36,7 +37,7 @@ The decision feed:
 
 - **Each decision** shows its time, the agent, the tool it asked for and for which customer, the decision, the gateway's reason in plain English (with the reasons by name when it was not allowed), the risk score and band, a link to the approval when it was held, and a link to the action's timeline.
 - **Filters** by decision, tool and risk band. They stay chosen, and the 50 newest decisions that match are shown, with a link to older ones.
-- **Refresh, never reload.** The page has no script and does not reload itself; Refresh, under Decisions, reads everything on the page again, and the page says when it was last updated. An open tab therefore never keeps the free services on Render awake (ADR-009).
+- **Refresh, never reload.** The page has no script and does not reload itself. Refresh, at the top, reads everything on the page again with the chosen filters, and the page says when it was last updated; "Show decisions" applies new filters. An open tab therefore never keeps the free services on Render awake (ADR-009).
 - **Masking.** Analysts see account, transaction and dispute numbers in the reasons, here and on the agent panel, with only their last four digits.
 
 ## Incidents
@@ -83,6 +84,7 @@ FastAPI renders Jinja2 templates on the server. Pages use links and forms and no
 | `AUDIT_READER_DATABASE_URL` | not set | PostgreSQL as `audit_reader`. Without it there are no explanations and no audit page |
 | `DASHBOARD_SECURE_COOKIES` | `true` | Send the sign-in cookie over HTTPS only. Set `false` only for http://localhost |
 | `DASHBOARD_TIMEOUT_SECONDS` | `5` | How long to wait for the approval service |
+| `GATEWAY_URL`, `OPA_URL`, `RISK_ENGINE_URL`, `RAG_SERVICE_URL`, `BANK_URL` | not set | The other services, for the overview's service health panel; each one not set shows as not set up |
 | `POLICY_DIR` | `data/policy-documents` | The policy documents; the image sets it |
 
 ## Try it in Docker

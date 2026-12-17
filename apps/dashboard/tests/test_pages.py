@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -1727,7 +1728,8 @@ class TestOverview:
 
             assert response.status_code == 503
             assert "audit trail" in response.text
-            assert "<table>" not in response.text
+            feed = response.text.split('id="decisions-heading"')[1]
+            assert "<table>" not in feed
 
 
 class TestOverviewAttentionAndAgents:
@@ -1868,3 +1870,78 @@ class TestOverviewAttentionAndAgents:
         agents = self.section(signed_in(ADMIN).get("/overview").text, "agents")
 
         assert "No agent has acted yet." in agents
+
+
+class TestOverviewServices:
+    """The service health panel on the overview (US-22.3)."""
+
+    @staticmethod
+    def section(page):
+        return page.split('id="services-heading"')[1].split("</section>")[0]
+
+    def test_every_service_and_the_audit_trail_are_shown_ready(
+        self, audit, signed_in, services
+    ):
+        panel = self.section(signed_in(ANALYST).get("/overview").text)
+
+        assert "<caption>7 of 7 services ready</caption>" in panel
+        for name in (
+            "Gateway",
+            "Bank policy (OPA)",
+            "Risk engine",
+            "Explanation service",
+            "Approval service",
+            "Demo bank",
+            "Audit trail (PostgreSQL)",
+        ):
+            assert f"<td>{name}</td>" in panel
+        assert len(services.asked) == 6
+        assert "http://localhost:8004/readyz" in services.asked
+
+    def test_a_service_that_is_not_ready_or_asleep_stands_out(
+        self, audit, signed_in, services
+    ):
+        services.answers["gateway.test"] = (
+            503,
+            {"status": "not_ready", "audit": "ready", "policy": "unavailable"},
+        )
+        services.answers["rag-service.test"] = httpx2.ReadTimeout("asleep")
+
+        panel = self.section(signed_in(ADMIN).get("/overview").text)
+
+        assert "<caption>5 of 7 services ready</caption>" in panel
+        assert (
+            '<strong>Not ready</strong> <span class="hint">It cannot reach the bank'
+            " policy.</span>" in panel
+        )
+        assert "<strong>No answer yet</strong>" in panel
+        assert "press Refresh in a minute" in panel
+
+    def test_each_open_asks_the_services_again(self, audit, signed_in, services):
+        analyst = signed_in(ANALYST)
+
+        analyst.get("/overview")
+        analyst.get("/overview")
+
+        assert len(services.asked) == 12
+
+    def test_the_panel_shows_even_when_the_trail_cannot_be_read(
+        self, make_app, open_browser, failing_audit
+    ):
+        browser = open_browser(make_app(audit=failing_audit))
+        browser.sign_in(AUDITOR)
+
+        page = browser.get("/overview").text
+
+        assert "<caption>6 of 7 services ready</caption>" in self.section(page)
+        assert "It could not be read." in self.section(page)
+
+    def test_refresh_at_the_top_keeps_the_filters(self, audit, signed_in):
+        page = signed_in(ADMIN).get("/overview?decision=BLOCK&risk=high").text
+        top = page.split('id="services-heading"')[0]
+
+        assert '<input type="hidden" name="decision" value="BLOCK">' in top
+        assert '<input type="hidden" name="risk" value="high">' in top
+        assert 'name="tool"' not in top
+        assert '<button type="submit">Refresh</button>' in top
+        assert '<button type="submit">Show decisions</button>' in page

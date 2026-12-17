@@ -3,7 +3,8 @@
 DASHBOARD_SESSION_KEY has no default: it signs the forms, so a page from another
 site cannot submit one in a signed-in member of staff's name. Without
 AUDIT_READER_DATABASE_URL the dashboard still works, but shows no audit trail and no
-explanations.
+explanations. GATEWAY_URL, OPA_URL, RISK_ENGINE_URL, RAG_SERVICE_URL and BANK_URL
+are optional: the overview's service health panel checks each one that is set.
 """
 
 import os
@@ -14,6 +15,15 @@ from pathlib import Path
 MIN_KEY_LENGTH = 32
 DEFAULT_APPROVAL_SERVICE_URL = "http://localhost:8004"
 DEFAULT_TIMEOUT_SECONDS = 5.0
+HEALTH_SETTINGS = (
+    "GATEWAY_URL",
+    "OPA_URL",
+    "RISK_ENGINE_URL",
+    "RAG_SERVICE_URL",
+    "BANK_URL",
+)
+"""The services the health panel checks besides the approval service, whose
+address is APPROVAL_SERVICE_URL."""
 
 
 class ConfigError(RuntimeError):
@@ -37,6 +47,9 @@ class Settings:
     """Send the sign-in cookie over HTTPS only. Off only for http://localhost."""
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     policy_dir: Path = field(default_factory=default_policy_dir)
+    service_urls: Mapping[str, str] = field(default_factory=dict)
+    """The other services' addresses, by setting name (GATEWAY_URL and the rest),
+    for the service health panel (US-22.3)."""
 
     def __post_init__(self) -> None:
         if len(self.session_key) < MIN_KEY_LENGTH:
@@ -56,6 +69,11 @@ class Settings:
             raise ConfigError("DASHBOARD_TIMEOUT_SECONDS must be between 0 and 30")
         if not self.policy_dir.is_dir():
             raise ConfigError(f"POLICY_DIR {self.policy_dir} is not a folder")
+        for name, url in self.service_urls.items():
+            if name not in HEALTH_SETTINGS:
+                raise ConfigError(f"{name} is not a service the dashboard checks")
+            if not url.startswith(("http://", "https://")):
+                raise ConfigError(f"{name} must start with http:// or https://")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -78,4 +96,7 @@ class Settings:
             secure_cookies=secure == "true",
             timeout_seconds=timeout_seconds,
             policy_dir=Path(policy_dir) if policy_dir else default_policy_dir(),
+            service_urls={
+                name: env[name] for name in HEALTH_SETTINGS if env.get(name, "").strip()
+            },
         )

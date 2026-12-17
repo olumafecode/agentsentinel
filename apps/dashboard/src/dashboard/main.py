@@ -55,6 +55,7 @@ from dashboard.audit import (
     PostgresAuditReader,
 )
 from dashboard.config import Settings
+from dashboard.health import ServiceHealth, trail_tile
 from dashboard.policy import load_policy
 from dashboard.security import (
     SESSION_COOKIE,
@@ -214,10 +215,12 @@ def create_app(
     api: StaffApi | None = None,
     api_client: httpx2.Client | None = None,
     audit: AuditReader | None = None,
+    health_client: httpx2.Client | None = None,
 ) -> FastAPI:
     """Build the dashboard. ``api_client`` is an HTTP client for the approval
     service, such as a test client; ``audit`` replaces the audit trail reader that
-    AUDIT_READER_DATABASE_URL would give."""
+    AUDIT_READER_DATABASE_URL would give; ``health_client`` is the HTTP client the
+    service health panel asks the services with."""
     settings = settings or Settings.from_env()
     owns_api = api is None
     api = api or StaffApi(
@@ -229,11 +232,19 @@ def create_app(
     if audit is None and settings.audit_database_url:
         audit = PostgresAuditReader.connect(settings.audit_database_url)
     policy = load_policy(settings.policy_dir)
+    health = ServiceHealth(
+        {
+            **settings.service_urls,
+            "APPROVAL_SERVICE_URL": settings.approval_service_url,
+        },
+        client=health_client,
+    )
     templates = Jinja2Templates(env=_environment())
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        health.close()
         if owns_api:
             api.close()
         if owns_audit and audit is not None:
@@ -844,7 +855,9 @@ def create_app(
             "risk": risk if risk in RISK_BANDS else "",
         }
         older_than = int(before) if before.isdigit() and len(before) < 16 else None
+        tiles = [*health.check(), trail_tile(audit)]
         context: dict[str, Any] = {
+            "tiles": tiles,
             "waiting": waiting,
             "waiting_shown": WAITING_SHOWN,
             "agents": [],
@@ -1081,6 +1094,7 @@ def _environment() -> jinja2.Environment:
         RISK=wording.RISK,
         ACTOR=wording.ACTOR,
         QUARANTINE_CAUSE=wording.QUARANTINE_CAUSE,
+        HEALTH=wording.HEALTH,
     )
     env.filters["pretty"] = _pretty
     return env
