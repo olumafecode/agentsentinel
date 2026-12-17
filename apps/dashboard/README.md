@@ -68,7 +68,7 @@ The same timeline comes from `python -m sentinel_audit timeline <correlation-id>
 
 ## How it is built
 
-FastAPI renders Jinja2 templates on the server. Pages use links and forms and no scripts, so they work from the keyboard and with a screen reader. Colours meet WCAG AA contrast and focus is always visible (NFR-12).
+FastAPI renders Jinja2 templates on the server. Pages use links and forms and no scripts, so they work from the keyboard and with a screen reader. Colours meet WCAG AA contrast and focus is always visible (NFR-12); the tests below check both on every page.
 
 - The dashboard holds no rules of its own. It calls the approval service with the member's token for everything, and the approval service decides.
 - The token is kept in a cookie scripts cannot read (HttpOnly, SameSite=Strict, Secure outside 127.0.0.1). Every form carries a token signed with `DASHBOARD_SESSION_KEY`, so a page on another site cannot submit one.
@@ -131,4 +131,10 @@ It needs `DASHBOARD_SESSION_KEY` set, and `DASHBOARD_SECURE_COOKIES` set to `fal
 
 ## Tests
 
-From the repository root: `py -m pytest apps/dashboard -q`. The tests run the real approval service in the same process and check every page's structure for assistive technology: a language, a title, one main heading, a label for every field, a caption for every table and a scope for every header cell. `test_audit.py` reads PostgreSQL as `audit_reader` and is skipped unless `AUDIT_TEST_DATABASE_URL` is set.
+From the repository root: `py -m pytest apps/dashboard -q`. The tests run the real approval service in the same process and check every page, as every member of staff sees it (US-22.4):
+
+- **Structure** for assistive technology (`test_accessibility.py`): a language, a title, one main heading, a label for every field, a caption for every table and a scope for every header cell.
+- **Keyboard** (`test_accessibility.py`): the Tab key reaches the skip link first; every control is a native link, button, field or summary, so it is in the tab order; nothing changes the tab order; every form has a button to send it; and the stylesheet outlines every kind of control on focus.
+- **Contrast** (`test_contrast.py`): every colour in the stylesheet is checked on each background it is drawn on, 4.5:1 for text and 3:1 for the focus outline and field borders (WCAG AA). A colour added to the stylesheet fails the test until it is checked.
+
+`test_audit.py` reads PostgreSQL as `audit_reader` and is skipped unless `AUDIT_TEST_DATABASE_URL` is set.
