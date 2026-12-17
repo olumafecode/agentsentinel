@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<h1>Overview</h1>
+<p>What the gateway has decided for Vera and the other agents, newest first. The page does not update on its own: press Refresh to read the latest decisions. Times are in UTC.</p>
+<section aria-labelledby="decisions-heading">
+  <h2 id="decisions-heading">Decisions</h2>
+  <form method="get" action="/overview" class="filters">
+    <label for="decision">Decision</label>
+    <select id="decision" name="decision">
+      <option value="">Every decision</option>
+      {% for code, words in VERDICT.items() %}
+      <option value="{{ code }}"{% if filters.decision == code %} selected{% endif %}>{{ words }}</option>
+      {% endfor %}
+    </select>
+    <label for="tool">Tool</label>
+    <select id="tool" name="tool">
+      <option value="">Every tool</option>
+      {% for code, words in TOOL.items() %}
+      <option value="{{ code }}"{% if filters.tool == code %} selected{% endif %}>{{ words }}</option>
+      {% endfor %}
+    </select>
+    <label for="risk">Risk</label>
+    <select id="risk" name="risk">
+      <option value="">Any risk</option>
+      {% for code, words in RISK.items() %}
+      <option value="{{ code }}"{% if filters.risk == code %} selected{% endif %}>{{ words }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Refresh</button>
+  </form>
+  <p class="hint">Last updated {{ when(updated, seconds=True) }}.{% if masked %} Account, transaction and dispute numbers show their last four digits.{% endif %}</p>
+  {% if decisions %}
+  <table>
+    <caption>{{ decisions | length }} {% if paged %}older {% endif %}decision{% if decisions | length != 1 %}s{% endif %}{% if filters.decision or filters.tool or filters.risk %} matching the filters{% endif %}</caption>
+    <thead>
+      <tr><th scope="col">When</th><th scope="col">Agent</th><th scope="col">Asked to</th><th scope="col">Decision</th><th scope="col">Why</th><th scope="col">Risk</th><th scope="col">Timeline</th></tr>
+    </thead>
+    <tbody>
+      {% for row in decisions %}
+      <tr>
+        <td>{{ when(row.decided_at, seconds=True) }}</td>
+        <td>{{ row.agent_id or "Not verified" }}</td>
+        <td>{% if row.tool_name %}{{ word(TOOL, row.tool_name) }}{% else %}An unreadable request{% endif %}{% if row.customer_id %} <span class="hint">for {{ row.customer_id }}</span>{% endif %}</td>
+        <td>{% if row.decision == "ALLOW" %}{{ word(VERDICT, row.decision) }}{% else %}<strong>{{ word(VERDICT, row.decision) }}</strong>{% endif %}{% if row.approval_id %} <a href="/approvals/{{ row.approval_id }}">{{ row.approval_id }}</a>{% endif %}</td>
+        <td>{{ row.summary or "" }}{% if row.decision != "ALLOW" and row.reason_codes %} <span class="hint">{% for code in row.reason_codes %}{{ word(REASON, code) }}{% if not loop.last %}; {% endif %}{% endfor %}</span>{% endif %}</td>
+        <td>{% if row.risk_score is not none %}{{ "%.2f" | format(row.risk_score) }}{% if row.risk_band %}, {{ word(RISK, row.risk_band) | lower }}{% endif %}{% else %}Not scored{% endif %}</td>
+        <td><a href="/timelines/{{ row.correlation_id }}">Timeline<span class="visually-hidden"> of {{ row.correlation_id }}</span></a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if older %}<p><a href="/overview?{{ older }}">Older decisions</a></p>{% endif %}
+  {% elif not error %}
+  <p class="empty">{% if filters.decision or filters.tool or filters.risk %}No decisions match the filters.{% else %}No decisions yet.{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -15,6 +15,9 @@ change or a disabled account takes effect on the next click.
   every page, and each incident's own page (US-05.4, ADR-024).
 - Timelines: an action's audit events as steps in order, as JSON for auditors,
   administrators and analysts, with numbers masked for analysts (US-06b, ADR-025).
+- Overview: the security dashboard for analysts, administrators and auditors, with
+  the gateway's decisions, their reasons and risk scores, refreshed only when the
+  user asks (US-22, ADR-009).
 
 The roles each page needs mirror the approval service's, which decides in the end:
 a page shown to the wrong role would still be refused there.
@@ -31,6 +34,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx2
 import jinja2
@@ -64,7 +68,13 @@ from dashboard.security import (
 )
 from dashboard.staff_api import ApiError, ApiUnavailable, StaffApi
 from dashboard.story import tell
-from sentinel_contracts import ApprovalDetail, StaffMember, Timeline, build_timeline
+from sentinel_contracts import (
+    ApprovalDetail,
+    RiskBand,
+    StaffMember,
+    Timeline,
+    build_timeline,
+)
 from sentinel_contracts.timeline import MAX_STEPS
 
 ROLES = tuple(wording.ROLE)
@@ -76,6 +86,9 @@ FULL_NUMBER_ROLES = ("administrator", "auditor")
 """See account, transaction and dispute numbers in full."""
 TIMELINE_ROLES = ("analyst", "administrator", "auditor")
 """May open an action's timeline (US-06b, ADR-025)."""
+OVERVIEW_ROLES = ("analyst", "administrator", "auditor")
+"""May open the security overview and its decision feed (US-22)."""
+RISK_BANDS = tuple(band.value for band in RiskBand)
 OPEN = ("pending_review", "pending_approval")
 SETTLED = ("approved", "rejected", "expired")
 VIEWS = {
@@ -85,6 +98,8 @@ VIEWS = {
     "all": "All",
 }
 AUDIT_PAGE = 50
+FEED_PAGE = 50
+"""Decisions on the overview at a time; older ones are a link away."""
 INCIDENT_PAGE = 100
 ALERTS_SHOWN = 5
 """Open critical incidents listed at the top of every page; the rest are a link away."""
@@ -106,6 +121,7 @@ SECTIONS = {
     "incident.html": "incidents",
     "timelines.html": "timelines",
     "timeline.html": "timelines",
+    "overview.html": "overview",
 }
 """Which menu entry each page belongs to."""
 NOTICES = {
@@ -183,6 +199,10 @@ class Visit:
     @property
     def timelines(self) -> bool:
         return self.has(*TIMELINE_ROLES)
+
+    @property
+    def overview(self) -> bool:
+        return self.has(*OVERVIEW_ROLES)
 
 
 def create_app(
@@ -795,6 +815,66 @@ def create_app(
             raise StarletteHTTPException(404)
         return page(request, "incident.html", current, row=shown(found, current))
 
+    # Overview
+
+    @app.get("/overview", response_class=HTMLResponse)
+    def overview(
+        request: Request,
+        decision: str = "",
+        tool: str = "",
+        risk: str = "",
+        before: str = "",
+    ) -> Response:
+        """The security overview: the gateway's decisions, newest first, each with
+        its reason in plain English and its risk score, filtered as asked. The page
+        never reloads itself; Refresh reads the trail again (US-22.1, ADR-009)."""
+        current = visit(request)
+        require(current, *OVERVIEW_ROLES)
+        filters = {
+            "decision": decision if decision in wording.VERDICT else "",
+            "tool": tool if tool in wording.TOOL else "",
+            "risk": risk if risk in RISK_BANDS else "",
+        }
+        older_than = int(before) if before.isdigit() and len(before) < 16 else None
+        context: dict[str, Any] = {
+            "filters": filters,
+            "decisions": [],
+            "older": None,
+            "paged": older_than is not None,
+            "updated": datetime.now(UTC),
+            "masked": not current.full_numbers,
+            "error": None,
+        }
+        if audit is None:
+            context["error"] = (
+                "The audit trail is not connected: set AUDIT_READER_DATABASE_URL."
+            )
+            return page(request, "overview.html", current, status_code=503, **context)
+        try:
+            found = audit.decisions(
+                decision=filters["decision"] or None,
+                tool=filters["tool"] or None,
+                risk_band=filters["risk"] or None,
+                before=older_than,
+                limit=FEED_PAGE + 1,
+            )
+        except AuditUnavailable:
+            context["error"] = (
+                "The audit trail could not be read. Try again in a moment."
+            )
+            return page(request, "overview.html", current, status_code=503, **context)
+        if len(found) > FEED_PAGE:
+            found = found[:FEED_PAGE]
+            chosen = {name: value for name, value in filters.items() if value}
+            context["older"] = urlencode({**chosen, "before": found[-1].position})
+        context["decisions"] = [
+            row
+            if current.full_numbers or row.summary is None
+            else replace(row, summary=wording.mask(row.summary))
+            for row in found
+        ]
+        return page(request, "overview.html", current, **context)
+
     # Timelines
 
     def read_timeline(
@@ -980,6 +1060,7 @@ def _environment() -> jinja2.Environment:
         SEVERITY=wording.SEVERITY,
         INCIDENT_STATUS=wording.INCIDENT_STATUS,
         INCIDENT_KIND=wording.INCIDENT_KIND,
+        RISK=wording.RISK,
     )
     env.filters["pretty"] = _pretty
     return env

@@ -13,6 +13,9 @@
     {% if visit %}
     <nav aria-label="Main">
       <ul>
+        {% if visit.overview %}
+        <li><a href="/overview"{% if section == "overview" %} aria-current="page"{% endif %}>Overview</a></li>
+        {% endif %}
         <li><a href="/approvals"{% if section == "approvals" %} aria-current="page"{% endif %}>Approvals</a></li>
         <li><a href="/incidents"{% if section == "incidents" %} aria-current="page"{% endif %}>Incidents</a></li>
         {% if visit.timelines %}

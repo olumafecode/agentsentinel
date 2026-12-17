@@ -83,6 +83,8 @@ SEVERITY = {
     "critical": "Critical",
 }
 INCIDENT_STATUS = {"open": "Open", "closed": "Closed"}
+RISK = {"low": "Low", "medium": "Medium", "high": "High"}
+"""The risk model's bands, as the overview shows them (US-22.1)."""
 INCIDENT_KIND = {
     "quarantine": "Agent quarantined",
     "fraud_report": "Customer reported fraud",
