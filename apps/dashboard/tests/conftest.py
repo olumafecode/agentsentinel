@@ -264,6 +264,9 @@ class FailingTrail(MemoryAuditReader):
     def decisions(self, **_):
         raise AuditUnavailable("down")
 
+    def agents(self):
+        raise AuditUnavailable("down")
+
     def ready(self):
         return False
 

@@ -16,8 +16,9 @@ change or a disabled account takes effect on the next click.
 - Timelines: an action's audit events as steps in order, as JSON for auditors,
   administrators and analysts, with numbers masked for analysts (US-06b, ADR-025).
 - Overview: the security dashboard for analysts, administrators and auditors, with
-  the gateway's decisions, their reasons and risk scores, refreshed only when the
-  user asks (US-22, ADR-009).
+  what needs attention (approvals waiting and open critical incidents), each agent's
+  status, and the gateway's decisions with their reasons and risk scores, refreshed
+  only when the user asks (US-22, ADR-009).
 
 The roles each page needs mirror the approval service's, which decides in the end:
 a page shown to the wrong role would still be refused there.
@@ -100,6 +101,8 @@ VIEWS = {
 AUDIT_PAGE = 50
 FEED_PAGE = 50
 """Decisions on the overview at a time; older ones are a link away."""
+WAITING_SHOWN = 5
+"""Approvals waiting that the overview lists, those lapsing soonest first."""
 INCIDENT_PAGE = 100
 ALERTS_SHOWN = 5
 """Open critical incidents listed at the top of every page; the rest are a link away."""
@@ -825,11 +828,16 @@ def create_app(
         risk: str = "",
         before: str = "",
     ) -> Response:
-        """The security overview: the gateway's decisions, newest first, each with
-        its reason in plain English and its risk score, filtered as asked. The page
-        never reloads itself; Refresh reads the trail again (US-22.1, ADR-009)."""
+        """The security overview: what needs attention, each agent's status, and the
+        gateway's decisions, newest first, each with its reason in plain English and
+        its risk score, filtered as asked. The page never reloads itself; Refresh
+        reads the trail again (US-22, ADR-009)."""
         current = visit(request)
         require(current, *OVERVIEW_ROLES)
+        waiting = sorted(
+            api.approvals(current.token, statuses=OPEN),
+            key=lambda detail: detail.approval.expires_at,
+        )
         filters = {
             "decision": decision if decision in wording.VERDICT else "",
             "tool": tool if tool in wording.TOOL else "",
@@ -837,6 +845,9 @@ def create_app(
         }
         older_than = int(before) if before.isdigit() and len(before) < 16 else None
         context: dict[str, Any] = {
+            "waiting": waiting,
+            "waiting_shown": WAITING_SHOWN,
+            "agents": [],
             "filters": filters,
             "decisions": [],
             "older": None,
@@ -858,6 +869,7 @@ def create_app(
                 before=older_than,
                 limit=FEED_PAGE + 1,
             )
+            agents = audit.agents()
         except AuditUnavailable:
             context["error"] = (
                 "The audit trail could not be read. Try again in a moment."
@@ -872,6 +884,12 @@ def create_app(
             if current.full_numbers or row.summary is None
             else replace(row, summary=wording.mask(row.summary))
             for row in found
+        ]
+        context["agents"] = [
+            row
+            if current.full_numbers or row.reason is None
+            else replace(row, reason=wording.mask(row.reason))
+            for row in agents
         ]
         return page(request, "overview.html", current, **context)
 
@@ -1061,6 +1079,8 @@ def _environment() -> jinja2.Environment:
         INCIDENT_STATUS=wording.INCIDENT_STATUS,
         INCIDENT_KIND=wording.INCIDENT_KIND,
         RISK=wording.RISK,
+        ACTOR=wording.ACTOR,
+        QUARANTINE_CAUSE=wording.QUARANTINE_CAUSE,
     )
     env.filters["pretty"] = _pretty
     return env

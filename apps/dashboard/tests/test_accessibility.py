@@ -120,6 +120,13 @@ def every_page(desk, audit, signed_in, browser):
     critical = audit.open_incident(3)
     closed = audit.open_incident(4, severity="high", kind="other_customer")
     audit.close_incident(5, closed)
+    audit.add(
+        6,
+        str(uuid.uuid4()),
+        "agent_quarantined",
+        {"agent_id": "AGT-001", "cause": "kill_switch", "reason": "Fraud team alert"},
+        actor="USRASA001",
+    )
     signed_in(ADMIN).submit("/settings", "/settings", {"lapse_minutes": "90"})
     pages = [
         ("anyone", browser, "/sign-in"),

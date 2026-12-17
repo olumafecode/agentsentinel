@@ -20,6 +20,7 @@ from sentinel_contracts import (
     IncidentStatus,
     MakerDecision,
     Provenance,
+    QuarantineCause,
     ReasonCode,
     RiskBand,
     StaffRole,
@@ -43,6 +44,7 @@ from sentinel_contracts import (
         (wording.ORIGIN, Provenance),
         (wording.EXECUTION, ExecutionStatus),
         (wording.RISK, RiskBand),
+        (wording.QUARANTINE_CAUSE, QuarantineCause),
     ],
 )
 def test_every_code_has_words(table, codes):

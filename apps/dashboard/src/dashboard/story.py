@@ -31,10 +31,6 @@ SETTLED = {
     "rejected": "was rejected by staff",
     "expired": "lapsed: nobody decided it in time",
 }
-QUARANTINED_BECAUSE = {
-    "repeated_violations": "after repeated violations",
-    "kill_switch": "with the kill switch",
-}
 EXPLAINED_BY = {
     "llm": "Written by the explanation service's language model and checked against "
     "the policy sections it cites.",
@@ -367,8 +363,9 @@ def _containment(step: TimelineStep, details: Mapping[str, Any]) -> Telling:
     cause = _text(details.get("cause"))
     if cause == "kill_switch":
         sentence = f"{by} quarantined {named} with the kill switch."
-    elif cause in QUARANTINED_BECAUSE:
-        sentence = f"{_capital(named)} was quarantined {QUARANTINED_BECAUSE[cause]}."
+    elif cause in wording.QUARANTINE_CAUSE:
+        quarantined = wording.QUARANTINE_CAUSE[cause]
+        sentence = f"{_capital(named)} was quarantined {quarantined}."
     else:
         sentence = f"{_capital(named)} was quarantined."
     links = _actions(details, step.correlation_id)

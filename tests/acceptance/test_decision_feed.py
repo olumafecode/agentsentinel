@@ -13,7 +13,9 @@ OWN_LOOKUP = {"customer_id": "CUS-000123", "limit": 5}
 
 
 def rows(page):
-    return page.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]
+    """The rows of the decision feed."""
+    feed = page.split('id="decisions-heading"')[1]
+    return feed.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]
 
 
 def test_new_decisions_appear_on_refresh_with_a_plain_english_reason(stack):

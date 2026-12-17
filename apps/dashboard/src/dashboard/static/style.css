@@ -65,6 +65,8 @@ th { background: var(--panel); }
 .timeline h2 { margin-top: 1rem; }
 .when { color: var(--muted); margin-top: 0; }
 .hash { word-break: break-all; }
+.attention { padding-left: 1.25rem; }
+.attention li { margin-bottom: 0.25rem; }
 details { margin: 0.5rem 0; }
 summary { cursor: pointer; }
 pre { white-space: pre-wrap; word-break: break-word; background: var(--panel); padding: 0.75rem; max-width: 40rem; }
