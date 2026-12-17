@@ -7,6 +7,7 @@ import pytest
 from approval_service.masking import mask_text
 from dashboard import wording
 from dashboard.audit import EVENT_TYPES
+from dashboard.health import Health
 from dashboard.security import form_token, new_sign_in_token, same
 from sentinel_contracts import (
     ApprovalOutcome,
@@ -45,6 +46,7 @@ from sentinel_contracts import (
         (wording.EXECUTION, ExecutionStatus),
         (wording.RISK, RiskBand),
         (wording.QUARANTINE_CAUSE, QuarantineCause),
+        (wording.HEALTH, Health),
     ],
 )
 def test_every_code_has_words(table, codes):

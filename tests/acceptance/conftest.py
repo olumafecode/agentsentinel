@@ -17,7 +17,8 @@ members of staff. Its clock can be moved forward, so a test can let a request la
 The gateway settles what staff have decided when a test calls ``stack.settle()``.
 Staff can also use the real dashboard (``stack.screens(staff_id)``), which reads the
 gateway's audit records as it would read the trail in PostgreSQL, or, when a test sets
-``stack.dashboard_audit``, the trail through that reader.
+``stack.dashboard_audit``, the trail through that reader. Its service health panel
+asks the stack's own gateway, approval service and bank whether they are ready.
 """
 
 import os
@@ -29,6 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
+import httpx2
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -151,16 +153,41 @@ class Stack:
         if self._dashboard is None:
             self._dashboard = create_dashboard(
                 DashboardSettings(
-                    session_key=secrets.token_urlsafe(48), secure_cookies=False
+                    session_key=secrets.token_urlsafe(48),
+                    secure_cookies=False,
+                    service_urls={
+                        "GATEWAY_URL": "http://gateway.stack",
+                        "BANK_URL": "http://bank.stack",
+                    },
                 ),
                 api_client=self.approvals,
                 audit=GatewayTrail(self.audit)
                 if self.dashboard_audit is None
                 else self.dashboard_audit,
+                health_client=httpx2.Client(
+                    transport=httpx2.MockTransport(self._readiness)
+                ),
             )
         if staff_id not in self._screens:
             self._screens[staff_id] = Screens(self._dashboard, staff_id)
         return self._screens[staff_id]
+
+    def _readiness(self, request):
+        """The health panel's question, answered by the stack's own services. The
+        dashboard's default approval service address is localhost."""
+        service = {
+            "gateway.stack": self.gateway,
+            "bank.stack": self.bank,
+            "localhost": self.approvals,
+        }.get(request.url.host)
+        if service is None:
+            raise httpx2.ConnectError("not in the stack", request=request)
+        answer = service.get(request.url.raw_path.decode())
+        return httpx2.Response(
+            answer.status_code,
+            content=answer.content,
+            headers={"content-type": answer.headers.get("content-type", "")},
+        )
 
     def staff(self, staff_id):
         """Headers that sign in as a seeded member of staff."""

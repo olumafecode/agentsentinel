@@ -255,11 +255,19 @@ services:
       context: .
       dockerfile: apps/dashboard/Dockerfile
     image: agentsentinel/dashboard:local
+    # The other services' addresses are for the overview's service health panel,
+    # which asks each one whether it is ready (US-22.3). The dashboard does not
+    # depend on them, so the panel can show one that is down.
     environment:
       APPROVAL_SERVICE_URL: http://approval-service:8004
       AUDIT_READER_DATABASE_URL: *audit-reader-url
       DASHBOARD_SESSION_KEY: ${DASHBOARD_SESSION_KEY:?Set DASHBOARD_SESSION_KEY in .env}
       DASHBOARD_SECURE_COOKIES: "false"
+      GATEWAY_URL: http://gateway:8000
+      OPA_URL: http://opa:8181
+      RISK_ENGINE_URL: http://risk-engine:8002
+      RAG_SERVICE_URL: http://rag-service:8003
+      BANK_URL: http://demo-bank:8001
     depends_on:
       approval-service:
         condition: service_healthy
