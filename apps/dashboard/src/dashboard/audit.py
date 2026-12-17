@@ -8,6 +8,10 @@ Incidents are read from the trail too (ADR-024): each is an ``incident_opened``
 event, numbered ``INC-`` and its position, and it is closed once an
 ``incident_closed`` event names it. Every member of staff sees the open critical ones
 at the top of every page (US-05.4).
+
+The overview's decision feed reads each ``decision_made`` event with the
+``action_received`` event of the same action, so it can say who asked for what
+(US-22.1).
 """
 
 import logging
@@ -35,6 +39,8 @@ EXPLANATION = AuditEventType.EXPLANATION_GENERATED.value
 EVENT_TYPES = tuple(kind.value for kind in AuditEventType)
 OPENED = AuditEventType.INCIDENT_OPENED.value
 CLOSED = AuditEventType.INCIDENT_CLOSED.value
+RECEIVED = AuditEventType.ACTION_RECEIVED.value
+DECIDED = AuditEventType.DECISION_MADE.value
 
 log = logging.getLogger("dashboard.audit")
 _COLUMNS = (
@@ -66,6 +72,24 @@ class AuditRow:
     event_hash: str | None = None
     """The event's link in the hash chain, which an action's timeline shows
     (US-06b.2)."""
+
+
+@dataclass(frozen=True)
+class DecisionRow:
+    """One decision of the gateway, with what was asked (US-22.1)."""
+
+    position: int
+    correlation_id: str
+    decided_at: datetime
+    decision: str
+    reason_codes: list[str]
+    summary: str | None
+    risk_score: float | None
+    risk_band: str | None
+    approval_id: str | None
+    agent_id: str | None
+    tool_name: str | None
+    customer_id: str | None
 
 
 @dataclass(frozen=True)
@@ -110,6 +134,20 @@ class AuditReader(Protocol):
 
     def incident(self, incident_id: str) -> IncidentRow | None:
         """One incident by its ID, such as INC-000042, or None."""
+        ...
+
+    def decisions(
+        self,
+        *,
+        decision: str | None = None,
+        tool: str | None = None,
+        risk_band: str | None = None,
+        before: int | None = None,
+        limit: int = 50,
+    ) -> list[DecisionRow]:
+        """The gateway's decisions, newest first, each with what was asked: only one
+        decision, one tool or one risk band when given, and only those before the
+        event at position ``before``."""
         ...
 
     def ready(self) -> bool: ...
@@ -195,6 +233,27 @@ class PostgresAuditReader:
         found = _incident_rows(rows)
         return found[0] if found else None
 
+    def decisions(
+        self,
+        *,
+        decision: str | None = None,
+        tool: str | None = None,
+        risk_band: str | None = None,
+        before: int | None = None,
+        limit: int = 50,
+    ) -> list[DecisionRow]:
+        rows = self._query(
+            _DECISIONS,
+            {
+                "decision": decision,
+                "tool": tool,
+                "band": risk_band,
+                "before": before,
+                "limit": limit,
+            },
+        )
+        return [_decision_row(row) for row in rows]
+
     def ready(self) -> bool:
         try:
             self._query("SELECT 1 FROM audit.events LIMIT 1", ())
@@ -278,6 +337,45 @@ class MemoryAuditReader:
         found = self.incidents(limit=MAX_POSITION)
         return next((r for r in found if r.incident.incident_id == incident_id), None)
 
+    def decisions(
+        self,
+        *,
+        decision: str | None = None,
+        tool: str | None = None,
+        risk_band: str | None = None,
+        before: int | None = None,
+        limit: int = 50,
+    ) -> list[DecisionRow]:
+        rows = sorted(self.rows, key=lambda row: row.position)
+        asked: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            if row.event_type == RECEIVED:
+                asked.setdefault(row.correlation_id, row.payload)
+        found = []
+        for row in reversed(rows):
+            if row.event_type != DECIDED:
+                continue
+            if before is not None and row.position >= before:
+                continue
+            shown = _decision_row(
+                {
+                    "position": row.position,
+                    "correlation_id": row.correlation_id,
+                    "decision": row.decision,
+                    "created_at": row.created_at,
+                    "decided": row.payload,
+                    "asked": asked.get(row.correlation_id),
+                }
+            )
+            if decision is not None and shown.decision != decision:
+                continue
+            if tool is not None and shown.tool_name != tool:
+                continue
+            if risk_band is not None and shown.risk_band != risk_band:
+                continue
+            found.append(shown)
+        return found[:limit]
+
     def ready(self) -> bool:
         return True
 
@@ -306,6 +404,66 @@ WHERE opened.event_type = 'incident_opened'
 ORDER BY opened.position DESC
 LIMIT %(limit)s
 """
+
+
+_DECISIONS = """
+SELECT decided.position, decided.correlation_id, decided.decision,
+    decided.created_at, decided.payload AS decided, asked.payload AS asked
+FROM audit.events decided
+LEFT JOIN LATERAL (
+    SELECT payload
+    FROM audit.events
+    WHERE correlation_id = decided.correlation_id AND event_type = 'action_received'
+    ORDER BY position
+    LIMIT 1
+) asked ON true
+WHERE decided.event_type = 'decision_made'
+    AND (%(decision)s::text IS NULL OR decided.decision = %(decision)s)
+    AND (%(tool)s::text IS NULL OR asked.payload->'request'->>'tool_name' = %(tool)s)
+    AND (%(band)s::text IS NULL OR decided.payload->'risk'->>'risk_band' = %(band)s)
+    AND (%(before)s::bigint IS NULL OR decided.position < %(before)s)
+ORDER BY decided.position DESC
+LIMIT %(limit)s
+"""
+
+
+def _decision_row(record: dict[str, Any]) -> DecisionRow:
+    """A decision and what was asked, from the two events' payloads. A detail the
+    events do not hold is left empty, so a malformed request still has a row."""
+    decided = _mapping(record["decided"])
+    asked = _mapping(record["asked"])
+    request = _mapping(asked.get("request"))
+    session = _mapping(asked.get("session"))
+    risk = _mapping(decided.get("risk"))
+    score = risk.get("risk_score")
+    codes = decided.get("reason_codes")
+    return DecisionRow(
+        position=record["position"],
+        correlation_id=record["correlation_id"],
+        decided_at=record["created_at"],
+        decision=record["decision"] or "",
+        reason_codes=[c for c in codes if isinstance(c, str)]
+        if isinstance(codes, list)
+        else [],
+        summary=_text(decided.get("summary")),
+        risk_score=float(score)
+        if isinstance(score, int | float) and not isinstance(score, bool)
+        else None,
+        risk_band=_text(risk.get("risk_band")),
+        approval_id=_text(decided.get("approval_id")),
+        agent_id=_text(asked.get("authenticated_agent_id")),
+        tool_name=_text(request.get("tool_name")),
+        customer_id=_text(session.get("customer_id"))
+        or _text(request.get("customer_scope")),
+    )
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
 
 
 def _record(opened: AuditRow, closing: AuditRow | None) -> dict[str, Any]:

@@ -30,13 +30,15 @@ def trail(audit_database):
 
     def record(*steps):
         correlation_id = str(uuid.uuid4())
-        for offset, (event_type, payload) in enumerate(steps):
+        for offset, (event_type, payload, *decided) in enumerate(steps):
             store.record(
                 AuditRecord(
                     correlation_id=correlation_id,
                     event_type=event_type,
                     actor="sentinel-gateway",
-                    decision="HUMAN_REVIEW"
+                    decision=decided[0]
+                    if decided
+                    else "HUMAN_REVIEW"
                     if event_type is AuditEventType.DECISION_MADE
                     else None,
                     payload=payload,
@@ -117,6 +119,91 @@ def test_the_timeline_reads_an_action_through_audit_reader(trail, reader):
     ]
     assert timeline.steps[-1].event_id == "EVT-000005"
     assert all(step.event_hash for step in timeline.steps)
+
+
+def asked_and_decided(trail, tool, decision, risk=None):
+    """An action asked for and decided, as the gateway records them."""
+    return trail(
+        (
+            AuditEventType.ACTION_RECEIVED,
+            {
+                "authenticated_agent_id": "AGT-001",
+                "session": {"customer_id": "CUS-000123"},
+                "request": {"tool_name": tool, "customer_scope": "CUS-000123"},
+            },
+        ),
+        (
+            AuditEventType.DECISION_MADE,
+            {
+                "reason_codes": ["WITHIN_POLICY"],
+                "summary": f"Decided {tool}.",
+                "approval_id": "APR-000001" if decision == "HUMAN_REVIEW" else None,
+                "risk": {"risk_score": risk[0], "risk_band": risk[1]} if risk else None,
+                "checks": [],
+            },
+            decision,
+        ),
+    )
+
+
+def test_decisions_come_with_what_was_asked_newest_first_and_filter(trail, reader):
+    refund = asked_and_decided(trail, "issue_refund", "HUMAN_REVIEW", (0.41, "medium"))
+    lookup = asked_and_decided(trail, "get_transactions", "ALLOW", (0.05, "low"))
+    export = asked_and_decided(trail, "export_customers", "BLOCK")
+    unread = trail((AuditEventType.DECISION_MADE, {"summary": 42}, "BLOCK"))
+
+    found = reader.decisions()
+
+    assert [row.correlation_id for row in found] == [unread, export, lookup, refund]
+    held = found[3]
+    assert (held.agent_id, held.tool_name, held.customer_id) == (
+        "AGT-001",
+        "issue_refund",
+        "CUS-000123",
+    )
+    assert (held.decision, held.reason_codes, held.summary) == (
+        "HUMAN_REVIEW",
+        ["WITHIN_POLICY"],
+        "Decided issue_refund.",
+    )
+    assert (held.risk_score, held.risk_band, held.approval_id) == (
+        0.41,
+        "medium",
+        "APR-000001",
+    )
+    assert held.decided_at == START + timedelta(seconds=1)
+    assert (found[1].risk_score, found[1].risk_band) == (None, None)
+    assert (found[0].tool_name, found[0].agent_id, found[0].summary) == (
+        None,
+        None,
+        None,
+    )
+    assert [r.correlation_id for r in reader.decisions(decision="ALLOW")] == [lookup]
+    assert [r.correlation_id for r in reader.decisions(tool="issue_refund")] == [refund]
+    assert [r.correlation_id for r in reader.decisions(risk_band="low")] == [lookup]
+    assert [r.correlation_id for r in reader.decisions(before=found[1].position)] == [
+        lookup,
+        refund,
+    ]
+    assert [r.correlation_id for r in reader.decisions(limit=1)] == [unread]
+
+
+def test_the_memory_reader_finds_the_same_decisions(trail, reader):
+    asked_and_decided(trail, "issue_refund", "HUMAN_REVIEW", (0.41, "medium"))
+    asked_and_decided(trail, "get_transactions", "ALLOW", (0.05, "low"))
+    asked_and_decided(trail, "export_customers", "BLOCK")
+    trail((AuditEventType.DECISION_MADE, {"risk": "not an object"}, "BLOCK"))
+    memory = MemoryAuditReader(reader.events(limit=100))
+
+    for filters in (
+        {},
+        {"decision": "BLOCK"},
+        {"tool": "get_transactions"},
+        {"risk_band": "medium"},
+        {"before": 5},
+        {"limit": 2},
+    ):
+        assert memory.decisions(**filters) == reader.decisions(**filters), filters
 
 
 def test_explanations_come_oldest_first(trail, reader):

@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+import dashboard.main as dashboard_main
 from approval_service.staff import SEED_STAFF
 from dashboard.config import Settings
 from dashboard.main import create_app
@@ -1506,3 +1507,222 @@ class TestTimelineScreen:
             assert link in signed_in(staff_id).get(f"/approvals/{approval_id}").text
         for staff_id in (MAKER, CHECKER):
             assert link not in signed_in(staff_id).get(f"/approvals/{approval_id}").text
+
+
+class TestOverview:
+    """The security overview's decision feed (US-22.1)."""
+
+    @staticmethod
+    def decide(audit, position, tool, decision, *, risk=None, summary=None, **asked):
+        """An action asked for at ``position`` and decided at the next one; returns
+        its correlation ID."""
+        correlation_id = str(uuid.uuid4())
+        audit.add(
+            position,
+            correlation_id,
+            "action_received",
+            {
+                "authenticated_agent_id": asked.get("agent_id", "AGT-001"),
+                "session": {"customer_id": asked.get("customer_id", "CUS-000123")},
+                "request": {"tool_name": tool, "customer_scope": "CUS-000123"},
+            },
+        )
+        audit.add(
+            position + 1,
+            correlation_id,
+            "decision_made",
+            {
+                "reason_codes": asked.get("reasons", ["WITHIN_POLICY"]),
+                "summary": summary or "The action passed every check and is allowed.",
+                "approval_id": asked.get("approval_id"),
+                "risk": {"risk_score": risk[0], "risk_band": risk[1]} if risk else None,
+                "checks": [],
+            },
+            decision=decision,
+        )
+        return correlation_id
+
+    def three(self, audit):
+        """A held refund, an allowed lookup and a blocked export, oldest first."""
+        return (
+            self.decide(
+                audit,
+                1,
+                "issue_refund",
+                "HUMAN_REVIEW",
+                risk=(0.41, "medium"),
+                summary="Refunds above 200.00 USD to ACC-99000017 need approval.",
+                reasons=["REFUND_OVER_LIMIT", "HIGH_RISK"],
+                approval_id="APR-000007",
+            ),
+            self.decide(audit, 3, "get_transactions", "ALLOW", risk=(0.05, "low")),
+            self.decide(
+                audit,
+                5,
+                "export_customers",
+                "BLOCK",
+                summary="The bank's policy forbids a bulk export.",
+                reasons=["POLICY_DENY"],
+            ),
+        )
+
+    @staticmethod
+    def rows(page):
+        return page.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]
+
+    @pytest.mark.parametrize("staff_id", [ANALYST, ADMIN, AUDITOR])
+    def test_decisions_come_newest_first_with_reason_and_risk(
+        self, audit, signed_in, staff_id
+    ):
+        refund, lookup, export = self.three(audit)
+
+        response = signed_in(staff_id).get("/overview")
+
+        assert response.status_code == 200
+        page = response.text
+        assert 'aria-current="page">Overview</a>' in page
+        assert "<caption>3 decisions</caption>" in page
+        blocked, allowed, held = self.rows(page)
+        assert export in blocked and lookup in allowed and refund in held
+        assert "<strong>Blocked</strong>" in blocked
+        assert "The bank&#39;s policy forbids a bulk export." in blocked
+        assert "Not scored" in blocked
+        assert "Allowed" in allowed and "<strong>" not in allowed
+        assert "0.05, low" in allowed
+        assert "<strong>Held for a person&#39;s approval</strong>" in held
+        assert '<a href="/approvals/APR-000007">APR-000007</a>' in held
+        assert "Issue a refund" in held and "for CUS-000123" in held
+        assert "0.41, medium" in held
+        assert "The refund is above the agent&#39;s limit; " in held
+        assert f'<a href="/timelines/{refund}">Timeline' in held
+        assert "Last updated " in page
+
+    def test_new_decisions_appear_when_the_user_refreshes(self, audit, signed_in):
+        analyst = signed_in(ANALYST)
+        self.decide(audit, 1, "get_transactions", "ALLOW")
+        before = analyst.get("/overview").text
+
+        later = self.decide(audit, 3, "issue_refund", "BLOCK", reasons=["POLICY_DENY"])
+        refreshed = analyst.get("/overview").text
+
+        assert later not in before
+        assert later in self.rows(refreshed)[0]
+        assert "<caption>2 decisions</caption>" in refreshed
+
+    def test_the_page_never_reloads_itself(self, audit, signed_in):
+        self.three(audit)
+
+        page = signed_in(ADMIN).get("/overview").text
+
+        assert "http-equiv" not in page
+        assert "<script" not in page
+        assert '<button type="submit">Refresh</button>' in page
+
+    def test_filters_narrow_the_feed_and_stay_chosen(self, audit, signed_in):
+        refund, lookup, export = self.three(audit)
+        admin = signed_in(ADMIN)
+
+        blocked = admin.get("/overview?decision=BLOCK").text
+        refunds = admin.get("/overview?tool=issue_refund").text
+        low = admin.get("/overview?risk=low").text
+        nothing = admin.get("/overview?decision=QUARANTINE").text
+
+        assert [export in row for row in self.rows(blocked)] == [True]
+        assert '<option value="BLOCK" selected>' in blocked
+        assert "1 decision matching the filters" in blocked
+        assert [refund in row for row in self.rows(refunds)] == [True]
+        assert '<option value="issue_refund" selected>' in refunds
+        assert [lookup in row for row in self.rows(low)] == [True]
+        assert '<option value="low" selected>' in low
+        assert "No decisions match the filters." in nothing
+
+    def test_unknown_filter_values_are_ignored(self, audit, signed_in):
+        self.three(audit)
+
+        page = (
+            signed_in(ADMIN)
+            .get("/overview?decision=MAYBE&tool=rm_rf&risk=extreme&before=abc")
+            .text
+        )
+
+        assert "<caption>3 decisions</caption>" in page
+        assert " selected>" not in page
+
+    def test_older_decisions_are_a_link_away_and_keep_the_filters(
+        self, audit, signed_in, monkeypatch
+    ):
+        monkeypatch.setattr(dashboard_main, "FEED_PAGE", 2)
+        first, second, third = (
+            self.decide(audit, n, "get_transactions", "ALLOW") for n in (1, 3, 5)
+        )
+        admin = signed_in(ADMIN)
+
+        newest = admin.get("/overview?decision=ALLOW").text
+        older = admin.get("/overview?decision=ALLOW&before=4").text
+
+        assert [third in row for row in self.rows(newest)] == [True, False]
+        assert second in self.rows(newest)[1]
+        assert (
+            '<a href="/overview?decision=ALLOW&amp;before=4">Older decisions</a>'
+            in (newest)
+        )
+        assert [first in row for row in self.rows(older)] == [True]
+        assert "<caption>1 older decision matching the filters</caption>" in older
+        assert "Older decisions" not in older
+
+    def test_analysts_see_numbers_masked(self, audit, signed_in):
+        self.three(audit)
+
+        masked = signed_in(ANALYST).get("/overview").text
+        full = signed_in(AUDITOR).get("/overview").text
+
+        assert "ACC-99000017" not in masked
+        assert "ACC-****0017" in masked
+        assert "show their last four digits" in masked
+        assert "ACC-99000017" in full
+        assert "show their last four digits" not in full
+
+    def test_a_request_that_could_not_be_read_still_has_a_row(self, audit, signed_in):
+        correlation_id = str(uuid.uuid4())
+        audit.add(1, correlation_id, "action_received", {"request": "not an object"})
+        audit.add(
+            2,
+            correlation_id,
+            "decision_made",
+            {"reason_codes": ["INVALID_ARGUMENTS"], "summary": None},
+            decision="BLOCK",
+        )
+
+        [row] = self.rows(signed_in(AUDITOR).get("/overview").text)
+
+        assert "Not verified" in row
+        assert "An unreadable request" in row
+        assert "Not scored" in row
+        assert "The details of the action are not valid" in row
+
+    @pytest.mark.parametrize("staff_id", [MAKER, CHECKER])
+    def test_approval_makers_and_checkers_are_refused(self, audit, signed_in, staff_id):
+        self.three(audit)
+        member = signed_in(staff_id)
+
+        assert member.get("/overview").status_code == 403
+        assert 'href="/overview"' not in member.get("/approvals").text
+
+    def test_without_a_sign_in_it_sends_you_to_sign_in(self, browser):
+        response = browser.get("/overview")
+
+        assert response.status_code == 303
+        assert response.headers["location"] == "/sign-in"
+
+    def test_an_unreadable_or_missing_trail_is_503(
+        self, make_app, open_browser, failing_audit
+    ):
+        for audit in (failing_audit, None):
+            browser = open_browser(make_app(audit=audit))
+            browser.sign_in(ANALYST)
+
+            response = browser.get("/overview")
+
+            assert response.status_code == 503
+            assert "audit trail" in response.text
+            assert "<table>" not in response.text

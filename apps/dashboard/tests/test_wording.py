@@ -21,6 +21,7 @@ from sentinel_contracts import (
     MakerDecision,
     Provenance,
     ReasonCode,
+    RiskBand,
     StaffRole,
     TaskType,
 )
@@ -41,6 +42,7 @@ from sentinel_contracts import (
         (wording.TASK, TaskType),
         (wording.ORIGIN, Provenance),
         (wording.EXECUTION, ExecutionStatus),
+        (wording.RISK, RiskBand),
     ],
 )
 def test_every_code_has_words(table, codes):
