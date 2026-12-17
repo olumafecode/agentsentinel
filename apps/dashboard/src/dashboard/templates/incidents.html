@@ -2,7 +2,7 @@
 {% block title %}Incidents{% endblock %}
 {% block content %}
 <h1>Incidents</h1>
-<p>What the gateway opened an incident for, under the bank's Incident Response Standard, newest first, with times in UTC. An incident closes when an administrator releases the agent it is about.</p>
+<p>What the gateway opened an incident for, under the bank's Incident Response Standard, newest first, with times in UTC. A quarantine incident closes when an administrator releases the agent. Other incidents stay open for now; closing them after review is a later story (ADR-024).</p>
 <p class="tabs">
   {% if view == "open" %}<strong>Open</strong>{% else %}<a href="/incidents?view=open">Open</a>{% endif %}
   | {% if view == "all" %}<strong>All</strong>{% else %}<a href="/incidents?view=all">All</a>{% endif %}

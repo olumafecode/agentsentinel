@@ -2,7 +2,52 @@
 {% block title %}Overview{% endblock %}
 {% block content %}
 <h1>Overview</h1>
-<p>What the gateway has decided for Vera and the other agents, newest first. The page does not update on its own: press Refresh to read the latest decisions. Times are in UTC.</p>
+<p>What needs attention, the status of each agent, and what the gateway has decided, newest first. The page does not update on its own: press Refresh, under Decisions, to read everything again. Times are in UTC.</p>
+<p class="hint">Last updated {{ when(updated, seconds=True) }}.{% if masked %} Account, transaction and dispute numbers show their last four digits.{% endif %}</p>
+<section aria-labelledby="attention-heading">
+  <h2 id="attention-heading">Needs attention</h2>
+  {% if alerts or waiting %}
+  <ul class="attention">
+    {% for row in alerts[:alerts_shown] %}
+    <li><strong>Critical incident</strong> <a href="/incidents/{{ row.incident.incident_id }}">{{ row.incident.incident_id }}</a>: {{ row.incident.summary }} (opened {{ when(row.incident.opened_at) }})</li>
+    {% endfor %}
+    {% if alerts | length > alerts_shown %}<li><a href="/incidents">All {{ alerts | length }} open critical incidents</a></li>{% endif %}
+    {% for item in waiting[:waiting_shown] %}
+    {% set held = item.approval %}
+    <li><strong>Approval waiting</strong> <a href="/approvals/{{ held.approval_id }}">{{ held.approval_id }}</a>: {{ word(TOOL, held.tool_name) }} for {{ held.customer_id }}. {{ word(STATUS, held.status) }}{% if item.pending_with %} ({{ item.pending_with | join(", ") }}){% endif %}; lapses {{ when(held.expires_at) }}</li>
+    {% endfor %}
+    {% if waiting | length > waiting_shown %}<li><a href="/approvals?view=open">All {{ waiting | length }} approvals waiting</a></li>{% endif %}
+  </ul>
+  {% else %}
+  <p class="empty">Nothing needs attention: no approval is waiting and no critical incident is open.</p>
+  {% endif %}
+</section>
+<section aria-labelledby="agents-heading">
+  <h2 id="agents-heading">Agents</h2>
+  <p>An agent's status is its latest quarantine or release in the audit trail, the same record the gateway checks before every action.</p>
+  {% if agents %}
+  <table>
+    <caption>{{ agents | length }} agent{% if agents | length != 1 %}s{% endif %}</caption>
+    <thead>
+      <tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Last quarantine or release</th><th scope="col">Last action</th></tr>
+    </thead>
+    <tbody>
+      {% for agent in agents %}
+      {% set found = alerts | selectattr("kind", "equalto", "quarantine") | selectattr("incident.agent_id", "equalto", agent.agent_id) | list %}
+      {% set incident = found[0] if found else none %}
+      <tr>
+        <td>{{ agent.agent_id }}</td>
+        <td>{% if agent.quarantined %}<strong>Quarantined</strong>{% if incident %} <a href="/incidents/{{ incident.incident.incident_id }}">{{ incident.incident.incident_id }}</a>{% endif %}{% else %}Active{% endif %}</td>
+        <td>{% if agent.changed_at %}{% if agent.quarantined %}Quarantined{% else %}Released{% endif %} {{ when(agent.changed_at, seconds=True) }} by {{ word(ACTOR, agent.changed_by) }}{% if agent.cause %} {{ word(QUARANTINE_CAUSE, agent.cause) }}{% endif %}{% if agent.reason %}. “{{ agent.reason }}”{% endif %}{% else %}None on record{% endif %}</td>
+        <td>{% if agent.last_action_at %}{{ when(agent.last_action_at, seconds=True) }} <a href="/timelines/{{ agent.last_correlation_id }}">Timeline<span class="visually-hidden"> of {{ agent.last_correlation_id }}</span></a>{% else %}No action yet{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif not error %}
+  <p class="empty">No agent has acted yet.</p>
+  {% endif %}
+</section>
 <section aria-labelledby="decisions-heading">
   <h2 id="decisions-heading">Decisions</h2>
   <form method="get" action="/overview" class="filters">
@@ -29,7 +74,6 @@
     </select>
     <button type="submit">Refresh</button>
   </form>
-  <p class="hint">Last updated {{ when(updated, seconds=True) }}.{% if masked %} Account, transaction and dispute numbers show their last four digits.{% endif %}</p>
   {% if decisions %}
   <table>
     <caption>{{ decisions | length }} {% if paged %}older {% endif %}decision{% if decisions | length != 1 %}s{% endif %}{% if filters.decision or filters.tool or filters.risk %} matching the filters{% endif %}</caption>

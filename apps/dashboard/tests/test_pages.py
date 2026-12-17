@@ -1,7 +1,7 @@
 """The dashboard's pages, against the real approval service (US-03 #183, US-35)."""
 
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1568,7 +1568,9 @@ class TestOverview:
 
     @staticmethod
     def rows(page):
-        return page.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]
+        """The rows of the decision feed."""
+        feed = page.split('id="decisions-heading"')[1]
+        return feed.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]
 
     @pytest.mark.parametrize("staff_id", [ANALYST, ADMIN, AUDITOR])
     def test_decisions_come_newest_first_with_reason_and_risk(
@@ -1726,3 +1728,143 @@ class TestOverview:
             assert response.status_code == 503
             assert "audit trail" in response.text
             assert "<table>" not in response.text
+
+
+class TestOverviewAttentionAndAgents:
+    """What needs attention and each agent's status on the overview (US-22.2)."""
+
+    @staticmethod
+    def section(page, heading):
+        part = page.split(f'id="{heading}-heading"')[1]
+        return part.split("</section>")[0]
+
+    @staticmethod
+    def change(audit, position, event_type, actor="USRASA001", **payload):
+        audit.add(
+            position,
+            str(uuid.uuid4()),
+            event_type,
+            {"agent_id": "AGT-001", **payload},
+            actor=actor,
+            created_at=datetime(2027, 1, 15, 9, position, tzinfo=UTC),
+        )
+
+    def test_approvals_waiting_are_highlighted_with_a_link_soonest_first(
+        self, desk, signed_in
+    ):
+        refund, _ = desk.hold()
+        address, _ = desk.hold("update_address", ("HIGH_RISK",))
+
+        attention = self.section(signed_in(ANALYST).get("/overview").text, "attention")
+
+        for approval_id in (refund, address):
+            assert f'<a href="/approvals/{approval_id}">{approval_id}</a>' in attention
+        assert attention.count("<strong>Approval waiting</strong>") == 2
+        assert attention.index(refund) < attention.index(address)
+        assert (
+            "Change a mailing address for CUS-000123. Waiting for an approval checker"
+            in (attention)
+        )
+        assert "Issue a refund for CUS-000123. Waiting for an approval maker" in (
+            attention
+        )
+        assert "Nothing needs attention" not in attention
+
+    def test_more_approvals_than_shown_link_to_all_of_them(
+        self, desk, signed_in, monkeypatch
+    ):
+        monkeypatch.setattr(dashboard_main, "WAITING_SHOWN", 2)
+        for _ in range(3):
+            desk.hold()
+
+        attention = self.section(signed_in(ADMIN).get("/overview").text, "attention")
+
+        assert attention.count("<strong>Approval waiting</strong>") == 2
+        assert '<a href="/approvals?view=open">All 3 approvals waiting</a>' in attention
+
+    def test_a_critical_incident_is_highlighted_with_a_link(self, audit, signed_in):
+        incident = audit.open_incident(1)
+        audit.open_incident(2, severity="high", kind="untrusted_content")
+
+        attention = self.section(signed_in(AUDITOR).get("/overview").text, "attention")
+
+        assert attention.count("<strong>Critical incident</strong>") == 1
+        assert f'<a href="/incidents/{incident}">{incident}</a>' in attention
+        assert "quarantined by USRASA001 with the kill switch" in attention
+
+    def test_with_nothing_waiting_it_says_so(self, audit, signed_in):
+        attention = self.section(signed_in(ANALYST).get("/overview").text, "attention")
+
+        assert "Nothing needs attention: no approval is waiting" in attention
+
+    def test_an_agent_that_has_only_acted_is_active(self, audit, signed_in):
+        correlation_id = TestOverview.decide(audit, 1, "get_transactions", "ALLOW")
+
+        agents = self.section(signed_in(ANALYST).get("/overview").text, "agents")
+
+        assert "<caption>1 agent</caption>" in agents
+        assert "<td>AGT-001</td>" in agents
+        assert "<td>Active</td>" in agents
+        assert "None on record" in agents
+        assert f'<a href="/timelines/{correlation_id}">Timeline' in agents
+
+    def test_the_kill_switch_shows_who_quarantined_the_agent_and_its_incident(
+        self, audit, signed_in
+    ):
+        TestOverview.decide(audit, 1, "get_transactions", "ALLOW")
+        self.change(
+            audit,
+            3,
+            "agent_quarantined",
+            cause="kill_switch",
+            reason="Fraud team reported refunds to ACC-99000017",
+        )
+        incident = audit.open_incident(4)
+
+        masked = self.section(signed_in(ANALYST).get("/overview").text, "agents")
+        full = self.section(signed_in(AUDITOR).get("/overview").text, "agents")
+
+        assert (
+            f'<strong>Quarantined</strong> <a href="/incidents/{incident}">{incident}</a>'
+            in masked
+        )
+        assert (
+            "Quarantined 15 Jan 2027, 09:03:00 UTC by USRASA001 with the kill switch."
+            " “Fraud team reported refunds to ACC-****0017”" in masked
+        )
+        assert "ACC-99000017" in full and "ACC-99000017" not in masked
+
+    def test_a_quarantine_for_repeated_violations_was_the_gateways(
+        self, audit, signed_in
+    ):
+        self.change(
+            audit,
+            1,
+            "agent_quarantined",
+            actor="sentinel-gateway",
+            cause="repeated_violations",
+            reason="Vera has had 3 actions blocked within 10 minutes.",
+        )
+
+        agents = self.section(signed_in(ADMIN).get("/overview").text, "agents")
+
+        assert "<strong>Quarantined</strong>" in agents
+        assert "by the gateway after repeated violations." in agents
+        assert "No action yet" in agents
+
+    def test_a_released_agent_is_active_again(self, audit, signed_in):
+        self.change(audit, 1, "agent_quarantined", cause="kill_switch", reason="Odd")
+        self.change(audit, 2, "agent_released", reason="Checked with the fraud team")
+
+        agents = self.section(signed_in(ADMIN).get("/overview").text, "agents")
+
+        assert "<td>Active</td>" in agents
+        assert (
+            "Released 15 Jan 2027, 09:02:00 UTC by USRASA001."
+            " “Checked with the fraud team”" in agents
+        )
+
+    def test_with_no_agent_in_the_trail_it_says_so(self, audit, signed_in):
+        agents = self.section(signed_in(ADMIN).get("/overview").text, "agents")
+
+        assert "No agent has acted yet." in agents

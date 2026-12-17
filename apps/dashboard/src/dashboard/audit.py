@@ -11,7 +11,8 @@ at the top of every page (US-05.4).
 
 The overview's decision feed reads each ``decision_made`` event with the
 ``action_received`` event of the same action, so it can say who asked for what
-(US-22.1).
+(US-22.1). Its agent panel reads each agent's status as the gateway does: from its
+latest ``agent_quarantined`` or ``agent_released`` event (US-22.2, ADR-024).
 """
 
 import logging
@@ -41,6 +42,8 @@ OPENED = AuditEventType.INCIDENT_OPENED.value
 CLOSED = AuditEventType.INCIDENT_CLOSED.value
 RECEIVED = AuditEventType.ACTION_RECEIVED.value
 DECIDED = AuditEventType.DECISION_MADE.value
+QUARANTINED = AuditEventType.AGENT_QUARANTINED.value
+RELEASED = AuditEventType.AGENT_RELEASED.value
 
 log = logging.getLogger("dashboard.audit")
 _COLUMNS = (
@@ -90,6 +93,21 @@ class DecisionRow:
     agent_id: str | None
     tool_name: str | None
     customer_id: str | None
+
+
+@dataclass(frozen=True)
+class AgentRow:
+    """One agent as the trail shows it: its latest quarantine or release, and its
+    latest action (US-22.2)."""
+
+    agent_id: str
+    quarantined: bool
+    changed_at: datetime | None
+    changed_by: str | None
+    cause: str | None
+    reason: str | None
+    last_action_at: datetime | None
+    last_correlation_id: str | None
 
 
 @dataclass(frozen=True)
@@ -148,6 +166,10 @@ class AuditReader(Protocol):
         """The gateway's decisions, newest first, each with what was asked: only one
         decision, one tool or one risk band when given, and only those before the
         event at position ``before``."""
+        ...
+
+    def agents(self) -> list[AgentRow]:
+        """Every agent that has acted or been quarantined, by agent ID."""
         ...
 
     def ready(self) -> bool: ...
@@ -253,6 +275,9 @@ class PostgresAuditReader:
             },
         )
         return [_decision_row(row) for row in rows]
+
+    def agents(self) -> list[AgentRow]:
+        return [_agent_row(row) for row in self._query(_AGENTS, {})]
 
     def ready(self) -> bool:
         try:
@@ -376,6 +401,38 @@ class MemoryAuditReader:
             found.append(shown)
         return found[:limit]
 
+    def agents(self) -> list[AgentRow]:
+        changes: dict[str, AuditRow] = {}
+        actions: dict[str, AuditRow] = {}
+        for row in sorted(self.rows, key=lambda row: row.position):
+            if row.event_type in (QUARANTINED, RELEASED):
+                agent = _text(_mapping(row.payload).get("agent_id"))
+                if agent is not None:
+                    changes[agent] = row
+            elif row.event_type == RECEIVED:
+                agent = _text(_mapping(row.payload).get("authenticated_agent_id"))
+                if agent is not None:
+                    actions[agent] = row
+        found = []
+        for agent in sorted(changes.keys() | actions.keys()):
+            change, action = changes.get(agent), actions.get(agent)
+            found.append(
+                _agent_row(
+                    {
+                        "agent_id": agent,
+                        "change_type": change.event_type if change else None,
+                        "changed_at": change.created_at if change else None,
+                        "changed_by": change.actor if change else None,
+                        "change": change.payload if change else None,
+                        "last_action_at": action.created_at if action else None,
+                        "last_correlation_id": action.correlation_id
+                        if action
+                        else None,
+                    }
+                )
+            )
+        return found
+
     def ready(self) -> bool:
         return True
 
@@ -425,6 +482,61 @@ WHERE decided.event_type = 'decision_made'
 ORDER BY decided.position DESC
 LIMIT %(limit)s
 """
+
+
+_AGENTS = """
+WITH agents AS (
+    SELECT payload->>'authenticated_agent_id' AS agent_id
+    FROM audit.events
+    WHERE event_type = 'action_received'
+        AND jsonb_typeof(payload->'authenticated_agent_id') = 'string'
+    UNION
+    SELECT payload->>'agent_id'
+    FROM audit.events
+    WHERE event_type IN ('agent_quarantined', 'agent_released')
+        AND jsonb_typeof(payload->'agent_id') = 'string'
+)
+SELECT agents.agent_id, change.event_type AS change_type,
+    change.created_at AS changed_at, change.actor AS changed_by,
+    change.payload AS change, action.created_at AS last_action_at,
+    action.correlation_id AS last_correlation_id
+FROM agents
+LEFT JOIN LATERAL (
+    SELECT event_type, created_at, actor, payload
+    FROM audit.events
+    WHERE event_type IN ('agent_quarantined', 'agent_released')
+        AND payload->>'agent_id' = agents.agent_id
+    ORDER BY position DESC
+    LIMIT 1
+) change ON true
+LEFT JOIN LATERAL (
+    SELECT created_at, correlation_id
+    FROM audit.events
+    WHERE event_type = 'action_received'
+        AND payload->>'authenticated_agent_id' = agents.agent_id
+    ORDER BY position DESC
+    LIMIT 1
+) action ON true
+WHERE agents.agent_id <> ''
+ORDER BY agents.agent_id
+"""
+
+
+def _agent_row(record: dict[str, Any]) -> AgentRow:
+    """An agent's status from its latest quarantine or release, as the gateway reads
+    it (ADR-024), and its latest action."""
+    quarantined = record["change_type"] == QUARANTINED
+    change = _mapping(record["change"])
+    return AgentRow(
+        agent_id=record["agent_id"],
+        quarantined=quarantined,
+        changed_at=record["changed_at"],
+        changed_by=record["changed_by"],
+        cause=_text(change.get("cause")) if quarantined else None,
+        reason=_text(change.get("reason")),
+        last_action_at=record["last_action_at"],
+        last_correlation_id=record["last_correlation_id"],
+    )
 
 
 def _decision_row(record: dict[str, Any]) -> DecisionRow:

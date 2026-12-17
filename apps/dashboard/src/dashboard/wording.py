@@ -85,6 +85,11 @@ SEVERITY = {
 INCIDENT_STATUS = {"open": "Open", "closed": "Closed"}
 RISK = {"low": "Low", "medium": "Medium", "high": "High"}
 """The risk model's bands, as the overview shows them (US-22.1)."""
+QUARANTINE_CAUSE = {
+    "repeated_violations": "after repeated violations",
+    "kill_switch": "with the kill switch",
+}
+"""Why an agent was quarantined, to follow "quarantined" in a sentence."""
 INCIDENT_KIND = {
     "quarantine": "Agent quarantined",
     "fraud_report": "Customer reported fraud",

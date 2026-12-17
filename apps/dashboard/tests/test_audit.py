@@ -206,6 +206,51 @@ def test_the_memory_reader_finds_the_same_decisions(trail, reader):
         assert memory.decisions(**filters) == reader.decisions(**filters), filters
 
 
+def test_each_agents_status_is_its_latest_quarantine_or_release(trail, reader):
+    asked_and_decided(trail, "get_transactions", "ALLOW", (0.05, "low"))
+    last = asked_and_decided(trail, "issue_refund", "BLOCK")
+    trail(
+        (
+            AuditEventType.AGENT_QUARANTINED,
+            {"agent_id": "AGT-001", "cause": "kill_switch", "reason": "Odd refunds"},
+        ),
+        (
+            AuditEventType.AGENT_RELEASED,
+            {"agent_id": "AGT-001", "reason": "Checked"},
+        ),
+    )
+    trail(
+        (
+            AuditEventType.AGENT_QUARANTINED,
+            {
+                "agent_id": "AGT-002",
+                "cause": "repeated_violations",
+                "reason": "Three blocked actions",
+            },
+        )
+    )
+
+    vera, other = reader.agents()
+
+    assert (vera.agent_id, vera.quarantined, vera.cause, vera.reason) == (
+        "AGT-001",
+        False,
+        None,
+        "Checked",
+    )
+    assert vera.changed_at == START + timedelta(seconds=1)
+    assert vera.changed_by == "sentinel-gateway"
+    assert vera.last_correlation_id == last
+    assert vera.last_action_at == START
+    assert (other.agent_id, other.quarantined, other.cause) == (
+        "AGT-002",
+        True,
+        "repeated_violations",
+    )
+    assert (other.last_action_at, other.last_correlation_id) == (None, None)
+    assert MemoryAuditReader(reader.events(limit=100)).agents() == [vera, other]
+
+
 def test_explanations_come_oldest_first(trail, reader):
     correlation_id = held(trail, reason="Above the limit.")
     found = reader.explanations(correlation_id)
