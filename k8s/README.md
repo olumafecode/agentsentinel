@@ -1,21 +1,92 @@
 # Kubernetes profile
 
-The manifests or Helm chart that run AgentSentinel on a local Kubernetes cluster (kind or k3d) to demonstrate self-healing, scaling, rolling updates and network controls.
+AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits now, then probes and self-healing, NetworkPolicy that stops Vera reaching the bank directly, scaling and rolling updates. The public demo runs on Render, which is not Kubernetes.
 
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-23a, US-23b, US-09 |
-| Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10 |
+| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI; next #220 probes, #221 NetworkPolicy); later US-23b (scaling and rolling updates), US-09 (metrics) |
+| Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10, NFR-14 |
+| Decision record | [ADR-026](../docs/adr/ADR-026-kubernetes-profile.md); both profiles in [ADR-006](../docs/adr/ADR-006-dual-deployment-profile.md) |
 
-## What belongs here
+## What runs
 
-- Deployments, Services, ConfigMaps, Secrets templates, probes, NetworkPolicy and the Horizontal Pod Autoscaler
-- The cluster setup script and the rolling update script
+Everything is in the namespace `agentsentinel`.
+
+| Kubernetes object | From Compose | Copies | Notes |
+|---|---|---|---|
+| StatefulSet `postgres` | `postgres` | 1 | pgvector, with a 1 GiB volume that survives the pod |
+| Jobs `audit-setup`, `rag-setup`, `approval-setup` | `audit`, `rag-setup`, `approval-setup` | | Each waits for PostgreSQL, then sets up its schema and role |
+| Deployment `opa` | `opa` | 1 | The bank's policy bundle |
+| Deployment `demo-bank` | `demo-bank` | 1 | One copy: the bank keeps its data in memory (ADR-011) |
+| Deployment `risk-engine` | `risk-engine` | 2 | No state, so one keeps answering while the other is replaced |
+| Deployment `rag-service` | `rag-service` | 1 | |
+| Deployment `approval-service` | `approval-service` | 1 | |
+| Deployment `gateway` | `gateway` | 1 | Replaced, never overlapped, until US-23b.1 shares its record of decisions (ADR-012) |
+| Deployment `dashboard` and Ingress `dashboard` | `dashboard` | 1 | The only way in from outside: http://localhost:8080 |
+| Job `vera` (in `scenarios/`) | `vera` | | Vera's scenarios, run on demand |
+
+Each service has a Service of the same name and port as in Compose, so every address is the same: the gateway calls `http://demo-bank:8001` in both profiles. Every container has CPU and memory requests and limits; each service is limited to 512 MiB, the size of a Render free instance (ADR-009). The application containers are hardened as in Compose: they run as a user other than root, on a read-only filesystem with a writable `/tmp`, with no privilege escalation and every capability dropped. No pod gets a service account token.
+
+## Settings and secrets
+
+- `base/settings.yaml` (ConfigMap `agentsentinel-settings`): the services' addresses and the settings that are not secret.
+- Secret `agentsentinel`: every setting in `.env.example`, with its value from your `.env`. `cluster.py` builds it and hands it to kubectl on standard input; it is never written to a file, and no Secret is kept in this folder.
+- Each container gets only the keys it needs, as in Compose. Database addresses are built in the manifest from the password, for example `postgresql://rag_service:$(RAG_DB_PASSWORD)@postgres:5432/agentsentinel`.
+
+## Before you start
+
+You need Docker Desktop running (Docker Engine 28 or later, for `docker image save --platform`), Python, and two commands:
+
+| Command | Check | Install on Windows |
+|---|---|---|
+| kubectl | `kubectl version --client` | Often installed with Docker Desktop; otherwise `winget install -e --id Kubernetes.kubectl` |
+| k3d 5 | `k3d version` | `choco install k3d` or `scoop install k3d` |
+
+And a `.env`, as for Compose: `py tools/dev/make_env.py`.
+
+## Run it
+
+From the repository root:
+
+```
+py k8s/cluster.py up            # build the images, create the cluster, deploy, wait
+py k8s/cluster.py scenarios     # run Vera's scenarios in the cluster
+py k8s/cluster.py down          # delete the cluster, its database included
+```
+
+`up` takes several minutes the first time. It:
+
+1. Checks `.env` has every setting in `.env.example`.
+2. Builds the images with `docker compose --profile demo build`, so both profiles run the same images (ADR-006). `--no-build` skips this.
+3. Creates the k3d cluster `agentsentinel` (k3s v1.35.5, one node), with the Kubernetes API on 127.0.0.1:6550 and the dashboard on 127.0.0.1:8080. The next `up` reuses it.
+4. Loads each image into the cluster's node for your machine's platform only (`docker image save --platform` into containerd's `ctr images import --platform`), then checks that every one arrived, so nothing is pulled from a registry. It does not use `k3d image import`: Docker Desktop keeps only your platform's layers of an image it pulled, so that import fails on PostgreSQL's image while k3d reports success.
+5. Creates the Secret from `.env`, runs the setup jobs afresh and applies `base/`. On a cluster that already existed, it restarts every service so it runs the images just built.
+6. Waits for PostgreSQL, the setup jobs and every service, then asks the gateway whether it is ready and prints the dashboard's address. Each new answer from the gateway is shown, so a part that is unavailable (the audit trail or the bank policy) is named. A wait that fails lists the pods, so the one that is not running can be seen.
+
+Staff sign in to the dashboard on http://localhost:8080 with the same staff IDs and passwords as in Compose. It can take a minute after the first `up` before the cluster's Ingress answers.
+
+`scenarios` first asks the gateway whether it is ready, then runs Vera's active scenarios as the Job `vera`, shows her results as they come and fails if any scenario fails. As in Compose, they expect a fresh stack: to run them again, `down` then `up`.
+
+`cluster.py` only ever acts on the context `k3d-agentsentinel` and the namespace `agentsentinel`. k3d makes `k3d-agentsentinel` your current kubectl context, so you can look around:
+
+```
+kubectl get pods -n agentsentinel
+kubectl logs -n agentsentinel deployment/gateway
+kubectl port-forward -n agentsentinel service/gateway 8000:8000
+```
+
+After a change to `.env`, run `down` and then `up`: the database keeps the passwords it was first given, as with `docker compose down -v`. You can run Compose and the cluster at the same time, but they need memory; stop one if your machine slows down.
+
+## Checks
+
+- CI renders `base/` and `scenarios/` with kustomize 5.8.1 (the one built into kubectl 1.36) and checks every resource against the Kubernetes 1.35 schemas with kubeconform, rejecting unknown fields.
+- `tests/test_kubernetes_manifests.py` checks that every Compose service has its workload with the same image, command and settings, and that the rules above hold.
+- `tests/test_kubernetes_cluster.py` checks the commands `cluster.py` runs, and that no secret appears in them.
+- The cluster itself runs on your machine: self-healing (AT-14) and the bypass test come with #220 and #221, recorded for the sprint review.
 
 ## Rules for this folder
 
-- Never commit a real Secret. `.gitignore` already blocks `k8s/**/secret*.yaml`.
-- NetworkPolicy must stop the agent from reaching the bank API directly.
-
-Status: placeholder created in Sprint 0 (US-13.3). Replace this line when the first code lands.
+- Never commit a real Secret. `.gitignore` already blocks `k8s/**/secret*.yaml`, and the tests fail on any Secret here.
+- Keep a service's image, command, settings, name and port the same as in `docker-compose.yml`; the tests compare them.
+- NetworkPolicy must stop the agent from reaching the bank API directly (#221).

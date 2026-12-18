@@ -10,6 +10,8 @@ repos:
         args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
       - id: check-yaml
+        # Kubernetes manifests hold several resources in one file (k8s/).
+        args: [--allow-multiple-documents]
       - id: check-json
       - id: check-toml
       - id: check-merge-conflict

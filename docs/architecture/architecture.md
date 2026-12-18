@@ -231,7 +231,7 @@ flowchart TB
         pdb[("Managed PostgreSQL")]
         pdash --> psvc --> pdb
     end
-    subgraph k8s["Profile 2: Kubernetes (kind or k3d)"]
+    subgraph k8s["Profile 2: Kubernetes (k3d, ADR-026)"]
         ing["Ingress"]
         dep["Deployments with readiness and liveness probes"]
         hpa["Horizontal Pod Autoscaler"]

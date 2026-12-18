@@ -77,6 +77,8 @@ Staff sign in to the dashboard with a staff ID and the matching `STAFF_PASSWORD_
 
 The risk engine and the explanation service publish no port; only services inside the stack can reach them. See `services/risk-engine/README.md` and `services/rag-service/README.md`.
 
+The same stack also runs on a local Kubernetes cluster with k3d, from the same images and `.env` (US-23a): `py k8s/cluster.py up`, then `py k8s/cluster.py scenarios`. See `k8s/README.md`.
+
 Each service's README explains how to run it on its own. For tests and the pre-commit hooks:
 
 ```
@@ -84,4 +86,4 @@ py -m pip install -r requirements-dev.txt
 py -m pytest -q
 ```
 
-The PostgreSQL tests are skipped unless `AUDIT_TEST_DATABASE_URL` is set; see `services/audit-service/README.md`. The bank policy tests and the acceptance tests need the `opa` command and are skipped without it; see `policies/opa/README.md`. CI runs all of them, builds and scans every image, and runs the Compose stack end to end on every pull request.
+The PostgreSQL tests are skipped unless `AUDIT_TEST_DATABASE_URL` is set; see `services/audit-service/README.md`. The bank policy tests and the acceptance tests need the `opa` command and are skipped without it; see `policies/opa/README.md`. CI runs all of them, checks the Kubernetes manifests with kubeconform, builds and scans every image, and runs the Compose stack end to end on every pull request.

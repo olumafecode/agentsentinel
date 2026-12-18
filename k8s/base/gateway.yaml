@@ -1,0 +1,124 @@
+# The Sentinel Gateway: every protected tool call passes through it (US-18, ADR-012).
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/component: server
+spec:
+  # One copy, replaced rather than overlapped, until its record of decisions by
+  # correlation ID moves to PostgreSQL (US-23b.1, ADR-012). Two copies could each act on
+  # the same correlation ID.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: agentsentinel/sentinel-gateway:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: EXECUTION_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: EXECUTION_TOKEN_KEY
+            - name: SESSION_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: SESSION_TOKEN_KEY
+            - name: VERA_AGENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: VERA_AGENT_KEY
+            - name: AGENT_KEYS
+              value: AGT-001:$(VERA_AGENT_KEY)
+            - name: BANK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: BANK_URL
+            - name: OPA_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: OPA_URL
+            - name: RISK_ENGINE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: RISK_ENGINE_URL
+            - name: RAG_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: RAG_SERVICE_URL
+            - name: APPROVAL_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: APPROVAL_SERVICE_URL
+            - name: APPROVAL_SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: APPROVAL_SERVICE_KEY
+            - name: AUDIT_GATEWAY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: AUDIT_GATEWAY_DB_PASSWORD
+            - name: AUDIT_DATABASE_URL
+              value: postgresql://sentinel_gateway:$(AUDIT_GATEWAY_DB_PASSWORD)@postgres:5432/agentsentinel
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

@@ -1,0 +1,16 @@
+# Vera's scripted scenarios as a Job, run on demand like Compose's "vera" service:
+#   py k8s/cluster.py scenarios
+# Kept apart from k8s/base, so deploying the stack never runs them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: agentsentinel
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: agentsentinel
+    includeSelectors: false
+    includeTemplates: true
+
+resources:
+  - vera.yaml
