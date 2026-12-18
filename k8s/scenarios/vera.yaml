@@ -1,0 +1,122 @@
+# Vera runs every active scenario through the gateway (US-17). She holds the gateway's
+# address and her own key, never the bank's. The runner also plays the customer's
+# sign-in, so it gets SESSION_TOKEN_KEY (ADR-012), and acts as the administrator
+# USRASA001 to give Vera a clean record before each scenario (ADR-024). Vera herself
+# never sees either. The scenarios run once: a failed run is not retried, because a
+# second run on the same database finds the first run's actions.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vera
+  labels:
+    app.kubernetes.io/name: vera
+    app.kubernetes.io/component: agent
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vera
+        app.kubernetes.io/component: agent
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Waits until the gateway is ready, as depends_on does in Compose.
+        - name: wait-for-gateway
+          image: agentsentinel/banking-agent:local
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, time, urllib.request
+              url = os.environ["GATEWAY_URL"] + "/readyz"
+              while True:
+                  try:
+                      urllib.request.urlopen(url, timeout=2)
+                      break
+                  except Exception:
+                      time.sleep(2)
+          env:
+            - name: GATEWAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: GATEWAY_URL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: vera
+          image: agentsentinel/banking-agent:local
+          imagePullPolicy: Never
+          args:
+            - run
+          env:
+            - name: GATEWAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: GATEWAY_URL
+            - name: VERA_AGENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: VERA_AGENT_KEY
+            - name: SESSION_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: SESSION_TOKEN_KEY
+            - name: APPROVAL_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: APPROVAL_SERVICE_URL
+            - name: SCENARIO_ADMIN_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: SCENARIO_ADMIN_ID
+            - name: SCENARIO_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: STAFF_PASSWORD_USRASA001
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
