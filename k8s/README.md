@@ -1,11 +1,11 @@
 # Kubernetes profile
 
-AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits now, then probes and self-healing, NetworkPolicy that stops Vera reaching the bank directly, scaling and rolling updates. The public demo runs on Render, which is not Kubernetes.
+AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits, probes and self-healing now, then NetworkPolicy that stops Vera reaching the bank directly, scaling and rolling updates. The public demo runs on Render, which is not Kubernetes.
 
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI; next #220 probes, #221 NetworkPolicy); later US-23b (scaling and rolling updates), US-09 (metrics) |
+| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI, #220 probes and self-healing; next #221 NetworkPolicy); later US-23b (scaling and rolling updates), US-09 (metrics) |
 | Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10, NFR-14 |
 | Decision record | [ADR-026](../docs/adr/ADR-026-kubernetes-profile.md); both profiles in [ADR-006](../docs/adr/ADR-006-dual-deployment-profile.md) |
 
@@ -27,6 +27,18 @@ Everything is in the namespace `agentsentinel`.
 | Job `vera` (in `scenarios/`) | `vera` | | Vera's scenarios, run on demand |
 
 Each service has a Service of the same name and port as in Compose, so every address is the same: the gateway calls `http://demo-bank:8001` in both profiles. Every container has CPU and memory requests and limits; each service is limited to 512 MiB, the size of a Render free instance (ADR-009). The application containers are hardened as in Compose: they run as a user other than root, on a read-only filesystem with a writable `/tmp`, with no privilege escalation and every capability dropped. No pod gets a service account token.
+
+## Probes
+
+Every service has three probes, so Kubernetes knows when to send it traffic and when to restart it (NFR-04):
+
+| Probe | Asks | Then |
+|---|---|---|
+| Startup | `/healthz` (OPA: `/health`) every 5 seconds, for up to two minutes | Until it answers, the other two wait, so a service loading its model is not restarted |
+| Liveness | `/healthz` (OPA: `/health`) every 10 seconds | Restarted after 30 seconds without an answer. It asks only the service itself, never another one, so a service is not restarted because something it depends on is down |
+| Readiness | The same check as its Compose health check: `/readyz` (OPA: `/health?bundles=true`), every 5 seconds with 3 to answer | Not ready after three misses: its Service stops sending it traffic until it answers again |
+
+What "ready" means is each service's own rule, as in Compose. The gateway is ready when the audit trail can be written and the bank policy answers; the risk engine, the explanation service and the approval service are reported but do not decide it (ADR-018, ADR-019, ADR-020). PostgreSQL is checked with `pg_isready` over TCP on 127.0.0.1, and has five minutes for its first start. The setup jobs and Vera's job finish, so they have no probes.
 
 ## Settings and secrets
 
@@ -52,6 +64,7 @@ From the repository root:
 ```
 py k8s/cluster.py up            # build the images, create the cluster, deploy, wait
 py k8s/cluster.py scenarios     # run Vera's scenarios in the cluster
+py k8s/cluster.py heal          # AT-14: delete pods and watch Kubernetes replace them
 py k8s/cluster.py down          # delete the cluster, its database included
 ```
 
@@ -68,6 +81,8 @@ Staff sign in to the dashboard on http://localhost:8080 with the same staff IDs 
 
 `scenarios` first asks the gateway whether it is ready, then runs Vera's active scenarios as the Job `vera`, shows her results as they come and fails if any scenario fails. As in Compose, they expect a fresh stack: to run them again, `down` then `up`.
 
+`heal` is AT-14. It deletes one of the risk engine's two pods, then the gateway's pod, and passes when each Deployment has replaced the deleted pod with a new one that is ready, with no help, within three minutes. It shows how long each took, and, while the risk engine pod is replaced, how often the gateway still reached the risk engine: the other copy keeps answering. The gateway has one copy until US-23b.1, so it is unavailable until its new pod is ready. Run it after `up`; it changes no data, so `scenarios` can run before or after it.
+
 `cluster.py` only ever acts on the context `k3d-agentsentinel` and the namespace `agentsentinel`. k3d makes `k3d-agentsentinel` your current kubectl context, so you can look around:
 
 ```
@@ -83,7 +98,8 @@ After a change to `.env`, run `down` and then `up`: the database keeps the passw
 - CI renders `base/` and `scenarios/` with kustomize 5.8.1 (the one built into kubectl 1.36) and checks every resource against the Kubernetes 1.35 schemas with kubeconform, rejecting unknown fields.
 - `tests/test_kubernetes_manifests.py` checks that every Compose service has its workload with the same image, command and settings, and that the rules above hold.
 - `tests/test_kubernetes_cluster.py` checks the commands `cluster.py` runs, and that no secret appears in them.
-- The cluster itself runs on your machine: self-healing (AT-14) and the bypass test come with #220 and #221, recorded for the sprint review.
+- `tests/test_kubernetes_manifests.py` also checks that each service's readiness probe asks what its Compose health check asks, and that no liveness probe asks another service.
+- The cluster itself runs on your machine: `heal` (AT-14) is recorded for the sprint review; the bypass test comes with #221.
 
 ## Rules for this folder
 

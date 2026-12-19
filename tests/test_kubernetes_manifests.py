@@ -323,3 +323,67 @@ def test_ci_checks_the_manifests_against_the_clusters_kubernetes_version():
     assert f"KUBERNETES_VERSION: {version}.0" in CI
     for folder in ("k8s/base", "k8s/scenarios"):
         assert folder in CI
+
+
+SERVERS = sorted(
+    name for name, workload in WORKLOADS.items() if workload["kind"] == "Deployment"
+)
+KUBERNETES_TO_COMPOSE = {
+    name: service for service, name in COMPOSE_TO_KUBERNETES.items()
+}
+
+
+def compose_health(service: str) -> tuple[str, int, int]:
+    """The path, interval and timeout of a service's Compose health check."""
+    check = COMPOSE["services"][service]["healthcheck"]
+    (path,) = re.findall(r"http://127\.0\.0\.1:\d+(/[^'\s]*)", " ".join(check["test"]))
+    return path, int(check["interval"].rstrip("s")), int(check["timeout"].rstrip("s"))
+
+
+@pytest.mark.parametrize("name", SERVERS)
+def test_each_service_is_ready_on_the_check_compose_uses(name):
+    path, interval, timeout = compose_health(KUBERNETES_TO_COMPOSE[name])
+    probe = main_container(name)["readinessProbe"]
+
+    assert probe["httpGet"] == {"path": path, "port": "http"}
+    assert (probe["periodSeconds"], probe["timeoutSeconds"]) == (interval, timeout)
+
+
+@pytest.mark.parametrize("name", SERVERS)
+def test_each_service_is_restarted_only_when_its_own_process_stops_answering(name):
+    container = main_container(name)
+    ready = container["readinessProbe"]["httpGet"]["path"]
+
+    for kind in ("startupProbe", "livenessProbe"):
+        probe = container[kind]["httpGet"]
+        assert probe["path"] in {"/healthz", "/health"}, "no other service is asked"
+        assert probe["path"] != ready
+        assert probe["port"] == "http"
+    startup = container["startupProbe"]
+    assert startup["periodSeconds"] * startup["failureThreshold"] >= 120
+
+
+def test_postgres_is_checked_as_compose_checks_it_but_over_tcp():
+    container = main_container("postgres")
+    compose = " ".join(COMPOSE["services"]["postgres"]["healthcheck"]["test"])
+
+    assert "pg_isready -U agentsentinel -d agentsentinel" in compose
+    for kind in ("startupProbe", "livenessProbe", "readinessProbe"):
+        command = container[kind]["exec"]["command"]
+        assert command[0] == "pg_isready"
+        assert {
+            "--host=127.0.0.1",
+            "--username=agentsentinel",
+            "--dbname=agentsentinel",
+        } <= set(command)
+    startup = container["startupProbe"]
+    assert startup["periodSeconds"] * startup["failureThreshold"] >= 300
+
+
+def test_jobs_have_no_probes_because_they_finish():
+    for name, workload in WORKLOADS.items():
+        if workload["kind"] == "Job":
+            for container in containers(name):
+                assert not {"startupProbe", "livenessProbe", "readinessProbe"} & set(
+                    container
+                ), name

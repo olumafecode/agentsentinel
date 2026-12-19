@@ -65,6 +65,43 @@ spec:
           ports:
             - name: postgres
               containerPort: 5432
+          # Started, alive and ready: PostgreSQL accepts connections on 127.0.0.1. Over
+          # TCP, not the socket, because on the first start the server that sets up the
+          # database listens only on its socket and is then restarted. The first start
+          # may take five minutes.
+          startupProbe:
+            exec:
+              command:
+                - pg_isready
+                - --host=127.0.0.1
+                - --username=agentsentinel
+                - --dbname=agentsentinel
+                - --quiet
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - --host=127.0.0.1
+                - --username=agentsentinel
+                - --dbname=agentsentinel
+                - --quiet
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - --host=127.0.0.1
+                - --username=agentsentinel
+                - --dbname=agentsentinel
+                - --quiet
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
           resources:
             requests:
               cpu: 100m

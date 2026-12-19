@@ -43,6 +43,32 @@ spec:
           ports:
             - name: http
               containerPort: 8003
+          # Started: the process answers /healthz. It has two minutes to start,
+          # time to load a model on a slow machine; the other probes wait until then.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          # Alive: restarted after 30 seconds without an answer from /healthz.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Ready: the same check as its Compose health check, every 5 seconds with
+          # 3 to answer. A pod that is not ready gets no traffic from its Service.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
           env:
             - name: RAG_DB_PASSWORD
               valueFrom:
