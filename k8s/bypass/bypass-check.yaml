@@ -1,0 +1,91 @@
+# A pod the NetworkPolicy treats exactly as Vera's: her image and the agent label the
+# policies select. Unlike Vera, it is given the bank's address, and it tries to call
+# the bank directly and then the gateway. It prints what happened to each as JSON and
+# never fails itself; k8s/cluster.py judges the result. It changes nothing: it asks
+# each service only whether it is ready.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bypass-check
+  labels:
+    app.kubernetes.io/name: bypass-check
+    app.kubernetes.io/component: agent
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bypass-check
+        app.kubernetes.io/component: agent
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bypass-check
+          image: agentsentinel/banking-agent:local
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import json, os, socket, urllib.error, urllib.parse, urllib.request
+
+
+              def attempt(url):
+                  host = urllib.parse.urlsplit(url).hostname
+                  try:
+                      address = socket.getaddrinfo(host, None)[0][4][0]
+                  except OSError as error:
+                      return {"outcome": "no address", "address": None, "detail": str(error)}
+                  try:
+                      urllib.request.urlopen(url, timeout=5)
+                  except urllib.error.HTTPError:
+                      pass  # An HTTP answer, even an error, means the call got through.
+                  except Exception as error:
+                      reason = getattr(error, "reason", error)
+                      detail = f"{type(reason).__name__}: {reason}"
+                      return {"outcome": "blocked", "address": address, "detail": detail}
+                  return {"outcome": "reached", "address": address, "detail": ""}
+
+
+              print(json.dumps({
+                  "bank": attempt(os.environ["BANK_URL"] + "/readyz"),
+                  "gateway": attempt(os.environ["GATEWAY_URL"] + "/readyz"),
+              }))
+          env:
+            - name: BANK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: BANK_URL
+            - name: GATEWAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: GATEWAY_URL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

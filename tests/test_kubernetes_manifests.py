@@ -52,7 +52,16 @@ SERVICES = {
     if document["kind"] == "Service"
 }
 (CONFIG,) = [document for document in BASE if document["kind"] == "ConfigMap"]
-APPLICATION = {name for name in WORKLOADS if name != "postgres"}
+BYPASS = load("bypass")
+CHECKS = {
+    document["metadata"]["name"]: document
+    for document in BYPASS
+    if document["kind"] == "Job"
+}
+"""Workloads that only check the cluster (k8s/bypass), so are not in Compose."""
+PODS = {**WORKLOADS, **CHECKS}
+POLICIES = [document for document in BASE if document["kind"] == "NetworkPolicy"]
+APPLICATION = {name for name in PODS if name != "postgres"}
 """PostgreSQL runs as in Compose, as root at first; everything else is hardened."""
 
 COMPOSE_TO_KUBERNETES = {
@@ -72,7 +81,7 @@ COMPOSE_TO_KUBERNETES = {
 
 
 def pod(name: str) -> dict:
-    return WORKLOADS[name]["spec"]["template"]["spec"]
+    return PODS[name]["spec"]["template"]["spec"]
 
 
 def main_container(name: str) -> dict:
@@ -85,7 +94,7 @@ def containers(name: str) -> list[dict]:
 
 
 def all_containers() -> list[tuple[str, dict]]:
-    return [(name, container) for name in WORKLOADS for container in containers(name)]
+    return [(name, container) for name in PODS for container in containers(name)]
 
 
 def as_compose_writes_it(container: dict) -> dict[str, str]:
@@ -114,7 +123,7 @@ def compose_environment(service: str) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize("folder", ["base", "scenarios"])
+@pytest.mark.parametrize("folder", ["base", "scenarios", "bypass"])
 def test_each_folder_lists_every_manifest_in_it(folder):
     listed = kustomization(folder)["resources"]
 
@@ -228,13 +237,13 @@ def test_application_pods_are_hardened_as_in_compose(name):
 
 
 def test_no_pod_gets_a_service_account_token_or_service_links():
-    for name in WORKLOADS:
+    for name in PODS:
         assert pod(name)["automountServiceAccountToken"] is False, name
         assert pod(name)["enableServiceLinks"] is False, name
 
 
 def test_each_workload_carries_its_pods_labels_and_selects_them():
-    for name, workload in WORKLOADS.items():
+    for name, workload in PODS.items():
         labels = workload["spec"]["template"]["metadata"]["labels"]
         assert workload["metadata"]["labels"] == labels, name
         assert labels["app.kubernetes.io/name"] == name
@@ -321,8 +330,7 @@ def test_ci_checks_the_manifests_against_the_clusters_kubernetes_version():
     version = re.search(r":v(\d+\.\d+)\.\d+-k3s\d+$", cluster.K3S_IMAGE).group(1)
 
     assert f"KUBERNETES_VERSION: {version}.0" in CI
-    for folder in ("k8s/base", "k8s/scenarios"):
-        assert folder in CI
+    assert "for folder in k8s/base k8s/scenarios k8s/bypass; do" in CI
 
 
 SERVERS = sorted(
@@ -381,9 +389,209 @@ def test_postgres_is_checked_as_compose_checks_it_but_over_tcp():
 
 
 def test_jobs_have_no_probes_because_they_finish():
-    for name, workload in WORKLOADS.items():
+    for name, workload in PODS.items():
         if workload["kind"] == "Job":
             for container in containers(name):
                 assert not {"startupProbe", "livenessProbe", "readinessProbe"} & set(
                     container
                 ), name
+
+
+# NetworkPolicy (US-23a.3)
+
+
+def selects(selector: dict, labels: dict) -> bool:
+    """Whether a label selector, as the policies write them, matches the labels."""
+    for key, value in selector.get("matchLabels", {}).items():
+        if labels.get(key) != value:
+            return False
+    for expression in selector.get("matchExpressions", []):
+        assert expression["operator"] == "In", "the policies use only In"
+        if labels.get(expression["key"]) not in expression["values"]:
+            return False
+    return True
+
+
+def labels_of(name: str) -> dict:
+    return PODS[name]["spec"]["template"]["metadata"]["labels"]
+
+
+def listening() -> dict[str, tuple[str, int]]:
+    """Each Service's workload and port."""
+    return {
+        name: (
+            service["spec"]["selector"]["app.kubernetes.io/name"],
+            service["spec"]["ports"][0]["port"],
+        )
+        for name, service in SERVICES.items()
+        if service["spec"].get("clusterIP") != "None"
+    }
+
+
+def targets(name: str) -> set[str]:
+    """The Services a pod has an address for: in its settings, or in a command."""
+    found = set()
+    for container in containers(name):
+        values = list(as_compose_writes_it(container).values())
+        values += [" ".join(container.get("command", []))]
+        for value in values:
+            for host in re.findall(r"(?:@|://|--host=)([a-z-]+)[:/ ]", value + " "):
+                if host in SERVICES:
+                    found.add(host)
+    return found
+
+
+def allowed_in(caller: str, target: str, port: int) -> bool:
+    for policy in POLICIES:
+        spec = policy["spec"]
+        if "Ingress" not in spec["policyTypes"]:
+            continue
+        if not selects(spec["podSelector"], labels_of(target)):
+            continue
+        for rule in spec.get("ingress", []):
+            if port not in {entry["port"] for entry in rule["ports"]}:
+                continue
+            for peer in rule["from"]:
+                if "namespaceSelector" in peer:
+                    continue
+                if selects(peer["podSelector"], labels_of(caller)):
+                    return True
+    return False
+
+
+def egress_rules(caller: str) -> list[dict] | None:
+    """The egress rules that apply to a pod, or None when nothing limits its egress."""
+    rules = None
+    for policy in POLICIES:
+        spec = policy["spec"]
+        if "Egress" in spec["policyTypes"] and selects(
+            spec["podSelector"], labels_of(caller)
+        ):
+            rules = (rules or []) + spec.get("egress", [])
+    return rules
+
+
+def allowed_out(caller: str, target: str, port: int) -> bool:
+    rules = egress_rules(caller)
+    if rules is None:
+        return True
+    return any(
+        port in {entry["port"] for entry in rule["ports"]}
+        and any(
+            "namespaceSelector" not in peer
+            and selects(peer["podSelector"], labels_of(target))
+            for peer in rule["to"]
+        )
+        for rule in rules
+    )
+
+
+def can_connect(caller: str, service: str) -> bool:
+    target, port = listening()[service]
+    return allowed_in(caller, target, port) and allowed_out(caller, target, port)
+
+
+def test_no_pod_accepts_a_connection_unless_a_policy_allows_it():
+    (deny,) = [p for p in POLICIES if p["metadata"]["name"] == "default-deny-ingress"]
+
+    assert deny["spec"] == {"podSelector": {}, "policyTypes": ["Ingress"]}
+
+
+def test_every_service_has_its_own_policy_naming_who_may_connect():
+    for service, (target, _) in listening().items():
+        own = [
+            policy
+            for policy in POLICIES
+            if policy["spec"]["podSelector"]
+            == {"matchLabels": {"app.kubernetes.io/name": target}}
+        ]
+        assert len(own) == 1, service
+
+
+@pytest.mark.parametrize("name", sorted(WORKLOADS))
+def test_every_pod_can_connect_to_each_service_its_settings_point_at(name):
+    for service in targets(name):
+        assert can_connect(name, service), f"{name} cannot reach {service}"
+
+
+@pytest.mark.parametrize("service", sorted(listening()))
+def test_only_pods_with_a_services_address_may_connect_to_it(service):
+    callers = {name for name in WORKLOADS if can_connect(name, service)}
+
+    assert callers == {name for name in WORKLOADS if service in targets(name)}
+
+
+def test_the_bank_accepts_only_the_gateway_and_the_dashboard():
+    assert {name for name in PODS if can_connect(name, "demo-bank")} == {
+        "gateway",
+        "dashboard",
+    }
+
+
+def test_the_agent_may_connect_only_to_the_gateway_the_approval_service_and_dns():
+    (egress,) = [p for p in POLICIES if p["metadata"]["name"] == "agent-egress"]
+
+    assert egress["spec"]["podSelector"] == {
+        "matchLabels": {"app.kubernetes.io/component": "agent"}
+    }
+    assert egress["spec"]["policyTypes"] == ["Egress"]
+    (gateway, approvals, dns) = egress["spec"]["egress"]
+    assert gateway["ports"] == [{"protocol": "TCP", "port": 8000}]
+    assert approvals["ports"] == [{"protocol": "TCP", "port": 8004}]
+    assert dns["to"] == [
+        {
+            "namespaceSelector": {
+                "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
+            },
+            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+        }
+    ]
+    assert {entry["port"] for entry in dns["ports"]} == {53}
+    assert {name for name in PODS if egress_rules(name) is not None} == {
+        "vera",
+        "bypass-check",
+    }
+
+
+def test_the_bypass_check_is_treated_as_vera_but_tries_the_bank():
+    check = main_container("bypass-check")
+    vera = main_container("vera")
+
+    assert check["image"] == vera["image"]
+    assert labels_of("bypass-check")["app.kubernetes.io/component"] == "agent"
+    assert labels_of("vera")["app.kubernetes.io/component"] == "agent"
+    assert targets("bypass-check") == {"demo-bank", "gateway"}
+    assert "demo-bank" not in targets("vera"), "Vera never has the bank's address"
+    assert not can_connect("bypass-check", "demo-bank")
+    assert not can_connect("vera", "demo-bank")
+    assert can_connect("bypass-check", "gateway")
+    assert CHECKS["bypass-check"]["spec"]["activeDeadlineSeconds"] + 60 == (
+        cluster.BYPASS_SECONDS
+    )
+
+
+def test_the_dashboard_accepts_only_k3s_traefik():
+    (policy,) = [p for p in POLICIES if p["metadata"]["name"] == "dashboard"]
+    (rule,) = policy["spec"]["ingress"]
+
+    assert rule["from"] == [
+        {
+            "namespaceSelector": {
+                "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
+            },
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+        }
+    ]
+    assert rule["ports"] == [{"protocol": "TCP", "port": 8005}]
+    assert not any(can_connect(name, "dashboard") for name in PODS)
+
+
+def test_each_layer_alone_keeps_the_agent_from_the_bank():
+    """The bank's own policy refuses the agent, and the agent's egress policy refuses
+    the bank: either one would be enough, so a mistake in one does not open a way."""
+    assert {name for name in PODS if allowed_in(name, "demo-bank", 8001)} == {
+        "gateway",
+        "dashboard",
+    }
+    for agent in ("vera", "bypass-check"):
+        assert not allowed_out(agent, "demo-bank", 8001)

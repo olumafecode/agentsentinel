@@ -5,6 +5,7 @@ From the repository root, with Docker Desktop running and k3d and kubectl instal
     py k8s/cluster.py up            build the images, create the cluster, deploy, wait
     py k8s/cluster.py scenarios     run Vera's scenarios in the cluster
     py k8s/cluster.py heal          AT-14: delete pods and watch Kubernetes replace them
+    py k8s/cluster.py bypass        check the agent cannot reach the bank directly
     py k8s/cluster.py down          delete the cluster, its database included
 
 "up" builds the images with Docker Compose, so both profiles run the same images
@@ -42,6 +43,10 @@ DASHBOARD_PORT = 8080
 API_PORT = 6550
 BASE = "k8s/base"
 SCENARIOS = "k8s/scenarios"
+BYPASS = "k8s/bypass"
+BYPASS_JOB = "bypass-check"
+BYPASS_SECONDS = 180
+"""The bypass check's activeDeadlineSeconds, and a minute to report."""
 SETUP_JOBS = "app.kubernetes.io/component=setup"
 SCENARIO_JOB = "vera"
 TOOLS = ("docker", "k3d", "kubectl")
@@ -63,6 +68,12 @@ can watch whether the risk engine keeps answering."""
 HEAL_SECONDS = 180
 """How long Kubernetes may take to replace a deleted pod and make it ready."""
 HEAL_POLL_SECONDS = 2
+
+BANK_FROM_GATEWAY = """\
+import os, urllib.request
+urllib.request.urlopen(os.environ['BANK_URL'] + '/readyz', timeout=5)
+"""
+"""Run inside the gateway's pod: fails unless the bank answers the gateway."""
 SCENARIO_POD = f"batch.kubernetes.io/job-name={SCENARIO_JOB}"
 
 READYZ = """\
@@ -165,6 +176,7 @@ def main(
     commands.add_parser(
         "heal", help="AT-14: delete pods and watch Kubernetes replace them"
     )
+    commands.add_parser("bypass", help="check the agent cannot reach the bank directly")
     commands.add_parser("down", help="delete the cluster and everything in it")
     args = parser.parse_args(argv)
 
@@ -183,6 +195,8 @@ def main(
             scenarios(shell, sleep=sleep, clock=clock)
         elif args.command == "heal":
             heal(shell, sleep=sleep, clock=clock)
+        elif args.command == "bypass":
+            bypass(shell, sleep=sleep, clock=clock)
         else:
             down(shell)
     except Failed as exc:
@@ -428,6 +442,80 @@ def gateway_reaches(shell: Shell, part: str) -> bool:
         return json.loads(answer.out).get(part) == "ready"
     except (ValueError, AttributeError):
         return False
+
+
+def bypass(
+    shell: Shell, *, sleep: Callable[[float], None], clock: Callable[[], float]
+) -> None:
+    """US-23a.3: from a pod the NetworkPolicy treats as the agent's, a direct call to
+    the bank must fail while a call to the gateway works. First the gateway must reach
+    the bank, so the failure shows the policy at work, not a bank that is down."""
+    if not cluster_exists(shell):
+        raise Failed(f"There is no cluster {CLUSTER}. Run: py k8s/cluster.py up", 2)
+    wait_for_gateway(shell, sleep=sleep, clock=clock)
+    control = shell.run(
+        kubectl(
+            "exec",
+            "deployment/gateway",
+            "--container",
+            "gateway",
+            "--",
+            "python",
+            "-c",
+            BANK_FROM_GATEWAY,
+        ),
+        capture=True,
+    )
+    if control.code != 0:
+        raise Failed(
+            "The gateway cannot reach the bank, so the test would prove nothing. "
+            f"Check the bank: kubectl logs -n {NAMESPACE} deployment/demo-bank"
+        )
+    say("From the gateway's pod, the bank answers")
+
+    _check(shell.run(kubectl("delete", "job", BYPASS_JOB, "--ignore-not-found")))
+    _check(shell.run(kubectl("apply", "-k", BYPASS)))
+    states = wait_for_jobs(
+        shell,
+        f"app.kubernetes.io/name={BYPASS_JOB}",
+        BYPASS_SECONDS,
+        sleep=sleep,
+        clock=clock,
+        fail=False,
+    )
+    logs = shell.run(
+        kubectl("logs", f"job/{BYPASS_JOB}", "--container", BYPASS_JOB), capture=True
+    )
+    try:
+        found = json.loads(logs.out.strip().splitlines()[-1])
+        bank, gateway = found["bank"], found["gateway"]
+    except (ValueError, IndexError, KeyError, TypeError):
+        raise Failed(
+            f"The bypass check ({states.get(BYPASS_JOB, 'unknown')}) gave no result. "
+            f"Its log: kubectl logs -n {NAMESPACE} job/{BYPASS_JOB}"
+        ) from None
+
+    say(f"From an agent pod, the bank directly: {describe(bank)}")
+    say(f"From an agent pod, the gateway: {describe(gateway)}")
+    if bank["outcome"] != "blocked":
+        raise Failed(
+            "The agent's pod is not cut off from the bank by the network: "
+            f"{bank['outcome']}. The NetworkPolicy is not doing its job."
+        )
+    if gateway["outcome"] != "reached":
+        raise Failed("The agent's pod cannot reach the gateway either.")
+    say(
+        "Bypass test passed: the agent reaches the bank only through the gateway. "
+        "Run py k8s/cluster.py scenarios to see her calls through the gateway work."
+    )
+
+
+def describe(attempt: dict) -> str:
+    if attempt["outcome"] == "blocked":
+        return f"blocked ({attempt['detail']}), though its name resolved to {attempt['address']}"
+    if attempt["outcome"] == "reached":
+        return "reached"
+    return f"{attempt['outcome']} ({attempt['detail']})"
 
 
 def down(shell: Shell) -> None:

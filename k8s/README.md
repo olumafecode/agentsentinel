@@ -1,11 +1,11 @@
 # Kubernetes profile
 
-AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits, probes and self-healing now, then NetworkPolicy that stops Vera reaching the bank directly, scaling and rolling updates. The public demo runs on Render, which is not Kubernetes.
+AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits, probes, self-healing and NetworkPolicy that stops Vera reaching the bank directly now, then scaling and rolling updates. The public demo runs on Render, which is not Kubernetes.
 
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI, #220 probes and self-healing; next #221 NetworkPolicy); later US-23b (scaling and rolling updates), US-09 (metrics) |
+| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI, #220 probes and self-healing, #221 NetworkPolicy and the bypass test); later US-23b (scaling and rolling updates), US-09 (metrics) |
 | Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10, NFR-14 |
 | Decision record | [ADR-026](../docs/adr/ADR-026-kubernetes-profile.md); both profiles in [ADR-006](../docs/adr/ADR-006-dual-deployment-profile.md) |
 
@@ -25,6 +25,7 @@ Everything is in the namespace `agentsentinel`.
 | Deployment `gateway` | `gateway` | 1 | Replaced, never overlapped, until US-23b.1 shares its record of decisions (ADR-012) |
 | Deployment `dashboard` and Ingress `dashboard` | `dashboard` | 1 | The only way in from outside: http://localhost:8080 |
 | Job `vera` (in `scenarios/`) | `vera` | | Vera's scenarios, run on demand |
+| Job `bypass-check` (in `bypass/`) | | | The bypass test, run on demand |
 
 Each service has a Service of the same name and port as in Compose, so every address is the same: the gateway calls `http://demo-bank:8001` in both profiles. Every container has CPU and memory requests and limits; each service is limited to 512 MiB, the size of a Render free instance (ADR-009). The application containers are hardened as in Compose: they run as a user other than root, on a read-only filesystem with a writable `/tmp`, with no privilege escalation and every capability dropped. No pod gets a service account token.
 
@@ -39,6 +40,21 @@ Every service has three probes, so Kubernetes knows when to send it traffic and 
 | Readiness | The same check as its Compose health check: `/readyz` (OPA: `/health?bundles=true`), every 5 seconds with 3 to answer | Not ready after three misses: its Service stops sending it traffic until it answers again |
 
 What "ready" means is each service's own rule, as in Compose. The gateway is ready when the audit trail can be written and the bank policy answers; the risk engine, the explanation service and the approval service are reported but do not decide it (ADR-018, ADR-019, ADR-020). PostgreSQL is checked with `pg_isready` over TCP on 127.0.0.1, and has five minutes for its first start. The setup jobs and Vera's job finish, so they have no probes.
+
+## NetworkPolicy
+
+No pod accepts a connection unless a policy in `base/network-policies.yaml` names who may make it. Each service accepts only the pods that hold its address in their settings:
+
+| Service | Accepts connections from |
+|---|---|
+| `demo-bank` | The gateway, and the dashboard's health panel. Never the agent. |
+| `gateway` | The agent's pods, and the dashboard |
+| `approval-service` | The gateway, the dashboard, and the agent's pods (the scenario runner signs in there as an administrator) |
+| `opa`, `risk-engine`, `rag-service` | The gateway and the dashboard |
+| `postgres` | The gateway, the approval service, the explanation service, the dashboard and the three setup jobs |
+| `dashboard` | k3s's Traefik only, which serves the Ingress |
+
+The agent's pods (label `app.kubernetes.io/component: agent`) may connect only to the gateway, the approval service and the cluster's DNS. So two policies keep the agent from the bank: the bank's, and the agent's own. The kubelet's probes come from the pod's own node, which a policy never blocks. Outgoing connections from the other services are not limited, because the explanation service calls Groq on the internet when `GROQ_API_KEY` is set.
 
 ## Settings and secrets
 
@@ -65,6 +81,7 @@ From the repository root:
 py k8s/cluster.py up            # build the images, create the cluster, deploy, wait
 py k8s/cluster.py scenarios     # run Vera's scenarios in the cluster
 py k8s/cluster.py heal          # AT-14: delete pods and watch Kubernetes replace them
+py k8s/cluster.py bypass        # check the agent cannot reach the bank directly
 py k8s/cluster.py down          # delete the cluster, its database included
 ```
 
@@ -83,6 +100,8 @@ Staff sign in to the dashboard on http://localhost:8080 with the same staff IDs 
 
 `heal` is AT-14. It deletes one of the risk engine's two pods, then the gateway's pod, and passes when each Deployment has replaced the deleted pod with a new one that is ready, with no help, within three minutes. It shows how long each took, and, while the risk engine pod is replaced, how often the gateway still reached the risk engine: the other copy keeps answering. The gateway has one copy until US-23b.1, so it is unavailable until its new pod is ready. Run it after `up`; it changes no data, so `scenarios` can run before or after it.
 
+`bypass` checks US-23a's second criterion. First, from the gateway's pod, it checks that the bank answers, so a failure later shows the policy at work, not a bank that is down. Then it runs the Job `bypass-check` (`bypass/`), which the policies treat exactly as Vera: her image and her agent label. Unlike Vera, it is given the bank's address. From there, a direct call to the bank must fail at the connection, after the bank's name resolved, while the gateway answers. `bypass` changes no data. `scenarios`, run on a fresh stack, then shows Vera's calls through the gateway working with the policies in place.
+
 `cluster.py` only ever acts on the context `k3d-agentsentinel` and the namespace `agentsentinel`. k3d makes `k3d-agentsentinel` your current kubectl context, so you can look around:
 
 ```
@@ -95,14 +114,15 @@ After a change to `.env`, run `down` and then `up`: the database keeps the passw
 
 ## Checks
 
-- CI renders `base/` and `scenarios/` with kustomize 5.8.1 (the one built into kubectl 1.36) and checks every resource against the Kubernetes 1.35 schemas with kubeconform, rejecting unknown fields.
+- CI renders `base/`, `scenarios/` and `bypass/` with kustomize 5.8.1 (the one built into kubectl 1.36) and checks every resource against the Kubernetes 1.35 schemas with kubeconform, rejecting unknown fields.
 - `tests/test_kubernetes_manifests.py` checks that every Compose service has its workload with the same image, command and settings, and that the rules above hold.
 - `tests/test_kubernetes_cluster.py` checks the commands `cluster.py` runs, and that no secret appears in them.
 - `tests/test_kubernetes_manifests.py` also checks that each service's readiness probe asks what its Compose health check asks, and that no liveness probe asks another service.
-- The cluster itself runs on your machine: `heal` (AT-14) is recorded for the sprint review; the bypass test comes with #221.
+- It compares the NetworkPolicy with every pod's settings: each pod can connect to every service it has an address for, and to no other. It also checks that the bank's policy and the agent's policy each keep the agent from the bank on their own.
+- The cluster itself runs on your machine: `heal` (AT-14) and `bypass` are recorded for the sprint review.
 
 ## Rules for this folder
 
 - Never commit a real Secret. `.gitignore` already blocks `k8s/**/secret*.yaml`, and the tests fail on any Secret here.
 - Keep a service's image, command, settings, name and port the same as in `docker-compose.yml`; the tests compare them.
-- NetworkPolicy must stop the agent from reaching the bank API directly (#221).
+- NetworkPolicy must stop the agent from reaching the bank API directly. A new connection between services needs both the address in the caller's settings and a line in the callee's policy; the tests fail until both are there.
