@@ -1,0 +1,252 @@
+# NetworkPolicy (US-23a.3, FR-09, NFR-01). No pod accepts a connection unless a policy
+# below names who may make it, so the agent cannot reach the bank: the bank accepts only
+# the gateway, and the agent may connect only to the gateway, the approval service and
+# DNS. The kubelet's probes come from the pod's own node, which a policy never blocks.
+# Each service's allowed callers are the pods that hold its address in their settings;
+# tests/test_kubernetes_manifests.py compares the two.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+# The agent's pods: Vera's scenario runner and the bypass check (k8s/bypass). Outward
+# they reach only the gateway, the approval service (where the runner signs in as an
+# administrator to give Vera a clean record) and the cluster's DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: agent
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: approval-service
+      ports:
+        - protocol: TCP
+          port: 8004
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# The bank's tools: only the gateway, which signs each call (ADR-010), and the
+# dashboard's service health panel. Never the agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: demo-bank
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: demo-bank
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - gateway
+                  - dashboard
+      ports:
+        - protocol: TCP
+          port: 8001
+---
+# The gateway: the agent's only way to the bank, and the dashboard's health panel.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agent
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: dashboard
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: opa
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: opa
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - gateway
+                  - dashboard
+      ports:
+        - protocol: TCP
+          port: 8181
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: risk-engine
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: risk-engine
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - gateway
+                  - dashboard
+      ports:
+        - protocol: TCP
+          port: 8002
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rag-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rag-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - gateway
+                  - dashboard
+      ports:
+        - protocol: TCP
+          port: 8003
+---
+# The approval service: the gateway holds actions here, staff decide through the
+# dashboard, and the scenario runner signs in here as an administrator.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: approval-service
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: approval-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - gateway
+                  - dashboard
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: agent
+      ports:
+        - protocol: TCP
+          port: 8004
+---
+# The dashboard: only k3s's Traefik, which serves the Ingress from 127.0.0.1:8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dashboard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: dashboard
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8005
+---
+# PostgreSQL: the services that keep data in it and the three setup jobs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - gateway
+                  - approval-service
+                  - rag-service
+                  - dashboard
+                  - audit-setup
+                  - rag-setup
+                  - approval-setup
+      ports:
+        - protocol: TCP
+          port: 5432

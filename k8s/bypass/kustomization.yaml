@@ -1,0 +1,15 @@
+# The bypass test (US-23a.3), run on demand: py k8s/cluster.py bypass
+# Kept apart from k8s/base, so deploying the stack never runs it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: agentsentinel
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: agentsentinel
+    includeSelectors: false
+    includeTemplates: true
+
+resources:
+  - bypass-check.yaml

@@ -796,3 +796,106 @@ def test_heal_needs_the_cluster(root, capsys):
     assert run(["heal"], FakeShell(), root) == 2
 
     assert "Run: py k8s/cluster.py up" in capsys.readouterr().err
+
+
+BANK_CONTROL = (*READYZ, "python", "-c", cluster.BANK_FROM_GATEWAY)
+BYPASS_LOGS = (*KUBECTL, "logs", "job/bypass-check")
+REFUSED = {
+    "outcome": "blocked",
+    "address": "10.43.12.7",
+    "detail": "ConnectionRefusedError: [Errno 111] Connection refused",
+}
+REACHED = {"outcome": "reached", "address": "10.43.0.20", "detail": ""}
+
+
+def checking(bank=REFUSED, gateway=REACHED, control=0, logs=None):
+    found = json.dumps({"bank": bank, "gateway": gateway})
+    return FakeShell(
+        {
+            BANK_CONTROL: [cluster.Result(control, "")],
+            (*KUBECTL, "get", "jobs"): [
+                cluster.Result(0, jobs(job("bypass-check", "Complete")))
+            ],
+            BYPASS_LOGS: [cluster.Result(0, found if logs is None else logs)],
+        },
+        clusters=[{"name": "agentsentinel"}],
+    )
+
+
+def test_bypass_passes_when_the_bank_refuses_the_agent_and_the_gateway_answers(
+    root, capsys
+):
+    shell = checking()
+
+    assert run(["bypass"], shell, root) == 0
+
+    assert shell.commands == [
+        ["k3d", "cluster", "list", "--output", "json"],
+        [*READYZ, "python", "-c", cluster.READYZ],
+        list(BANK_CONTROL),
+        [*KUBECTL, "delete", "job", "bypass-check", "--ignore-not-found"],
+        [*KUBECTL, "apply", "-k", "k8s/bypass"],
+        [
+            *KUBECTL,
+            "get",
+            "jobs",
+            "--selector",
+            "app.kubernetes.io/name=bypass-check",
+            "--output",
+            "json",
+        ],
+        [*KUBECTL, "logs", "job/bypass-check", "--container", "bypass-check"],
+    ]
+    out = capsys.readouterr().out
+    assert "From the gateway's pod, the bank answers" in out
+    assert (
+        "From an agent pod, the bank directly: blocked (ConnectionRefusedError: "
+        "[Errno 111] Connection refused), though its name resolved to 10.43.12.7"
+    ) in out
+    assert "From an agent pod, the gateway: reached" in out
+    assert "Bypass test passed" in out
+
+
+def test_bypass_fails_when_the_agent_reaches_the_bank(root, capsys):
+    assert run(["bypass"], checking(bank=REACHED), root) == 1
+
+    assert "not cut off from the bank" in capsys.readouterr().err
+
+
+def test_bypass_fails_when_the_bank_has_no_address_instead_of_refusing(root, capsys):
+    missing = {"outcome": "no address", "address": None, "detail": "Name not known"}
+
+    assert run(["bypass"], checking(bank=missing), root) == 1
+
+    assert (
+        "no address. The NetworkPolicy is not doing its job." in capsys.readouterr().err
+    )
+
+
+def test_bypass_fails_when_the_agent_cannot_reach_the_gateway_either(root, capsys):
+    assert run(["bypass"], checking(gateway=REFUSED), root) == 1
+
+    assert "cannot reach the gateway either" in capsys.readouterr().err
+
+
+def test_bypass_needs_the_bank_to_answer_the_gateway_first(root, capsys):
+    shell = checking(control=1)
+
+    assert run(["bypass"], shell, root) == 1
+
+    assert "would prove nothing" in capsys.readouterr().err
+    assert [*KUBECTL, "apply", "-k", "k8s/bypass"] not in shell.commands
+
+
+def test_bypass_reports_a_check_that_gave_no_result(root, capsys):
+    assert (
+        run(["bypass"], checking(logs="Traceback (most recent call last):"), root) == 1
+    )
+
+    assert "The bypass check (complete) gave no result." in capsys.readouterr().err
+
+
+def test_bypass_needs_the_cluster(root, capsys):
+    assert run(["bypass"], FakeShell(), root) == 2
+
+    assert "Run: py k8s/cluster.py up" in capsys.readouterr().err
