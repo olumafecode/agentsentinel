@@ -4,6 +4,7 @@ From the repository root, with Docker Desktop running and k3d and kubectl instal
 
     py k8s/cluster.py up            build the images, create the cluster, deploy, wait
     py k8s/cluster.py scenarios     run Vera's scenarios in the cluster
+    py k8s/cluster.py heal          AT-14: delete pods and watch Kubernetes replace them
     py k8s/cluster.py down          delete the cluster, its database included
 
 "up" builds the images with Docker Compose, so both profiles run the same images
@@ -56,6 +57,12 @@ GATEWAY_SECONDS = 180
 """How long the gateway may take to be ready once its pod runs."""
 POD_SECONDS = 120
 POLL_SECONDS = 5
+HEALED = ("risk-engine", "gateway")
+"""The Deployments AT-14 deletes a pod of: the risk engine first, while the gateway
+can watch whether the risk engine keeps answering."""
+HEAL_SECONDS = 180
+"""How long Kubernetes may take to replace a deleted pod and make it ready."""
+HEAL_POLL_SECONDS = 2
 SCENARIO_POD = f"batch.kubernetes.io/job-name={SCENARIO_JOB}"
 
 READYZ = """\
@@ -155,6 +162,9 @@ def main(
         help="use the images already built instead of building them first",
     )
     commands.add_parser("scenarios", help="run Vera's scenarios in the cluster")
+    commands.add_parser(
+        "heal", help="AT-14: delete pods and watch Kubernetes replace them"
+    )
     commands.add_parser("down", help="delete the cluster and everything in it")
     args = parser.parse_args(argv)
 
@@ -171,6 +181,8 @@ def main(
             up(shell, root, build=not args.no_build, sleep=sleep, clock=clock)
         elif args.command == "scenarios":
             scenarios(shell, sleep=sleep, clock=clock)
+        elif args.command == "heal":
+            heal(shell, sleep=sleep, clock=clock)
         else:
             down(shell)
     except Failed as exc:
@@ -304,6 +316,118 @@ def scenarios(
     if states.get(SCENARIO_JOB) != "complete":
         raise Failed("Vera's scenarios failed. The results are above.")
     say("Every active scenario passed.")
+
+
+def heal(
+    shell: Shell, *, sleep: Callable[[float], None], clock: Callable[[], float]
+) -> None:
+    """AT-14: delete a risk engine pod, then the gateway's pod, and check that each
+    Deployment replaces it, with no help, within HEAL_SECONDS."""
+    if not cluster_exists(shell):
+        raise Failed(f"There is no cluster {CLUSTER}. Run: py k8s/cluster.py up", 2)
+    wait_for_gateway(shell, sleep=sleep, clock=clock)
+    for name in HEALED:
+        replace_a_pod(shell, name, sleep=sleep, clock=clock)
+    show_pods(shell)
+    say("AT-14 passed: Kubernetes replaced every deleted pod on its own.")
+
+
+def replace_a_pod(
+    shell: Shell,
+    name: str,
+    *,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> None:
+    desired = desired_replicas(shell, name)
+    before = ready_pods(shell, name)
+    if len(before) < desired:
+        raise Failed(
+            f"{name} has {len(before)} of {desired} pods ready, so the test cannot "
+            "start. Run: py k8s/cluster.py up"
+        )
+    deleted = before[0]
+    say(f"AT-14: deleting the {name} pod {deleted}")
+    started = clock()
+    _check(shell.run(kubectl("delete", "pod", deleted, "--wait=false")))
+    checks = reached = 0
+    while True:
+        if name == "risk-engine":
+            checks += 1
+            reached += gateway_reaches(shell, "risk")
+        ready = [pod for pod in ready_pods(shell, name) if pod != deleted]
+        if len(ready) >= desired:
+            new = ", ".join(pod for pod in ready if pod not in before)
+            say(
+                f"{name} is back to {desired} ready "
+                f"{'pod' if desired == 1 else 'pods'} after "
+                f"{clock() - started:.0f} seconds, with the new pod {new}"
+            )
+            if checks:
+                say(
+                    f"The gateway reached the risk engine in {reached} of {checks} "
+                    "checks while the pod was replaced"
+                )
+            return
+        if clock() - started >= HEAL_SECONDS:
+            show_pods(shell)
+            raise Failed(f"{name} was not restored within {HEAL_SECONDS} seconds.")
+        sleep(HEAL_POLL_SECONDS)
+
+
+def desired_replicas(shell: Shell, name: str) -> int:
+    answer = shell.run(
+        kubectl("get", "deployment", name, "--output", "json"), capture=True
+    )
+    _check(answer)
+    return int(json.loads(answer.out)["spec"]["replicas"])
+
+
+def ready_pods(shell: Shell, name: str) -> list[str]:
+    """The names of the Deployment's pods that are ready and not being deleted."""
+    answer = shell.run(
+        kubectl(
+            "get",
+            "pods",
+            "--selector",
+            f"app.kubernetes.io/name={name}",
+            "--output",
+            "json",
+        ),
+        capture=True,
+    )
+    _check(answer)
+    return sorted(
+        pod["metadata"]["name"]
+        for pod in json.loads(answer.out)["items"]
+        if not pod["metadata"].get("deletionTimestamp")
+        and any(
+            condition.get("type") == "Ready" and condition.get("status") == "True"
+            for condition in pod.get("status", {}).get("conditions") or []
+        )
+    )
+
+
+def gateway_reaches(shell: Shell, part: str) -> bool:
+    """Whether the gateway's readiness answer says it reaches this part, such as
+    "risk" for the risk engine."""
+    answer = shell.run(
+        kubectl(
+            "exec",
+            "deployment/gateway",
+            "--container",
+            "gateway",
+            "--",
+            "python",
+            "-c",
+            READYZ,
+        ),
+        capture=True,
+    )
+    try:
+        return json.loads(answer.out).get(part) == "ready"
+    except (ValueError, AttributeError):
+        return False
 
 
 def down(shell: Shell) -> None:

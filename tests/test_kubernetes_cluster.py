@@ -661,3 +661,138 @@ def test_every_kubectl_command_names_this_cluster_and_namespace(root):
 
 def test_the_images_are_the_ones_docker_compose_runs():
     assert cluster.compose_images(ROOT) == IMAGES
+
+
+def pod(name, ready=True, deleting=False):
+    metadata = {"name": name}
+    if deleting:
+        metadata["deletionTimestamp"] = "2026-12-18T21:00:00Z"
+    return {
+        "metadata": metadata,
+        "status": {"conditions": [{"type": "Ready", "status": str(ready)}]},
+    }
+
+
+def pods(*items):
+    return cluster.Result(0, json.dumps({"items": list(items)}))
+
+
+def replicas(count):
+    return cluster.Result(0, json.dumps({"spec": {"replicas": count}}))
+
+
+def selector(name):
+    return (*KUBECTL, "get", "pods", "--selector", f"app.kubernetes.io/name={name}")
+
+
+def healing(risk=None, gateway=None, readyz=None):
+    """A cluster where a deleted pod of each Deployment is replaced on the next look."""
+    answers = {
+        (*KUBECTL, "get", "deployment", "risk-engine"): [replicas(2)],
+        (*KUBECTL, "get", "deployment", "gateway"): [replicas(1)],
+        selector("risk-engine"): risk
+        or [
+            pods(pod("risk-engine-a"), pod("risk-engine-b")),
+            pods(
+                pod("risk-engine-a", deleting=True),
+                pod("risk-engine-b"),
+                pod("risk-engine-c", ready=False),
+            ),
+            pods(pod("risk-engine-b"), pod("risk-engine-c")),
+        ],
+        selector("gateway"): gateway
+        or [
+            pods(pod("gateway-a")),
+            pods(pod("gateway-a", deleting=True)),
+            pods(pod("gateway-b")),
+        ],
+    }
+    answers[tuple(READYZ)] = readyz or [
+        cluster.Result(0, '{"status": "ready", "risk": "ready"}')
+    ]
+    return FakeShell(answers, clusters=[{"name": "agentsentinel"}])
+
+
+def test_heal_deletes_a_risk_engine_pod_then_the_gateways_and_sees_both_replaced(
+    root, capsys
+):
+    shell = healing()
+    clock = Clock()
+
+    assert run(["heal"], shell, root, clock) == 0
+
+    deletes = [command for command in shell.commands if "delete" in command]
+    assert deletes == [
+        [*KUBECTL, "delete", "pod", "risk-engine-a", "--wait=false"],
+        [*KUBECTL, "delete", "pod", "gateway-a", "--wait=false"],
+    ]
+    out = capsys.readouterr().out
+    assert (
+        "risk-engine is back to 2 ready pods after 2 seconds, with the new pod risk-engine-c"
+        in out
+    )
+    assert (
+        "gateway is back to 1 ready pod after 2 seconds, with the new pod gateway-b"
+        in out
+    )
+    assert "The gateway reached the risk engine in 2 of 2 checks" in out
+    assert "AT-14 passed" in out
+    assert shell.commands[-1] == [*KUBECTL, "get", "pods"]
+
+
+def test_heal_reports_when_the_gateway_lost_the_risk_engine_for_a_moment(root, capsys):
+    replacing = pods(
+        pod("risk-engine-a", deleting=True),
+        pod("risk-engine-b"),
+        pod("risk-engine-c", ready=False),
+    )
+    shell = healing(
+        risk=[
+            pods(pod("risk-engine-a"), pod("risk-engine-b")),
+            replacing,
+            replacing,
+            pods(pod("risk-engine-b"), pod("risk-engine-c")),
+        ],
+        readyz=[
+            cluster.Result(0, '{"status": "ready", "risk": "ready"}'),
+            cluster.Result(0, '{"status": "ready", "risk": "ready"}'),
+            cluster.Result(0, '{"status": "ready", "risk": "unavailable"}'),
+            cluster.Result(0, '{"status": "ready", "risk": "ready"}'),
+        ],
+    )
+    clock = Clock()
+
+    assert run(["heal"], shell, root, clock) == 0
+
+    out = capsys.readouterr().out
+    assert "reached the risk engine in 2 of 3 checks" in out
+    assert "risk-engine is back to 2 ready pods after 4 seconds" in out
+
+
+def test_heal_fails_when_a_pod_is_not_replaced_in_time(root, capsys):
+    stuck = [
+        pods(pod("gateway-a")),
+        pods(pod("gateway-a", deleting=True), pod("gateway-b", ready=False)),
+    ]
+    shell = healing(gateway=stuck)
+    clock = Clock()
+
+    assert run(["heal"], shell, root, clock) == 1
+
+    assert "gateway was not restored within 180 seconds." in capsys.readouterr().err
+    assert shell.commands[-1] == [*KUBECTL, "get", "pods"]
+
+
+def test_heal_does_not_start_when_pods_are_already_missing(root, capsys):
+    shell = healing(risk=[pods(pod("risk-engine-a"))])
+
+    assert run(["heal"], shell, root) == 1
+
+    assert "risk-engine has 1 of 2 pods ready" in capsys.readouterr().err
+    assert not any("delete" in command for command in shell.commands)
+
+
+def test_heal_needs_the_cluster(root, capsys):
+    assert run(["heal"], FakeShell(), root) == 2
+
+    assert "Run: py k8s/cluster.py up" in capsys.readouterr().err

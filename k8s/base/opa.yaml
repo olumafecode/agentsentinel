@@ -43,6 +43,32 @@ spec:
           ports:
             - name: http
               containerPort: 8181
+          # Started: the process answers /health. It has two minutes to start,
+          # time to load a model on a slow machine; the other probes wait until then.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          # Alive: restarted after 30 seconds without an answer from /health.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Ready: the same check as its Compose health check, every 5 seconds with
+          # 3 to answer. A pod that is not ready gets no traffic from its Service.
+          readinessProbe:
+            httpGet:
+              path: /health?bundles=true
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
           resources:
             requests:
               cpu: 50m
