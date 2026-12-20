@@ -78,18 +78,46 @@ def migrate(
 
 
 def _ensure_role(conn: psycopg.Connection, role: str, password: str | None) -> None:
-    """Create ``role`` or update it. Without a password it cannot log in."""
+    """Create ``role`` or update it. Without a password it cannot log in.
+
+    A new role gets no rights beyond logging in. For a role that exists, only the
+    login and the password change, and the role is then checked for rights it must
+    not have: a hosted database's own administrator, such as Render's default user,
+    is not a superuser, and PostgreSQL lets only a superuser name the SUPERUSER
+    attribute in ALTER ROLE (ADR-027).
+    """
     exists = conn.execute(
         "SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)
     ).fetchone()
-    verb = "ALTER" if exists else "CREATE"
     login = (
         sql.SQL("LOGIN PASSWORD {}").format(sql.Literal(password))
         if password is not None
         else sql.SQL("NOLOGIN")
     )
+    if exists:
+        conn.execute(
+            sql.SQL("ALTER ROLE {} WITH {}").format(sql.Identifier(role), login)
+        )
+        _check_limited(conn, role)
+        return
     conn.execute(
-        sql.SQL("{} ROLE {} WITH {} NOSUPERUSER NOCREATEDB NOCREATEROLE").format(
-            sql.SQL(verb), sql.Identifier(role), login
+        sql.SQL("CREATE ROLE {} WITH {} NOSUPERUSER NOCREATEDB NOCREATEROLE").format(
+            sql.Identifier(role), login
         )
     )
+
+
+def _check_limited(conn: psycopg.Connection, role: str) -> None:
+    """Refuse to go on when ``role`` has a right it must not have."""
+    row = conn.execute(
+        "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls"
+        " FROM pg_roles WHERE rolname = %s",
+        (role,),
+    ).fetchone()
+    names = ("SUPERUSER", "CREATEDB", "CREATEROLE", "REPLICATION", "BYPASSRLS")
+    extra = [name for name, held in zip(names, row, strict=True) if held]
+    if extra:
+        raise ValueError(
+            f"the role {role} has {', '.join(extra)}, which it must not have; "
+            "a superuser must remove it"
+        )

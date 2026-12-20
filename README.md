@@ -39,6 +39,7 @@ policies/opa/      bank rules as code, with tests
 data/              synthetic data, the labelled dataset for the risk model, policy documents
 ml/                training and evaluation
 k8s/               Kubernetes profile
+render/            public demo on Render's free tier: Blueprints and the deploy script
 tests/             cross-service, end-to-end and scenario tests
 docs/              requirements, architecture, ADRs, agile records, results
 tools/board/       Scrum board setup script and backlog source
@@ -78,6 +79,8 @@ Staff sign in to the dashboard with a staff ID and the matching `STAFF_PASSWORD_
 The risk engine and the explanation service publish no port; only services inside the stack can reach them. See `services/risk-engine/README.md` and `services/rag-service/README.md`.
 
 The same stack also runs on a local Kubernetes cluster with k3d, from the same images and `.env` (US-23a): `py k8s/cluster.py up`, then `py k8s/cluster.py scenarios`. See `k8s/README.md`.
+
+The public demo runs the same images on Render's free tier, deployed from main (US-11a, ADR-009, ADR-027). `render/README.md` lists the steps for its first deployment: two Blueprints, the database's first, with `py render/deploy.py` setting up the database between them and checking the services afterwards.
 
 Each service's README explains how to run it on its own. For tests and the pre-commit hooks:
 

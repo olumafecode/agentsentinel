@@ -142,7 +142,7 @@ py -m rag_service ingest     # store the sections and their embeddings
 py -m rag_service setup      # both
 ```
 
-`migrate` needs `RAG_ADMIN_DATABASE_URL`, an account that may create schemas, roles and the `vector` extension, and `RAG_DB_PASSWORD`, the service role's password, at least 16 characters. `ingest` needs `RAG_DATABASE_URL`. Both are safe to run again: `migrate` applies only what is missing, and `ingest` changes nothing when the stored sections are already the packaged corpus embedded with the configured model. When the documents or the model change, `ingest` replaces what was stored, and the service is not ready until it has.
+`migrate` needs `RAG_ADMIN_DATABASE_URL`, an account that may create schemas, roles and the `vector` extension, and `RAG_DB_PASSWORD`, the service role's password, at least 16 characters. It need not be a superuser: an account that may create roles, such as Render's default user, can run it again and again. A role that exists only has its password set, and `migrate` stops if the role has a right it must not have, such as SUPERUSER or CREATEDB (ADR-027). `ingest` needs `RAG_DATABASE_URL`. Both are safe to run again: `migrate` applies only what is missing, and `ingest` changes nothing when the stored sections are already the packaged corpus embedded with the configured model. When the documents or the model change, `ingest` replaces what was stored, and the service is not ready until it has.
 
 ## In Docker
 

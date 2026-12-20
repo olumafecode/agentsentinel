@@ -50,10 +50,12 @@ python -m sentinel_audit timeline <correlation-id>   # one action's timeline as 
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `AUDIT_ADMIN_DATABASE_URL` | `migrate` | An account that owns the schema, for example the PostgreSQL superuser |
+| `AUDIT_ADMIN_DATABASE_URL` | `migrate` | An account that may create schemas and roles, for example the PostgreSQL superuser, or Render's default user, which is not a superuser (ADR-027) |
 | `AUDIT_GATEWAY_DB_PASSWORD` | `migrate` | Password for `sentinel_gateway`, at least 16 characters |
 | `AUDIT_READER_DB_PASSWORD` | `migrate` | Password for `audit_reader`, at least 16 characters. Optional: without it the role cannot sign in |
 | `AUDIT_DATABASE_URL` | `verify-chain`, `completeness`, `timeline`, and the gateway | Connection as `sentinel_gateway` |
+
+`migrate` is safe to run again. A role that exists only has its password set, and `migrate` stops if the role has a right it must not have, such as SUPERUSER or CREATEDB.
 
 A complete trail has `action_received`, one `decision_made` with its reasons, and the one final event that fits the decision: `action_executed` for ALLOW, `approval_requested` for HUMAN_REVIEW, `action_stopped` for BLOCK and QUARANTINE. A held action is complete while it waits. Once the gateway has settled it (US-03), it also needs one `approval_decided` with its reasons after `approval_requested`, then one `action_executed` for ALLOW or `action_stopped` for BLOCK and QUARANTINE. No other action may have `approval_decided`.
 

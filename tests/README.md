@@ -17,6 +17,7 @@ Unit tests for shared code today; cross-service, end-to-end and scenario tests a
 - `test_dataset_matches_policy.py`: every label agrees with the bank policy in a real OPA server
 - `test_opa_access.py`: OPA, run with its image's own arguments, answers only its health check without `OPA_TOKEN` (US-11a)
 - `test_kubernetes_manifests.py` and `test_kubernetes_cluster.py`: the Kubernetes profile runs what Compose runs, configured the same way, and `k8s/cluster.py` runs the right commands without putting a secret on a command line
+- `test_render_blueprints.py` and `test_render_deploy.py`: the Render Blueprints run what Compose runs, with every key made by Render or asked for once and none in the repository, and `render/deploy.py` checks Render's default user before anything else, keeps secrets off the command line and checks the deployment as anyone on the internet would see it (US-11a, ADR-027)
 - `acceptance/`: the acceptance tests (AT-01 to AT-12) against the real gateway, bank, policy, risk engine and explanation service, and Vera's active scenarios end to end
 - Integration, end-to-end and scenario tests from Sprint 1
 
