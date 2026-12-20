@@ -1,0 +1,243 @@
+# The public demo's seven services on Render's free tier (US-11a, ADR-009, ADR-027).
+#
+# Created after render/database.render.yaml, as render/README.md describes. Each
+# service runs an image the Images workflow pushed from main, the same images Docker
+# Compose and Kubernetes run (ADR-006). The main tag here is what Render pulls when it
+# deploys on its own, after a change to this file; the CD job deploys each commit's
+# own tag (US-11a.4).
+#
+# Settings come from four places:
+#   value          plain settings, the same as in docker-compose.yml
+#   generateValue  a key only services use: Render makes it once, the service that
+#                  checks it holds it, and the gateway copies it with fromService,
+#                  so no person ever sees it
+#   fromService    another service's public address (free services cannot receive
+#                  private network traffic) or a key it holds
+#   sync: false    asked for when this Blueprint is created; `py render/deploy.py
+#                  secrets` prints each value. Never committed.
+#
+# Render routes requests to PORT, which is set to the port each image listens on.
+# Health checks use each service's liveness path: Render calls it every few seconds,
+# and the gateway's and the dashboard's readiness paths call other services, which
+# would keep them all awake and use up the free hours (ADR-009).
+services:
+  - type: web
+    name: agentsentinel-opa
+    runtime: image
+    plan: free
+    region: ohio
+    image:
+      url: ghcr.io/olumafecode/agentsentinel/opa:main
+      creds:
+        fromRegistryCreds:
+          name: ghcr-agentsentinel
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8181"
+      - key: OPA_TOKEN
+        generateValue: true
+
+  - type: web
+    name: agentsentinel-demo-bank
+    runtime: image
+    plan: free
+    region: ohio
+    image:
+      url: ghcr.io/olumafecode/agentsentinel/demo-bank-api:main
+      creds:
+        fromRegistryCreds:
+          name: ghcr-agentsentinel
+    healthCheckPath: /healthz
+    # No DEMO_ADMIN_KEY: the reset endpoint stays off on the public demo. The bank
+    # keeps its data in memory, so each restart returns it to its seeded state.
+    envVars:
+      - key: PORT
+        value: "8001"
+      - key: EXECUTION_TOKEN_KEY
+        generateValue: true
+
+  - type: web
+    name: agentsentinel-risk-engine
+    runtime: image
+    plan: free
+    region: ohio
+    image:
+      url: ghcr.io/olumafecode/agentsentinel/risk-engine:main
+      creds:
+        fromRegistryCreds:
+          name: ghcr-agentsentinel
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8002"
+      - key: RISK_ENGINE_KEY
+        generateValue: true
+
+  - type: web
+    name: agentsentinel-rag-service
+    runtime: image
+    plan: free
+    region: ohio
+    image:
+      url: ghcr.io/olumafecode/agentsentinel/rag-service:main
+      creds:
+        fromRegistryCreds:
+          name: ghcr-agentsentinel
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8003"
+      - key: RAG_SERVICE_KEY
+        generateValue: true
+      - key: RAG_DATABASE_URL
+        sync: false
+      # Optional: left empty, every explanation is the fixed fallback (ADR-019).
+      - key: GROQ_API_KEY
+        sync: false
+
+  - type: web
+    name: agentsentinel-approval-service
+    runtime: image
+    plan: free
+    region: ohio
+    image:
+      url: ghcr.io/olumafecode/agentsentinel/approval-service:main
+      creds:
+        fromRegistryCreds:
+          name: ghcr-agentsentinel
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8004"
+      - key: APPROVAL_SERVICE_KEY
+        generateValue: true
+      - key: STAFF_TOKEN_KEY
+        generateValue: true
+      - key: APPROVAL_DATABASE_URL
+        sync: false
+      - key: APPROVAL_LAPSE_MINUTES
+        value: "60"
+
+  - type: web
+    name: agentsentinel-gateway
+    runtime: image
+    plan: free
+    region: ohio
+    image:
+      url: ghcr.io/olumafecode/agentsentinel/sentinel-gateway:main
+      creds:
+        fromRegistryCreds:
+          name: ghcr-agentsentinel
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: EXECUTION_TOKEN_KEY
+        fromService:
+          type: web
+          name: agentsentinel-demo-bank
+          envVarKey: EXECUTION_TOKEN_KEY
+      - key: SESSION_TOKEN_KEY
+        sync: false
+      - key: AGENT_KEYS
+        sync: false
+      - key: BANK_URL
+        fromService:
+          type: web
+          name: agentsentinel-demo-bank
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: OPA_URL
+        fromService:
+          type: web
+          name: agentsentinel-opa
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: OPA_TOKEN
+        fromService:
+          type: web
+          name: agentsentinel-opa
+          envVarKey: OPA_TOKEN
+      - key: RISK_ENGINE_URL
+        fromService:
+          type: web
+          name: agentsentinel-risk-engine
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: RISK_ENGINE_KEY
+        fromService:
+          type: web
+          name: agentsentinel-risk-engine
+          envVarKey: RISK_ENGINE_KEY
+      - key: RAG_SERVICE_URL
+        fromService:
+          type: web
+          name: agentsentinel-rag-service
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: RAG_SERVICE_KEY
+        fromService:
+          type: web
+          name: agentsentinel-rag-service
+          envVarKey: RAG_SERVICE_KEY
+      - key: APPROVAL_SERVICE_URL
+        fromService:
+          type: web
+          name: agentsentinel-approval-service
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: APPROVAL_SERVICE_KEY
+        fromService:
+          type: web
+          name: agentsentinel-approval-service
+          envVarKey: APPROVAL_SERVICE_KEY
+      - key: AUDIT_DATABASE_URL
+        sync: false
+
+  # Served over HTTPS, so its cookies keep the Secure flag: DASHBOARD_SECURE_COOKIES
+  # is left at its default, true (ADR-022). The other services' addresses are for the
+  # service health panel, which wakes each one (US-22.3).
+  - type: web
+    name: agentsentinel-dashboard
+    runtime: image
+    plan: free
+    region: ohio
+    image:
+      url: ghcr.io/olumafecode/agentsentinel/dashboard:main
+      creds:
+        fromRegistryCreds:
+          name: ghcr-agentsentinel
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8005"
+      - key: DASHBOARD_SESSION_KEY
+        generateValue: true
+      - key: AUDIT_READER_DATABASE_URL
+        sync: false
+      - key: APPROVAL_SERVICE_URL
+        fromService:
+          type: web
+          name: agentsentinel-approval-service
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: GATEWAY_URL
+        fromService:
+          type: web
+          name: agentsentinel-gateway
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: OPA_URL
+        fromService:
+          type: web
+          name: agentsentinel-opa
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: RISK_ENGINE_URL
+        fromService:
+          type: web
+          name: agentsentinel-risk-engine
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: RAG_SERVICE_URL
+        fromService:
+          type: web
+          name: agentsentinel-rag-service
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: BANK_URL
+        fromService:
+          type: web
+          name: agentsentinel-demo-bank
+          envVarKey: RENDER_EXTERNAL_URL

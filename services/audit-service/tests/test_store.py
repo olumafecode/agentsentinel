@@ -11,16 +11,22 @@ from itertools import pairwise
 
 import psycopg
 import pytest
-from psycopg import errors
+from psycopg import errors, sql
 from psycopg.conninfo import make_conninfo
 
 from sentinel_audit.cli import main
 from sentinel_audit.events import GENESIS_HASH
-from sentinel_audit.migrate import READER_ROLE, migrate
+from sentinel_audit.migrate import (
+    GATEWAY_ROLE,
+    READER_ROLE,
+    migrate,
+    pending_migrations,
+)
 from sentinel_audit.store import AuditStore
 from sentinel_audit.verify import verify_chain
 from sentinel_contracts import AuditEventType, Decision
 
+GATEWAY_PASSWORD = "gateway-password-for-tests-only"
 READER_PASSWORD = "reader-password-for-tests-only"
 
 
@@ -81,6 +87,50 @@ class TestMigrations:
             )
 
         assert "events_by_agent_containment" in plan
+
+    def test_a_hosted_databases_own_administrator_can_migrate_again(
+        self, hosted_database
+    ):
+        """Render's default user can create roles but is not a superuser, and the
+        setup runs again on every deployment (ADR-027)."""
+        admin_url = hosted_database(roles=(GATEWAY_ROLE, READER_ROLE))
+        versions = [version for version, _ in pending_migrations()]
+
+        assert migrate(admin_url, GATEWAY_PASSWORD, READER_PASSWORD) == versions
+        assert migrate(admin_url, GATEWAY_PASSWORD, READER_PASSWORD) == []
+
+        with psycopg.connect(admin_url) as conn:
+            rights = conn.execute(
+                "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolcanlogin"
+                " FROM pg_roles WHERE rolname = ANY(%s) ORDER BY rolname",
+                ([GATEWAY_ROLE, READER_ROLE],),
+            ).fetchall()
+        assert rights == [
+            (READER_ROLE, False, False, False, True),
+            (GATEWAY_ROLE, False, False, False, True),
+        ]
+        for role, password in (
+            (GATEWAY_ROLE, GATEWAY_PASSWORD),
+            (READER_ROLE, READER_PASSWORD),
+        ):
+            url = make_conninfo(admin_url, user=role, password=password)
+            with psycopg.connect(url) as conn:
+                assert conn.execute("SELECT current_user").fetchone()[0] == role
+
+    def test_a_role_with_a_right_it_must_not_have_stops_the_migration(self, database):
+        migrate(database.admin_url, database.password)
+        granted = sql.SQL("ALTER ROLE {} CREATEDB").format(sql.Identifier(GATEWAY_ROLE))
+        removed = sql.SQL("ALTER ROLE {} NOCREATEDB").format(
+            sql.Identifier(GATEWAY_ROLE)
+        )
+        with database.admin() as conn:
+            conn.execute(granted)
+        try:
+            with pytest.raises(ValueError, match="sentinel_gateway has CREATEDB"):
+                migrate(database.admin_url, database.password)
+        finally:
+            with database.admin() as conn:
+                conn.execute(removed)
 
     def test_migrate_refuses_a_short_gateway_password(self, database):
         with pytest.raises(ValueError, match="at least 16"):

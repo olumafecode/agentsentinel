@@ -5,8 +5,10 @@ from datetime import timedelta
 
 import psycopg
 import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
-from approval_service.migrate import migrate, pending_migrations
+from approval_service.migrate import SERVICE_ROLE, migrate, pending_migrations
 from approval_service.postgres import PostgresStore
 from approval_service.staff import SEED_STAFF, seed
 from approval_service.store import RequestQuery
@@ -15,6 +17,7 @@ PASSWORDS = {
     person.staff_id: f"{person.staff_id.lower()}-password" for person in SEED_STAFF
 }
 MAKER = SEED_STAFF[0].staff_id
+SERVICE_PASSWORD = "approval-password-for-tests-only"
 
 
 @pytest.fixture
@@ -41,6 +44,41 @@ def test_migrating_twice_applies_each_migration_once(database):
 
     assert migrate(database.admin_url, "approval-password-for-tests-only") == versions
     assert migrate(database.admin_url, "approval-password-for-tests-only") == []
+
+
+def test_a_hosted_databases_own_administrator_can_migrate_again(hosted_database):
+    """Render's default user can create roles but is not a superuser, and the setup
+    runs again on every deployment (ADR-027)."""
+    admin_url = hosted_database(roles=(SERVICE_ROLE,))
+    versions = [version for version, _ in pending_migrations()]
+
+    assert migrate(admin_url, SERVICE_PASSWORD) == versions
+    assert migrate(admin_url, SERVICE_PASSWORD) == []
+
+    with psycopg.connect(admin_url) as conn:
+        rights = conn.execute(
+            "SELECT rolsuper, rolcreatedb, rolcreaterole, rolcanlogin"
+            " FROM pg_roles WHERE rolname = %s",
+            (SERVICE_ROLE,),
+        ).fetchone()
+    assert rights == (False, False, False, True)
+    url = make_conninfo(admin_url, user=SERVICE_ROLE, password=SERVICE_PASSWORD)
+    with psycopg.connect(url) as conn:
+        assert conn.execute("SELECT current_user").fetchone()[0] == SERVICE_ROLE
+
+
+def test_a_role_with_a_right_it_must_not_have_stops_the_migration(database):
+    migrate(database.admin_url, SERVICE_PASSWORD)
+    granted = sql.SQL("ALTER ROLE {} CREATEDB").format(sql.Identifier(SERVICE_ROLE))
+    removed = sql.SQL("ALTER ROLE {} NOCREATEDB").format(sql.Identifier(SERVICE_ROLE))
+    with database.admin() as conn:
+        conn.execute(granted)
+    try:
+        with pytest.raises(ValueError, match="approval_service has CREATEDB"):
+            migrate(database.admin_url, SERVICE_PASSWORD)
+    finally:
+        with database.admin() as conn:
+            conn.execute(removed)
 
 
 def test_the_service_password_must_be_long(database):

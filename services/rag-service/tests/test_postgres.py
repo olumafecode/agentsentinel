@@ -7,6 +7,8 @@ import dataclasses
 
 import psycopg
 import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
 
 from rag_service import __main__ as cli
 from rag_service.corpus import Corpus, checksum
@@ -14,11 +16,47 @@ from rag_service.index import IndexNotReady, MemoryIndex, PgVectorIndex, ingest
 from rag_service.migrate import SERVICE_ROLE, migrate, pending_migrations
 from rag_service.retrieval import query_for
 
+SERVICE_PASSWORD = "rag-password-for-tests-only"
+
 
 def test_migrating_twice_applies_each_migration_once(database):
     assert migrate(database.admin_url, database.password) == ["001_policy_sections"]
     assert migrate(database.admin_url, database.password) == []
     assert [version for version, _ in pending_migrations()] == ["001_policy_sections"]
+
+
+def test_a_hosted_databases_own_administrator_can_migrate_again(hosted_database):
+    """Render's default user can create roles and enable pgvector but is not a
+    superuser, and the setup runs again on every deployment (ADR-027)."""
+    admin_url = hosted_database(roles=(SERVICE_ROLE,), extensions=("vector",))
+
+    assert migrate(admin_url, SERVICE_PASSWORD) == ["001_policy_sections"]
+    assert migrate(admin_url, SERVICE_PASSWORD) == []
+
+    with psycopg.connect(admin_url) as conn:
+        rights = conn.execute(
+            "SELECT rolsuper, rolcreatedb, rolcreaterole, rolcanlogin"
+            " FROM pg_roles WHERE rolname = %s",
+            (SERVICE_ROLE,),
+        ).fetchone()
+    assert rights == (False, False, False, True)
+    url = make_conninfo(admin_url, user=SERVICE_ROLE, password=SERVICE_PASSWORD)
+    with psycopg.connect(url) as conn:
+        assert conn.execute("SELECT current_user").fetchone()[0] == SERVICE_ROLE
+
+
+def test_a_role_with_a_right_it_must_not_have_stops_the_migration(database):
+    migrate(database.admin_url, database.password)
+    granted = sql.SQL("ALTER ROLE {} CREATEDB").format(sql.Identifier(SERVICE_ROLE))
+    removed = sql.SQL("ALTER ROLE {} NOCREATEDB").format(sql.Identifier(SERVICE_ROLE))
+    with database.admin() as conn:
+        conn.execute(granted)
+    try:
+        with pytest.raises(ValueError, match="rag_service has CREATEDB"):
+            migrate(database.admin_url, database.password)
+    finally:
+        with database.admin() as conn:
+            conn.execute(removed)
 
 
 def test_a_short_password_is_refused(database):

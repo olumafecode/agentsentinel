@@ -7,6 +7,11 @@ the image does, with OPA_TOKEN set, for the tests of that check (US-11a, ADR-009
 Both need the ``opa`` command. Without it these tests are skipped on a developer's
 machine; in CI, where the CI variable is set, they fail instead, so the policy is
 never left untested by accident.
+
+``hosted_database`` makes a database owned by an administrator like a hosted
+database's own, such as Render's default user (ADR-027): it can create roles but is
+not a superuser, so the setup commands are tested the way the public demo runs them.
+It needs AUDIT_TEST_DATABASE_URL, as the other PostgreSQL tests do.
 """
 
 import json
@@ -15,7 +20,9 @@ import shutil
 import socket
 import subprocess
 import time
+import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx2
 import pytest
@@ -62,6 +69,78 @@ def opa_with_token():
     ]
     for url in _serve(arguments, port, env={"OPA_TOKEN": OPA_TEST_TOKEN}):
         yield url, OPA_TEST_TOKEN
+
+
+@pytest.fixture
+def hosted_database():
+    """Make a database whose owner can create roles but is not a superuser and
+    cannot create databases, as Render's default user (ADR-027), and return the
+    address that connects to it as that owner, as a URL. Each call makes a new database and owner; both are removed
+    after the test.
+
+    ``roles`` are the roles the setup creates. One an earlier test made belongs to
+    the server's superuser, so the owner is given the ADMIN OPTION on it, which an
+    owner that made the role itself has (PostgreSQL 16 and later). ``extensions``
+    are enabled first, as Render lets its default user enable pgvector."""
+    server = os.environ.get("AUDIT_TEST_DATABASE_URL")
+    if not server:
+        pytest.skip("set AUDIT_TEST_DATABASE_URL to run the PostgreSQL tests")
+    import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    made: list[tuple[str, str]] = []
+
+    def make(roles=(), extensions=()):
+        suffix = uuid.uuid4().hex[:12]
+        owner, name = f"hosted_owner_{suffix}", f"hosted_test_{suffix}"
+        password = f"hosted-owner-password-{suffix}"
+        with psycopg.connect(server, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL(
+                    "CREATE ROLE {} WITH LOGIN NOSUPERUSER CREATEROLE NOCREATEDB "
+                    "PASSWORD {}"
+                ).format(sql.Identifier(owner), sql.Literal(password))
+            )
+            made.append((owner, name))
+            conn.execute(
+                sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                    sql.Identifier(name), sql.Identifier(owner)
+                )
+            )
+            for role in roles:
+                if conn.execute(
+                    "SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)
+                ).fetchone():
+                    conn.execute(
+                        sql.SQL(
+                            "GRANT {} TO {} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE"
+                        ).format(sql.Identifier(role), sql.Identifier(owner))
+                    )
+        with psycopg.connect(
+            make_conninfo(server, dbname=name), autocommit=True
+        ) as conn:
+            for extension in extensions:
+                conn.execute(
+                    sql.SQL("CREATE EXTENSION IF NOT EXISTS {}").format(
+                        sql.Identifier(extension)
+                    )
+                )
+        address = urlsplit(server)
+        host = f"{address.hostname}:{address.port or 5432}"
+        return f"postgresql://{owner}:{password}@{host}/{name}"
+
+    yield make
+    with psycopg.connect(server, autocommit=True) as conn:
+        for owner, name in made:
+            conn.execute(
+                sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                    sql.Identifier(name)
+                )
+            )
+            conn.execute(
+                sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(owner))
+            )
 
 
 def _serve(arguments, port, env=None):
