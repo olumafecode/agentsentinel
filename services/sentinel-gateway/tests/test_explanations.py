@@ -187,10 +187,15 @@ class TestWhatIsSent:
         assert "cannot be sent to be explained" in caplog.text
 
 
-def client_answering(handler):
+RAG_KEY = "rag-service-key-for-the-gateway-tests-012"
+
+
+def client_answering(handler, service_key=RAG_KEY):
     return RagClient(
-        "http://rag-service:8003", client=httpx2.Client(transport=httpx2.MockTransport(handler))
-    )  # fmt: skip
+        "http://rag-service:8003",
+        service_key=service_key,
+        client=httpx2.Client(transport=httpx2.MockTransport(handler)),
+    )
 
 
 class TestTheClient:
@@ -208,6 +213,18 @@ class TestTheClient:
         assert explanation == explanation_for(request)
         assert sent[0].url == f"http://rag-service:8003{EXPLAIN_PATH}"
         assert ExplainRequest.model_validate_json(sent[0].content) == request
+        assert sent[0].headers["X-Service-Key"] == RAG_KEY
+
+    def test_without_a_key_it_sends_none(self):
+        sent = []
+
+        def answer(http_request):
+            sent.append(http_request)
+            return httpx2.Response(401, json={})
+
+        with pytest.raises(ExplanationUnavailable, match="HTTP 401"):
+            client_answering(answer, service_key=None).explain(to_explain())
+        assert "X-Service-Key" not in sent[0].headers
 
     @pytest.mark.parametrize(
         ("answer", "message"),

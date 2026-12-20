@@ -1,8 +1,10 @@
 """Settings read from environment variables.
 
-Every setting has a default that works on a developer's machine, except the
-provider key: without GROQ_API_KEY the service still answers, with the fixed
-fallback explanation, and reports the language model as not configured.
+Every setting has a default that works on a developer's machine, except two keys.
+Without GROQ_API_KEY the service still answers, with the fixed fallback explanation,
+and reports the language model as not configured. RAG_SERVICE_KEY, which the gateway
+sends with every call, is needed by the HTTP service and checked when it is built
+(US-11a, ADR-009); the setup command does not need it.
 """
 
 import math
@@ -18,6 +20,7 @@ from rag_service.retrieval import TOP_K
 PROVIDERS = ("groq", "mock")
 REASONING_EFFORTS = ("", "low", "medium", "high")
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "agentsentinel" / "fastembed"
+MIN_KEY_LENGTH = 32
 
 
 class ConfigError(RuntimeError):
@@ -46,6 +49,8 @@ class Settings:
     llm_max_tokens: int = 1024
     llm_reasoning_effort: str = "low"
     top_k: int = TOP_K
+    service_key: str = field(default="", repr=False)
+    """Shared with the gateway, which sends it in X-Service-Key."""
 
     def __post_init__(self) -> None:
         if not self.policy_dir.is_dir():
@@ -75,6 +80,13 @@ class Settings:
         if not 1 <= self.top_k <= 20:
             raise ConfigError("RAG_TOP_K must be between 1 and 20")
 
+    def require_service_key(self) -> str:
+        if len(self.service_key) < MIN_KEY_LENGTH:
+            raise ConfigError(
+                f"RAG_SERVICE_KEY must be at least {MIN_KEY_LENGTH} characters long"
+            )
+        return self.service_key
+
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if environ is None else environ
@@ -92,6 +104,7 @@ class Settings:
             "llm_max_tokens": _number(env, "RAG_LLM_MAX_TOKENS", int),
             "llm_reasoning_effort": env.get("RAG_LLM_REASONING_EFFORT"),
             "top_k": _number(env, "RAG_TOP_K", int),
+            "service_key": env.get("RAG_SERVICE_KEY"),
         }
         return cls(
             **{name: value for name, value in given.items() if value is not None}

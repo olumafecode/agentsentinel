@@ -77,6 +77,11 @@ spec:
                   key: RAG_DB_PASSWORD
             - name: RAG_DATABASE_URL
               value: postgresql://rag_service:$(RAG_DB_PASSWORD)@postgres:5432/agentsentinel
+            - name: RAG_SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RAG_SERVICE_KEY
             - name: GROQ_API_KEY
               valueFrom:
                 secretKeyRef:

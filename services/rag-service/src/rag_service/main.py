@@ -6,21 +6,27 @@ policy sections retrieved for it, or the fixed fallback. It answers every valid
 request with an explanation, even when the language model or the policy search is
 down, so the caller never has to handle a missing one (ADR-004, ADR-019). A body
 that is not a decision to explain is refused with 400, 413 or 422, in the same form
-as the risk engine's errors. Like the risk engine, it has no authentication and is
-reachable only inside the stack's network.
+as the risk engine's errors.
+
+POST /v1/explain needs RAG_SERVICE_KEY in X-Service-Key, which only the gateway holds:
+on Render every service has a public address, and this one holds the language model
+provider's key (US-11a, ADR-009). The health checks need no key.
 
 Run with:  uvicorn rag_service.main:create_app --factory --port 8003
 """
 
+import hashlib
+import hmac
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import Any, NoReturn
+from typing import Annotated, Any, NoReturn
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
@@ -38,8 +44,16 @@ MAX_BODY_BYTES = 64 * 1024
 """Several times the largest ExplainRequest: a summary and ten findings of 300
 characters each."""
 MAX_ERRORS_SHOWN = 3
+SERVICE_KEY_HEADER = "X-Service-Key"
 
 log = logging.getLogger("rag_service")
+
+_service_key = APIKeyHeader(
+    name=SERVICE_KEY_HEADER,
+    auto_error=False,
+    scheme_name="ServiceKey",
+    description="RAG_SERVICE_KEY, held only by the gateway",
+)
 
 
 class RequestError(Exception):
@@ -60,10 +74,12 @@ def create_app(
     chat: ChatModel | None = None,
     clock: Callable[[], float] = time.time,
 ) -> FastAPI:
-    """Build the explanation service. Reads and checks the policy documents first,
-    so a document out of format stops the service from starting at all. Without
-    ``chat``, the language model comes from the settings."""
+    """Build the explanation service. Checks the service key and reads and checks
+    the policy documents first, so a missing or short RAG_SERVICE_KEY or a document
+    out of format stops the service from starting at all. Without ``chat``, the
+    language model comes from the settings."""
     settings = settings or Settings.from_env()
+    key_digest = _digest(settings.require_service_key())
     policies = corpus.load(settings.policy_dir)
     key = corpus.answer_key(settings.policy_dir)
     embedder = embedder or get_embedder(
@@ -85,6 +101,19 @@ def create_app(
         clock=clock,
     )
     index_kind = "pgvector" if isinstance(index, PgVectorIndex) else "memory"
+
+    def gateway(key: Annotated[str | None, Depends(_service_key)]) -> None:
+        if not key:
+            raise RequestError(
+                401,
+                "missing_service_key",
+                f"send the service key in {SERVICE_KEY_HEADER}",
+            )
+        if not hmac.compare_digest(_digest(key), key_digest):
+            log.warning("refused a call with a wrong service key")
+            raise RequestError(
+                401, "invalid_service_key", "the service key is not valid"
+            )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -134,8 +163,10 @@ def create_app(
         tags=["explain"],
         response_model=Explanation,
         openapi_extra=_request_body(app),
+        dependencies=[Depends(gateway)],
         responses={
             400: {"description": "The body is not JSON"},
+            401: {"description": "The service key is missing or wrong"},
             413: {"description": "The body is larger than 64 KB"},
             422: {"description": "The body is not a decision to explain"},
         },
@@ -147,6 +178,10 @@ def create_app(
         return JSONResponse(explanation.model_dump(mode="json"))
 
     return app
+
+
+def _digest(secret: str) -> bytes:
+    return hashlib.sha256(secret.encode("utf-8")).digest()
 
 
 def chat_model(settings: Settings) -> ChatModel | None:

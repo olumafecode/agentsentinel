@@ -30,7 +30,7 @@ Scores one action and the actions before it with the trained machine learning mo
 | `GET /readyz` | Readiness: the model is loaded, with its version |
 | `GET /docs` | Interactive API documentation |
 
-The engine has no authentication and keeps no state. In Docker Compose it publishes no port, so only services in the stack can reach it (ADR-017).
+The engine keeps no state. `POST /v1/score` and `GET /v1/model` need `RISK_ENGINE_KEY` in the `X-Service-Key` header, and only the gateway has it: on Render every service has a public address (US-11a, ADR-009). Without the key, or with a wrong one, the answer is HTTP 401 with `missing_service_key` or `invalid_service_key`. The health checks and `/docs` need no key. In Docker Compose the engine also publishes no port, so only services in the stack can reach it (ADR-017).
 
 ## Scoring an action
 
@@ -108,11 +108,13 @@ From the repository root, after `py -m pip install -r requirements-dev.txt`:
 
 ```
 py -m pip install --no-deps -e libs/sentinel-contracts -e services/risk-engine
+$env:RISK_ENGINE_KEY = "<a key of at least 32 characters>"
 py -m uvicorn risk_engine.main:create_app --factory --port 8002
 ```
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `RISK_ENGINE_KEY` | none: the service does not start without it | The key the gateway sends in `X-Service-Key`, at least 32 characters. Docker Compose and Kubernetes take it from `.env` |
 | `RISK_MODEL_DIR` | the packaged `model/` folder | Folder with `model-card.json` and the artifact it names |
 
 In Docker: `docker compose up --build --wait` builds and starts it with the rest of the stack. `docker compose exec risk-engine python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8002/readyz').read())"` checks it from inside.

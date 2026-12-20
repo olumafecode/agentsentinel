@@ -44,6 +44,7 @@ from sentinel_gateway.checks import (
 from sentinel_gateway.registry import ToolCategory
 
 SCORE_PATH = "/v1/score"
+SERVICE_KEY_HEADER = "X-Service-Key"
 DEFAULT_TIMEOUT_SECONDS = 1.0
 
 HIGH_SUMMARY = (
@@ -81,16 +82,22 @@ class RiskEngine(Protocol):
 
 
 class RiskClient:
-    """Calls the risk engine over HTTP. Pass ``client`` to use a test client."""
+    """Calls the risk engine over HTTP. Pass ``client`` to use a test client.
+
+    ``service_key`` is RISK_ENGINE_KEY, sent in X-Service-Key with every score
+    request (US-11a, ADR-009); without it the risk engine refuses them.
+    """
 
     def __init__(
         self,
         base_url: str,
         *,
+        service_key: str | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         client: httpx2.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._headers = {SERVICE_KEY_HEADER: service_key} if service_key else {}
         self._owns_client = client is None
         self._client = client or httpx2.Client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
@@ -99,7 +106,9 @@ class RiskClient:
     def score(self, request: ScoreRequest) -> RiskAssessment:
         try:
             response = self._client.post(
-                f"{self._base_url}{SCORE_PATH}", json=request.model_dump(mode="json")
+                f"{self._base_url}{SCORE_PATH}",
+                json=request.model_dump(mode="json"),
+                headers=self._headers,
             )
         except httpx2.TimeoutException as exc:
             raise RiskUnavailable("the risk engine did not answer in time") from exc

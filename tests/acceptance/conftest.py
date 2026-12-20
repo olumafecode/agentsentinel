@@ -51,6 +51,7 @@ from demo_bank_api.config import Settings as BankSettings
 from demo_bank_api.main import create_app as create_bank
 from rag_service.config import Settings as RagSettings
 from rag_service.main import create_app as create_rag_service
+from risk_engine.config import Settings as RiskSettings
 from risk_engine.main import create_app as create_risk_engine
 from sentinel_audit.migrate import GATEWAY_ROLE, READER_ROLE, migrate
 from sentinel_contracts import SESSION_HEADER, issue_session_token, load_key
@@ -62,6 +63,10 @@ CUSTOMER_A = "CUS-000123"
 CUSTOMER_B = "CUS-000456"
 RISK_ENGINE_URL = "http://risk-engine:8002"
 RAG_SERVICE_URL = "http://rag-service:8003"
+RISK_ENGINE_KEY = "risk-engine-key-for-the-acceptance-tests-01"
+RAG_SERVICE_KEY = "rag-service-key-for-the-acceptance-tests-012"
+"""The keys only the gateway holds (US-11a, ADR-009). The stack's gateway sends them,
+and the in-process risk engine and explanation service check them."""
 APPROVAL_SERVICE_URL = "http://approval-service:8004"
 MAKER, CHECKER, ANALYST, ADMIN, AUDITOR = (person.staff_id for person in SEED_STAFF)
 STAFF_PASSWORDS = {
@@ -335,15 +340,24 @@ class Stack:
 
 @pytest.fixture(scope="session")
 def risk_engine():
-    """The risk engine with the packaged model, reached in process."""
-    return TestClient(create_risk_engine())
+    """The risk engine with the packaged model, reached in process. It answers only
+    the gateway, which sends RISK_ENGINE_KEY."""
+    return TestClient(create_risk_engine(RiskSettings(service_key=RISK_ENGINE_KEY)))
 
 
 @pytest.fixture(scope="session")
-def rag_service():
+def rag_settings():
+    """The explanation service's settings: the mock language model, and the key the
+    stack's gateway sends."""
+    return RagSettings(
+        embedding_model="hash", llm_provider="mock", service_key=RAG_SERVICE_KEY
+    )
+
+
+@pytest.fixture(scope="session")
+def rag_service(rag_settings):
     """The explanation service with the mock language model, reached in process."""
-    settings = RagSettings(embedding_model="hash", llm_provider="mock")
-    return TestClient(create_rag_service(settings))
+    return TestClient(create_rag_service(rag_settings))
 
 
 @pytest.fixture
@@ -352,11 +366,16 @@ def make_stack(request, risk_engine, rag_service):
     ``opa_url`` to point the gateway at another OPA, such as one that is down,
     ``risk_url`` to point it at another risk engine in the same way, and
     ``rag_url`` or ``rag_client`` to change the explanation service.
+
+    By default the gateway asks OPA run as its image runs it, with the token check on,
+    and sends OPA_TOKEN, RISK_ENGINE_KEY and RAG_SERVICE_KEY, as it does in every
+    deployment (US-11a, ADR-009).
     """
 
     def build(audit=None, opa_url=None, risk_url=None, rag_url=None, rag_client=None):
+        opa_token = None
         if opa_url is None:
-            opa_url = request.getfixturevalue("opa_url")
+            opa_url, opa_token = request.getfixturevalue("opa_with_token")
         execution_key = secrets.token_urlsafe(48)
         session_key = secrets.token_urlsafe(48)
         agent_key = secrets.token_urlsafe(48)
@@ -389,10 +408,13 @@ def make_stack(request, risk_engine, rag_service):
                 "AGENT_KEYS": f"AGT-001:{agent_key}",
                 "BANK_URL": "http://demo-bank:8001",
                 "OPA_URL": opa_url,
+                "OPA_TOKEN": opa_token or "",
                 "OPA_TIMEOUT_SECONDS": "1",
                 "RISK_ENGINE_URL": risk_url or RISK_ENGINE_URL,
+                "RISK_ENGINE_KEY": RISK_ENGINE_KEY,
                 "RISK_TIMEOUT_SECONDS": "1",
                 "RAG_SERVICE_URL": rag_url or RAG_SERVICE_URL,
+                "RAG_SERVICE_KEY": RAG_SERVICE_KEY,
                 "RAG_TIMEOUT_SECONDS": "1",
                 "APPROVAL_SERVICE_URL": APPROVAL_SERVICE_URL,
                 "APPROVAL_SERVICE_KEY": service_key,

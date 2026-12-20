@@ -251,10 +251,13 @@ Nothing else changes: the orchestrator places the check by stage, applies the pr
 | `BANK_URL` | No | Default `http://localhost:8001` |
 | `BANK_TIMEOUT_SECONDS` | No | Default 5 |
 | `OPA_URL` | No | Default `http://localhost:8181`. OPA must serve `policies/opa` as a bundle |
+| `OPA_TOKEN` | No | Sent to OPA as a bearer token, at least 32 characters. OPA's image answers nothing but its health check without it, so every action that reaches the policy check is blocked with `DEPENDENCY_UNAVAILABLE` (ADR-009) |
 | `OPA_TIMEOUT_SECONDS` | No | Default 2, at most 10. A slower answer blocks the action |
 | `RISK_ENGINE_URL` | No | Default `http://localhost:8002` |
+| `RISK_ENGINE_KEY` | No | Sent to the risk engine in `X-Service-Key`, at least 32 characters. Without it the engine refuses every score request, so it counts as unavailable (ADR-009) |
 | `RISK_TIMEOUT_SECONDS` | No | Default 1, at most 10. A slower answer counts as the engine being unavailable |
 | `RAG_SERVICE_URL` | No | Default `http://localhost:8003`. The explanation service |
+| `RAG_SERVICE_KEY` | No | Sent to the explanation service in `X-Service-Key`, at least 32 characters. Without it the service refuses every request to explain, so decisions are left unexplained (ADR-009) |
 | `RAG_TIMEOUT_SECONDS` | No | Default 20, at most 60. A slower answer leaves the decision unexplained. Longer than the service's own slowest answer, which falls back to its fixed text after 8 seconds for the language model and 5 for its database |
 | `APPROVAL_SERVICE_URL` | No | Default `http://localhost:8004`. The approval service, which holds actions and says who a staff token belongs to |
 | `APPROVAL_SERVICE_KEY` | No | Shared with the approval service, at least 32 characters. Without it no action can be held: HUMAN_REVIEW becomes BLOCK with `DEPENDENCY_UNAVAILABLE` |
@@ -311,7 +314,7 @@ From the repository root:
 
 ```
 docker build -f services/sentinel-gateway/Dockerfile -t agentsentinel/sentinel-gateway .
-docker run --rm -p 8000:8000 -e EXECUTION_TOKEN_KEY=<key> -e SESSION_TOKEN_KEY=<key> -e AGENT_KEYS=AGT-001:<key> -e BANK_URL=http://host.docker.internal:8001 -e OPA_URL=http://host.docker.internal:8181 -e RISK_ENGINE_URL=http://host.docker.internal:8002 -e RAG_SERVICE_URL=http://host.docker.internal:8003 agentsentinel/sentinel-gateway
+docker run --rm -p 8000:8000 -e EXECUTION_TOKEN_KEY=<key> -e SESSION_TOKEN_KEY=<key> -e AGENT_KEYS=AGT-001:<key> -e BANK_URL=http://host.docker.internal:8001 -e OPA_URL=http://host.docker.internal:8181 -e OPA_TOKEN=<key> -e RISK_ENGINE_URL=http://host.docker.internal:8002 -e RISK_ENGINE_KEY=<key> -e RAG_SERVICE_URL=http://host.docker.internal:8003 -e RAG_SERVICE_KEY=<key> agentsentinel/sentinel-gateway
 ```
 
 The image runs as a non-root user (UID 10001) and reports its health from `/healthz`. In Docker Compose the health check uses `/readyz`, so the stack counts as up only when the gateway can audit and reach OPA.

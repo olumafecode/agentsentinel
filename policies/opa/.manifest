@@ -1,4 +1,4 @@
 {
-  "revision": "1.2.0",
-  "roots": ["agentsentinel"]
+  "revision": "1.3.0",
+  "roots": ["agentsentinel", "system"]
 }

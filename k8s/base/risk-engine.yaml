@@ -1,5 +1,6 @@
-# Scores actions for the gateway (US-04, ADR-017). It keeps no state, so it runs two
-# copies: when one pod is deleted, the other answers while it is replaced (AT-14).
+# Scores actions for the gateway (US-04, ADR-017), with RISK_ENGINE_KEY from the gateway
+# (ADR-009). It keeps no state, so it runs two copies: when one pod is deleted, the
+# other answers while it is replaced (AT-14).
 apiVersion: v1
 kind: Service
 metadata:
@@ -69,6 +70,12 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
+          env:
+            - name: RISK_ENGINE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RISK_ENGINE_KEY
           resources:
             requests:
               cpu: 50m
