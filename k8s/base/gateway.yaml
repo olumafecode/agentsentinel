@@ -101,16 +101,31 @@ spec:
                 configMapKeyRef:
                   name: agentsentinel-settings
                   key: OPA_URL
+            - name: OPA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: OPA_TOKEN
             - name: RISK_ENGINE_URL
               valueFrom:
                 configMapKeyRef:
                   name: agentsentinel-settings
                   key: RISK_ENGINE_URL
+            - name: RISK_ENGINE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RISK_ENGINE_KEY
             - name: RAG_SERVICE_URL
               valueFrom:
                 configMapKeyRef:
                   name: agentsentinel-settings
                   key: RAG_SERVICE_URL
+            - name: RAG_SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RAG_SERVICE_KEY
             - name: APPROVAL_SERVICE_URL
               valueFrom:
                 configMapKeyRef:

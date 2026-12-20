@@ -35,7 +35,7 @@ Explains a decision after the gateway has made and enforced it. The service retr
 | `GET /readyz` | Readiness: the stored policy sections are the packaged ones, embedded with the configured model. Also reports the language model, which readiness does not depend on |
 | `GET /docs` | Interactive API documentation |
 
-The service has no authentication. In Docker Compose it publishes no port, so only services in the stack can reach it, and only the gateway calls it (ADR-019).
+`POST /v1/explain` needs `RAG_SERVICE_KEY` in the `X-Service-Key` header, and only the gateway has it: on Render every service has a public address, and this one holds the language model provider's key (US-11a, ADR-009). Without the key, or with a wrong one, the answer is HTTP 401 with `missing_service_key` or `invalid_service_key`. The health checks and `/docs` need no key. In Docker Compose the service also publishes no port, so only services in the stack can reach it, and only the gateway calls it (ADR-019).
 
 ## Explaining a decision
 
@@ -111,6 +111,7 @@ From the repository root, after `py -m pip install -r requirements-dev.txt`:
 ```
 py -m pip install --no-deps -e libs/sentinel-contracts -e services/rag-service
 py -m rag_service download-model
+$env:RAG_SERVICE_KEY = "<a key of at least 32 characters>"
 py -m uvicorn rag_service.main:create_app --factory --port 8003
 ```
 
@@ -118,6 +119,7 @@ py -m uvicorn rag_service.main:create_app --factory --port 8003
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `RAG_SERVICE_KEY` | none: the HTTP service does not start without it | The key the gateway sends in `X-Service-Key`, at least 32 characters. The setup command does not need it. Docker Compose and Kubernetes take it from `.env` |
 | `RAG_POLICY_DIR` | the repository's `data/policy-documents` | Folder with the policy documents and their README |
 | `RAG_DATABASE_URL` | empty: search in memory | PostgreSQL with the `rag` schema, connecting as `rag_service` |
 | `RAG_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Embedding model, or `hash` for the stand-in |

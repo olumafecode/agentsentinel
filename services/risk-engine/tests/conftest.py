@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from risk_engine.config import Settings
 from risk_engine.features import FeatureSettings
 from risk_engine.main import create_app
 from risk_engine.model import RiskModel
@@ -70,6 +71,22 @@ def model():
     return RiskModel.load()
 
 
+SERVICE_KEY = "risk-engine-key-for-tests-0123456789"
+"""RISK_ENGINE_KEY in these tests; the client fixture sends it with every request."""
+
+
 @pytest.fixture
-def client(model):
-    return TestClient(create_app(model=model, clock=ASSESSED_AT.timestamp))
+def service_key():
+    return SERVICE_KEY
+
+
+@pytest.fixture
+def app(model):
+    return create_app(
+        Settings(service_key=SERVICE_KEY), model=model, clock=ASSESSED_AT.timestamp
+    )
+
+
+@pytest.fixture
+def client(app):
+    return TestClient(app, headers={"X-Service-Key": SERVICE_KEY})

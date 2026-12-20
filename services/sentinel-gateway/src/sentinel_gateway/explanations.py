@@ -44,6 +44,7 @@ from sentinel_gateway.audit import AuditSink
 from sentinel_gateway.checks import CheckRecord
 
 EXPLAIN_PATH = "/v1/explain"
+SERVICE_KEY_HEADER = "X-Service-Key"
 DEFAULT_TIMEOUT_SECONDS = 20.0
 """Longer than the explanation service's slowest answer: it waits up to 8 seconds
 for its language model and 5 for its database before it falls back."""
@@ -76,16 +77,22 @@ class ExplanationService(Protocol):
 
 
 class RagClient:
-    """Calls the explanation service over HTTP. Pass ``client`` to use a test client."""
+    """Calls the explanation service over HTTP. Pass ``client`` to use a test client.
+
+    ``service_key`` is RAG_SERVICE_KEY, sent in X-Service-Key with every request to
+    explain (US-11a, ADR-009); without it the explanation service refuses them.
+    """
 
     def __init__(
         self,
         base_url: str,
         *,
+        service_key: str | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         client: httpx2.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._headers = {SERVICE_KEY_HEADER: service_key} if service_key else {}
         self._owns_client = client is None
         self._client = client or httpx2.Client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
@@ -94,7 +101,9 @@ class RagClient:
     def explain(self, request: ExplainRequest) -> Explanation:
         try:
             response = self._client.post(
-                f"{self._base_url}{EXPLAIN_PATH}", json=request.model_dump(mode="json")
+                f"{self._base_url}{EXPLAIN_PATH}",
+                json=request.model_dump(mode="json"),
+                headers=self._headers,
             )
         except httpx2.TimeoutException as exc:
             raise ExplanationUnavailable(

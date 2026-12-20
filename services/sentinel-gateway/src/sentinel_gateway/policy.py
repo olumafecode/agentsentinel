@@ -115,16 +115,21 @@ class OpaClient:
     OPA must serve ``policies/opa`` as a bundle (``opa run --server --bundle``), so
     that it reports the bundle's revision, which becomes the decision's
     policy_version. Pass ``client`` to use a test client.
+
+    ``token`` is OPA_TOKEN, sent as a bearer token with every decision request; OPA's
+    image refuses them without it (US-11a, ADR-009). The health check needs none.
     """
 
     def __init__(
         self,
         base_url: str,
         *,
+        token: str | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         client: httpx2.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._headers = {"Authorization": f"Bearer {token}"} if token else {}
         self._owns_client = client is None
         self._client = client or httpx2.Client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
@@ -136,6 +141,7 @@ class OpaClient:
                 f"{self._base_url}{DECISION_PATH}",
                 params={"provenance": "true"},
                 json={"input": dict(document)},
+                headers=self._headers,
             )
         except httpx2.TimeoutException as exc:
             raise PolicyUnavailable("OPA did not answer in time") from exc

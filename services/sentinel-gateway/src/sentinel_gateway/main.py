@@ -152,12 +152,15 @@ def create_app(
     owns_policy = policy is None
     if policy is None:
         policy = OpaClient(
-            settings.opa_url, timeout_seconds=settings.opa_timeout_seconds
+            settings.opa_url,
+            token=settings.opa_token,
+            timeout_seconds=settings.opa_timeout_seconds,
         )
     owns_risk = risk is None
     if risk is None:
         risk = RiskClient(
             settings.risk_engine_url,
+            service_key=settings.risk_engine_key,
             timeout_seconds=settings.risk_timeout_seconds,
             client=risk_client,
         )
@@ -181,6 +184,7 @@ def create_app(
     if explainer is None:
         explainer = RagClient(
             settings.rag_service_url,
+            service_key=settings.rag_service_key,
             timeout_seconds=settings.rag_timeout_seconds,
             client=explainer_client,
         )

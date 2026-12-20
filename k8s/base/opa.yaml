@@ -1,5 +1,6 @@
 # OPA with the bank's policy bundle (US-02a, ADR-015). The policies are copied into
-# the image, so every answer carries the bundle's revision.
+# the image, so every answer carries the bundle's revision. Every request but the
+# health check needs OPA_TOKEN, which only the gateway has (ADR-009).
 apiVersion: v1
 kind: Service
 metadata:
@@ -69,6 +70,12 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
+          env:
+            - name: OPA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: OPA_TOKEN
           resources:
             requests:
               cpu: 50m

@@ -42,9 +42,10 @@ def labelling_setting(name):
     return match.group(1).strip()
 
 
-def test_the_bundle_has_a_semantic_version_and_one_root():
+def test_the_bundle_has_a_semantic_version_and_two_roots():
+    """The bank policy, and OPA's own access rule, system.authz (US-11a, ADR-009)."""
     assert re.fullmatch(r"\d+\.\d+\.\d+", MANIFEST["revision"])
-    assert MANIFEST["roots"] == ["agentsentinel"]
+    assert MANIFEST["roots"] == ["agentsentinel", "system"]
 
 
 def test_every_task_has_a_tool_list_and_every_listed_tool_exists():

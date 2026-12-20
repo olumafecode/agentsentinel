@@ -45,6 +45,7 @@ def test_every_setting_is_read(tmp_path):
             "RAG_LLM_MAX_TOKENS": "512",
             "RAG_LLM_REASONING_EFFORT": "",
             "RAG_TOP_K": "8",
+            "RAG_SERVICE_KEY": "rag-service-key-for-tests-0123456789",
         }
     )
 
@@ -55,15 +56,21 @@ def test_every_setting_is_read(tmp_path):
     assert settings.llm_timeout_seconds == 2.5
     assert (settings.llm_max_tokens, settings.llm_reasoning_effort) == (512, "")
     assert settings.top_k == 8
+    assert settings.service_key == "rag-service-key-for-tests-0123456789"
 
 
 def test_secrets_stay_out_of_the_settings_text():
     settings = Settings.from_env(
-        {"GROQ_API_KEY": "gsk_secret", "RAG_DATABASE_URL": "postgresql://u:pw@db/x"}
+        {
+            "GROQ_API_KEY": "gsk_secret",
+            "RAG_DATABASE_URL": "postgresql://u:pw@db/x",
+            "RAG_SERVICE_KEY": "rag-service-key-for-tests-0123456789",
+        }
     )
 
     assert "gsk_secret" not in repr(settings)
     assert "pw@db" not in repr(settings)
+    assert "rag-service-key" not in repr(settings)
 
 
 @pytest.mark.parametrize(

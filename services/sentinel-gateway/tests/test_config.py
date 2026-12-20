@@ -18,6 +18,9 @@ SESSION = "session-key-from-the-environment-0123456789ab"
 VERA = "vera-key-from-the-environment-0123456789abcd"
 ATLAS = "atlas-key-from-the-environment-0123456789abc"
 APPROVALS = "approval-key-from-the-environment-0123456789"
+OPA_TOKEN = "opa-token-from-the-environment-0123456789ab"
+RISK_KEY = "risk-engine-key-from-the-environment-012345"
+RAG_KEY = "rag-service-key-from-the-environment-012345"
 
 ENV = {
     "EXECUTION_TOKEN_KEY": EXECUTION,
@@ -35,10 +38,13 @@ def test_settings_are_read_from_the_environment():
             "BANK_TIMEOUT_SECONDS": "2.5",
             "AUDIT_DATABASE_URL": "postgresql://sentinel_gateway:pw@postgres:5432/db",
             "OPA_URL": "http://opa:8181",
+            "OPA_TOKEN": OPA_TOKEN,
             "OPA_TIMEOUT_SECONDS": "0.5",
             "RISK_ENGINE_URL": "http://risk-engine:8002",
+            "RISK_ENGINE_KEY": RISK_KEY,
             "RISK_TIMEOUT_SECONDS": "0.25",
             "RAG_SERVICE_URL": "http://rag-service:8003",
+            "RAG_SERVICE_KEY": RAG_KEY,
             "RAG_TIMEOUT_SECONDS": "12",
             "APPROVAL_SERVICE_URL": "http://approval-service:8004",
             "APPROVAL_SERVICE_KEY": APPROVALS,
@@ -54,10 +60,13 @@ def test_settings_are_read_from_the_environment():
     assert settings.bank_timeout_seconds == 2.5
     assert settings.audit_database_url.endswith("@postgres:5432/db")
     assert settings.opa_url == "http://opa:8181"
+    assert settings.opa_token == OPA_TOKEN
     assert settings.opa_timeout_seconds == 0.5
     assert settings.risk_engine_url == "http://risk-engine:8002"
+    assert settings.risk_engine_key == RISK_KEY
     assert settings.risk_timeout_seconds == 0.25
     assert settings.rag_service_url == "http://rag-service:8003"
+    assert settings.rag_service_key == RAG_KEY
     assert settings.rag_timeout_seconds == 12.0
     assert settings.approval_service_url == "http://approval-service:8004"
     assert settings.approval_service_key == APPROVALS
@@ -81,6 +90,9 @@ def test_every_service_the_gateway_calls_has_a_local_default():
     assert settings.rag_timeout_seconds == 20.0
     assert settings.approval_service_url == DEFAULT_APPROVAL_SERVICE_URL
     assert settings.approval_service_key is None
+    assert settings.opa_token is None
+    assert settings.risk_engine_key is None
+    assert settings.rag_service_key is None
     assert settings.approval_timeout_seconds == 3.0
     assert settings.settlement_interval_seconds == 2.0
 
@@ -92,6 +104,9 @@ def test_keys_never_appear_in_the_settings_repr():
                 **ENV,
                 "AUDIT_DATABASE_URL": "postgresql://u:dbsecret@h/d",
                 "APPROVAL_SERVICE_KEY": APPROVALS,
+                "OPA_TOKEN": OPA_TOKEN,
+                "RISK_ENGINE_KEY": RISK_KEY,
+                "RAG_SERVICE_KEY": RAG_KEY,
             }
         )
     )
@@ -101,6 +116,9 @@ def test_keys_never_appear_in_the_settings_repr():
     assert VERA not in text
     assert "dbsecret" not in text
     assert APPROVALS not in text
+    assert OPA_TOKEN not in text
+    assert RISK_KEY not in text
+    assert RAG_KEY not in text
     assert "AGT-001" in text
 
 
@@ -136,6 +154,9 @@ def test_keys_never_appear_in_the_settings_repr():
         ({"AUDIT_DATABASE_URL": "mysql://db"}, "must start with postgresql://"),
         ({"APPROVAL_SERVICE_URL": "approvals:8004"}, "APPROVAL_SERVICE_URL must start"),
         ({"APPROVAL_SERVICE_KEY": "short"}, "at least 32 characters"),
+        ({"OPA_TOKEN": "short"}, "OPA_TOKEN must be at least 32 characters"),
+        ({"RISK_ENGINE_KEY": "short"}, "RISK_ENGINE_KEY must be at least 32"),
+        ({"RAG_SERVICE_KEY": "short"}, "RAG_SERVICE_KEY must be at least 32"),
         ({"APPROVAL_TIMEOUT_SECONDS": "0"}, "between 0 and 10"),
         ({"APPROVAL_TIMEOUT_SECONDS": "never"}, "must be a number"),
         ({"SETTLEMENT_INTERVAL_SECONDS": "0.1"}, "between 0.5 and 60"),

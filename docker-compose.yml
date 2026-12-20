@@ -70,6 +70,9 @@ services:
       context: .
       dockerfile: policies/opa/Dockerfile
     image: agentsentinel/opa:local
+    # OPA answers only its health check without this bearer token (ADR-009).
+    environment:
+      OPA_TOKEN: ${OPA_TOKEN:?Set OPA_TOKEN in .env}
     volumes:
       - ./policies/opa:/policies:ro
     ports:
@@ -100,15 +103,18 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  # Scores actions for the gateway (US-04). It has no authentication and publishes no
-  # port, so only services on this network can reach it (ADR-017). The gateway calls
-  # it for every action that passes its context checks (US-04.4, ADR-018).
+  # Scores actions for the gateway (US-04). It publishes no port, so only services on
+  # this network can reach it (ADR-017), and it answers a score request only with
+  # RISK_ENGINE_KEY, which only the gateway has (ADR-009). The gateway calls it for
+  # every action that passes its context checks (US-04.4, ADR-018).
   risk-engine:
     <<: *hardened
     build:
       context: .
       dockerfile: services/risk-engine/Dockerfile
     image: agentsentinel/risk-engine:local
+    environment:
+      RISK_ENGINE_KEY: ${RISK_ENGINE_KEY:?Set RISK_ENGINE_KEY in .env}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/readyz', timeout=2)"]
       interval: 5s
@@ -136,13 +142,15 @@ services:
     restart: "no"
 
   # Explains decisions after they are made, citing the bank's policy sections (US-06a,
-  # ADR-019). Like the risk engine it publishes no port. Without GROQ_API_KEY in .env
-  # every explanation is the fixed fallback.
+  # ADR-019). Like the risk engine it publishes no port and needs a key from the
+  # gateway, RAG_SERVICE_KEY. Without GROQ_API_KEY in .env every explanation is the
+  # fixed fallback.
   rag-service:
     <<: *hardened
     image: agentsentinel/rag-service:local
     environment:
       RAG_DATABASE_URL: *rag-url
+      RAG_SERVICE_KEY: ${RAG_SERVICE_KEY:?Set RAG_SERVICE_KEY in .env}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
     depends_on:
       rag-setup:
@@ -216,8 +224,11 @@ services:
       AGENT_KEYS: AGT-001:${VERA_AGENT_KEY:?Set VERA_AGENT_KEY in .env}
       BANK_URL: http://demo-bank:8001
       OPA_URL: http://opa:8181
+      OPA_TOKEN: ${OPA_TOKEN}
       RISK_ENGINE_URL: http://risk-engine:8002
+      RISK_ENGINE_KEY: ${RISK_ENGINE_KEY}
       RAG_SERVICE_URL: http://rag-service:8003
+      RAG_SERVICE_KEY: ${RAG_SERVICE_KEY}
       APPROVAL_SERVICE_URL: http://approval-service:8004
       APPROVAL_SERVICE_KEY: ${APPROVAL_SERVICE_KEY}
       AUDIT_DATABASE_URL: *gateway-url
