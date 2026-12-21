@@ -79,6 +79,8 @@ from sentinel_contracts import (
 )
 from sentinel_contracts.timeline import MAX_STEPS
 
+SOURCE = "https://github.com/olumafecode/agentsentinel"
+"""Where the footer's build links to."""
 ROLES = tuple(wording.ROLE)
 REPORT_ROLES = ("analyst", "administrator", "auditor")
 RECORD_ROLES = ("administrator", "auditor")
@@ -239,7 +241,7 @@ def create_app(
         },
         client=health_client,
     )
-    templates = Jinja2Templates(env=_environment())
+    templates = Jinja2Templates(env=_environment(settings.build_sha))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -1067,7 +1069,9 @@ def create_app(
     return app
 
 
-def _environment() -> jinja2.Environment:
+def _environment(build_sha: str | None = None) -> jinja2.Environment:
+    """The pages' templates. Every page's footer shows ``build_sha``, the commit the
+    image was built from, with a link to it (US-11a.5)."""
     env = jinja2.Environment(
         loader=jinja2.PackageLoader("dashboard", "templates"),
         autoescape=True,
@@ -1095,6 +1099,8 @@ def _environment() -> jinja2.Environment:
         ACTOR=wording.ACTOR,
         QUARANTINE_CAUSE=wording.QUARANTINE_CAUSE,
         HEALTH=wording.HEALTH,
+        build=build_sha,
+        commit_url=f"{SOURCE}/commit/{build_sha}" if build_sha else None,
     )
     env.filters["pretty"] = _pretty
     return env

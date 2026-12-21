@@ -61,6 +61,9 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           tags: ${{ env.IMAGE }}
+          # The dashboard pushed from main shows the commit it was built from in its
+          # footer (US-11a.5). A pull request's image, never deployed, leaves it empty.
+          build-args: ${{ matrix.name == 'dashboard' && github.event_name == 'push' && format('BUILD_SHA={0}', github.sha) || '' }}
           load: true
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
