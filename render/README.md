@@ -5,9 +5,10 @@ AgentSentinel's public demo on Render's free tier: the seven services Docker Com
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-11a (#227 the service keys, #228 the first deployment, #229 deploying from main with a smoke test; #230 the live URL, the build in the dashboard's footer and the guide to recreating the database; later #231 the threat model); US-11b (the final database on 23 January 2027) |
+| Stories | US-11a (#227 the service keys, #228 the first deployment, #229 deploying from main with a smoke test; #230 the live URL, the build in the dashboard's footer and the guide to recreating the database; #231 the threat model for the public site); US-11b (the final database on 23 January 2027) |
 | Requirements | NFR-04, NFR-10, NFR-14 |
 | Decision records | [ADR-009](../docs/adr/ADR-009-render-free-tier.md) (Render's free tier), [ADR-027](../docs/adr/ADR-027-render-blueprints.md) (these Blueprints) |
+| Threats | [Threat model](../docs/architecture/threat-model.md): what each public address answers without a key or token, and T-18 to T-21 |
 
 ## What runs
 
