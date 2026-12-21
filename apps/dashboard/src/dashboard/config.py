@@ -5,9 +5,12 @@ site cannot submit one in a signed-in member of staff's name. Without
 AUDIT_READER_DATABASE_URL the dashboard still works, but shows no audit trail and no
 explanations. GATEWAY_URL, OPA_URL, RISK_ENGINE_URL, RAG_SERVICE_URL and BANK_URL
 are optional: the overview's service health panel checks each one that is set.
+BUILD_SHA is the commit the image was built from, which every page's footer shows; the
+dashboard image sets it, from the Images workflow on main (US-11a.5).
 """
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +27,7 @@ HEALTH_SETTINGS = (
 )
 """The services the health panel checks besides the approval service, whose
 address is APPROVAL_SERVICE_URL."""
+COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 
 
 class ConfigError(RuntimeError):
@@ -50,6 +54,8 @@ class Settings:
     service_urls: Mapping[str, str] = field(default_factory=dict)
     """The other services' addresses, by setting name (GATEWAY_URL and the rest),
     for the service health panel (US-22.3)."""
+    build_sha: str | None = None
+    """The commit the image was built from (BUILD_SHA). None for a development build."""
 
     def __post_init__(self) -> None:
         if len(self.session_key) < MIN_KEY_LENGTH:
@@ -74,6 +80,8 @@ class Settings:
                 raise ConfigError(f"{name} is not a service the dashboard checks")
             if not url.startswith(("http://", "https://")):
                 raise ConfigError(f"{name} must start with http:// or https://")
+        if self.build_sha is not None and not COMMIT.match(self.build_sha):
+            raise ConfigError("BUILD_SHA must be a commit SHA")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Settings":
@@ -99,4 +107,5 @@ class Settings:
             service_urls={
                 name: env[name] for name in HEALTH_SETTINGS if env.get(name, "").strip()
             },
+            build_sha=env.get("BUILD_SHA", "").strip() or None,
         )

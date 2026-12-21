@@ -159,3 +159,22 @@ def test_the_script_s_packages_are_pinned_as_everywhere_else():
         STEPS["Install the deploy script's packages"]["run"]
         == "pip install -r render/requirements.txt"
     )
+
+
+def test_the_dashboard_image_carries_the_commit_it_was_built_from():
+    """For the build in the dashboard's footer (US-11a.5)."""
+    build = next(
+        step for step in IMAGES["jobs"]["image"]["steps"] if step.get("name") == "Build"
+    )
+    dockerfile = (ROOT / "apps" / "dashboard" / "Dockerfile").read_text("utf-8")
+    lines = [
+        line for line in dockerfile.splitlines() if line and not line.startswith("#")
+    ]
+
+    assert build["with"]["build-args"] == (
+        "${{ matrix.name == 'dashboard' && github.event_name == 'push' && "
+        "format('BUILD_SHA={0}', github.sha) || '' }}"
+    )
+    assert 'ARG BUILD_SHA=""' in lines
+    assert "ENV BUILD_SHA=${BUILD_SHA}" in lines
+    assert lines.index('ARG BUILD_SHA=""') > lines.index("USER 10001")

@@ -7,9 +7,29 @@ AgentSentinel sits between an AI banking agent and the bank's tools. Every actio
 | **Scrum board** (product backlog, sprints, stories, tasks) | [AgentSentinel Scrum Board](https://github.com/users/olumafecode/projects/1) |
 | Product backlog and traceability | [docs/agile/product-backlog.md](docs/agile/product-backlog.md) |
 | Sprint calendar | [docs/agile/sprint-calendar.md](docs/agile/sprint-calendar.md) |
-| Live demo | Added in Sprint 3 (US-11a) |
+| **Live demo** | [agentsentinel-dashboard.onrender.com](https://agentsentinel-dashboard.onrender.com): see [Public demo](#public-demo) |
 | Design and testing document | Added in Sprint 5 (US-11b) |
 | Final demonstration video | Added in Sprint 5 (US-11b) |
+
+## Public demo
+
+[![Deploy](https://github.com/olumafecode/agentsentinel/actions/workflows/deploy.yml/badge.svg)](https://github.com/olumafecode/agentsentinel/actions/workflows/deploy.yml)
+
+The staff dashboard runs at **https://agentsentinel-dashboard.onrender.com**. Every merge to main deploys it once CI has passed and the images are built, then a smoke test checks every service's health and runs one ALLOW and one BLOCK scenario through the public gateway (US-11a). The footer of every page shows the commit it was built from.
+
+1. **Open the dashboard.** The demo runs on Render's free tier, where a service sleeps after 15 minutes without a request, so the first page can take up to a minute.
+2. **Sign in** with one of the staff IDs below. Their passwords are not in the repository; the team gives them to graders with the submission.
+3. **Wake the other services.** Signed in as the analyst, the administrator or the auditor, open Overview. Its service health panel checks every service, which wakes any that are asleep. Refresh it until every service shows ready, then use the rest of the dashboard.
+
+| Staff ID | Name | Role | Menu |
+|---|---|---|---|
+| USRRAPP001 | Morgan Hale | Approval maker | Approvals, Incidents, Lapse time |
+| USRRAPP002 | Jordan Price | Approval checker | Approvals, Incidents, Lapse time |
+| USRRAV001 | Riley Chen | Analyst | Overview, Approvals, Incidents, Timelines, Reports, Lapse time |
+| USRASA001 | Casey Brooks | Administrator | Every page, including Staff, Change log and Audit trail |
+| USRAUDIT001 | Skyler Grant | Auditor | Every page, including Staff, Change log and Audit trail |
+
+The gateway, the agent's way in, is public too, at https://agentsentinel-gateway.onrender.com, but it acts only for an agent with its key. To run Vera's scenarios yourself, use Docker Compose on your own machine (see [Quickstart](#quickstart)). How the demo is deployed, and how to recreate its database, is in [render/README.md](render/README.md).
 
 ## Team
 
@@ -80,7 +100,7 @@ The risk engine and the explanation service publish no port; only services insid
 
 The same stack also runs on a local Kubernetes cluster with k3d, from the same images and `.env` (US-23a): `py k8s/cluster.py up`, then `py k8s/cluster.py scenarios`. See `k8s/README.md`.
 
-The public demo runs the same images on Render's free tier, deployed from main (US-11a, ADR-009, ADR-027). `render/README.md` lists the steps for its first deployment: two Blueprints, the database's first, with `py render/deploy.py` setting up the database between them and checking the services afterwards.
+The [public demo](#public-demo) runs the same images on Render's free tier, deployed from main on every merge (US-11a, ADR-009, ADR-027). `render/README.md` covers its first deployment, the Deploy workflow and recreating its database.
 
 Each service's README explains how to run it on its own. For tests and the pre-commit hooks:
 

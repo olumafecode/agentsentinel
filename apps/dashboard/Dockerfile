@@ -30,6 +30,12 @@ COPY data/policy-documents ./policy-documents
 USER 10001
 EXPOSE 8005
 
+# The commit this image was built from, which every page's footer shows (US-11a.5).
+# The Images workflow passes it on main; any other build leaves it empty. After the
+# code and packages, so a new commit changes nothing above it.
+ARG BUILD_SHA=""
+ENV BUILD_SHA=${BUILD_SHA}
+
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/healthz', timeout=2)"]
 

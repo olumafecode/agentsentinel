@@ -5,7 +5,7 @@ AgentSentinel's public demo on Render's free tier: the seven services Docker Com
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-11a (#227 the service keys, #228 the first deployment, #229 deploying from main with a smoke test; later #230 the live URL and the guide to recreating the database, #231 the threat model); US-11b (the final database on 23 January 2027) |
+| Stories | US-11a (#227 the service keys, #228 the first deployment, #229 deploying from main with a smoke test; #230 the live URL, the build in the dashboard's footer and the guide to recreating the database; later #231 the threat model); US-11b (the final database on 23 January 2027) |
 | Requirements | NFR-04, NFR-10, NFR-14 |
 | Decision records | [ADR-009](../docs/adr/ADR-009-render-free-tier.md) (Render's free tier), [ADR-027](../docs/adr/ADR-027-render-blueprints.md) (these Blueprints) |
 
@@ -138,9 +138,45 @@ Before the Deploy workflow first runs, put its settings in GitHub from `.env.ren
 
 `py render/deploy.py smoke` also runs from your machine, against the `main` images, and `py render/deploy.py release --tag <commit>` deploys a commit's images by hand.
 
+## Recreating the database
+
+A free database expires 30 days after Render creates it. From then on no service can reach it unless it is upgraded to a paid plan, and 14 days later Render deletes it with its data. Render emails as the expiry approaches. Recreating it starts a new 30 days with an empty database: the audit trail, incidents and approvals start again, and the staff get their passwords from `.env.render` again. The final database is created on 23 January 2027 (US-11b).
+
+Run every command from the repository root, in this order. The services keep running throughout, but cannot reach the database until step 6, so the dashboard shows no audit trail until then.
+
+1. **Delete the old database.** In Render, open `agentsentinel-db`, scroll to the bottom of its Info page and click Delete Database. A workspace can have only one free database at a time, so the old one goes first.
+2. **Create it again from its Blueprint.** Open the `agentsentinel-database` Blueprint and click Manual sync; if the button is not there, set Auto Sync to No on the Blueprint's Settings page first. Render creates `agentsentinel-db` again from `render/database.render.yaml`, with the same name, version and region. Wait until it is available.
+3. **Put its new addresses in `.env.render`.** On the new database's page, click Connect at the top right. Paste the Internal address into `RENDER_DATABASE_INTERNAL_URL` and the External address into `RENDER_DATABASE_EXTERNAL_URL`. Change nothing else: step 4 gives the new database the roles and staff passwords already in `.env.render`.
+4. **Check and set up the new database**:
+   ```
+   py render/deploy.py database
+   ```
+5. **Print the services' new database addresses**:
+   ```
+   py render/deploy.py secrets
+   ```
+6. **Give the four services their new addresses.** On each service's Environment page in Render, replace the setting's value with the one step 5 printed for it, and save with the option that redeploys. `AGENT_KEYS`, `SESSION_TOKEN_KEY` and `GROQ_API_KEY` have not changed; leave them as they are.
+
+   | Service | Setting |
+   |---|---|
+   | `agentsentinel-gateway` | `AUDIT_DATABASE_URL` |
+   | `agentsentinel-dashboard` | `AUDIT_READER_DATABASE_URL` |
+   | `agentsentinel-rag-service` | `RAG_DATABASE_URL` |
+   | `agentsentinel-approval-service` | `APPROVAL_DATABASE_URL` |
+
+7. **Give the Deploy workflow the new external address**:
+   ```
+   py render/deploy.py github
+   ```
+8. **Check the deployment** once the four services show Deployed:
+   ```
+   py render/deploy.py check
+   ```
+9. **Run the smoke test from GitHub.** In the Actions tab, open the latest Deploy run and re-run it. It deploys the same commit again, then runs the smoke test against the new database.
+
 ## Later
 
 - `py render/deploy.py database` is safe to run again: the setup changes only what is missing or out of date. The Deploy workflow runs it on every deployment, with `--tag` set to the commit.
 - A change to either Blueprint on main is applied by Render. A setting asked for once (`sync: false`) is not asked for again; change it on the service's Environment page.
-- A free database expires 30 days after it is created. The final one is created on 23 January 2027 (US-11b); the guide to recreating it comes with US-11a.5.
+- A free database expires 30 days after it is created: [Recreating the database](#recreating-the-database) lists the steps. The final one is created on 23 January 2027 (US-11b).
 - A service sleeps after 15 minutes without a request and takes up to a minute to wake. A call to the gateway before OPA and the risk engine are awake is blocked, because the gateway fails closed; open the dashboard's service health panel first.

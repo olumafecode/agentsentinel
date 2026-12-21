@@ -59,5 +59,12 @@
     {% if error %}<p class="problem" role="alert">{{ error }}</p>{% endif %}
     {% block content %}{% endblock %}
   </main>
+  <footer class="build">
+    {% if build %}
+    <p>Build <a href="{{ commit_url }}"><code>{{ build[:7] }}</code></a> from main</p>
+    {% else %}
+    <p>Development build</p>
+    {% endif %}
+  </footer>
 </body>
 </html>

@@ -103,6 +103,18 @@ def test_a_bad_setting_is_refused(environ, message):
         Settings.from_env(environ)
 
 
+def test_the_build_is_the_commit_the_image_was_built_from():
+    commit = "34277a3" + "0" * 33
+
+    assert Settings.from_env({"DASHBOARD_SESSION_KEY": KEY}).build_sha is None
+    built = Settings.from_env({"DASHBOARD_SESSION_KEY": KEY, "BUILD_SHA": commit})
+    assert built.build_sha == commit
+    local = Settings.from_env({"DASHBOARD_SESSION_KEY": KEY, "BUILD_SHA": " "})
+    assert local.build_sha is None
+    with pytest.raises(ConfigError, match="BUILD_SHA must be a commit SHA"):
+        Settings.from_env({"DASHBOARD_SESSION_KEY": KEY, "BUILD_SHA": "<b>main</b>"})
+
+
 def test_only_the_services_on_the_health_panel_can_be_set():
     with pytest.raises(ConfigError, match="SOMETHING_URL is not a service"):
         Settings(session_key=KEY, service_urls={"SOMETHING_URL": "http://x"})
