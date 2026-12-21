@@ -9,10 +9,19 @@ From the repository root, following the order in render/README.md:
     py render/deploy.py check       wake every service, check it is ready on the
                                     database, and check criterion 2's refusals
 
+For deploying from main (US-11a.4), which the Deploy workflow does on every merge:
+
+    py render/deploy.py github      put the Deploy workflow's settings in GitHub
+    py render/deploy.py release     deploy a commit's images to every service and
+                                    wait until each is live
+    py render/deploy.py smoke       the check, then Vera's UC-01 (ALLOW) and UC-04
+                                    (BLOCK) through the public gateway
+
 .env.render holds the database's two addresses, which you paste in from Render, and
-the passwords and keys "env" writes. Git ignores it, as it ignores .env. When the
-file does not exist, every setting comes from the environment instead: that is how
-the CD job (US-11a.4) will pass them from GitHub secrets.
+the passwords and keys "env" writes; `env --update` adds settings it lacks. Git
+ignores it, as it ignores .env. When the file does not exist, every setting comes
+from the environment instead: that is how the Deploy workflow passes them from its
+GitHub environment, public-demo.
 
 "database" runs the setup images, the same ones Docker Compose runs as its setup
 jobs, against the database's external address, which needs Docker and, while the
@@ -47,6 +56,17 @@ DEFAULT_TAG = "main"
 TAG = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 AGENT_ID = "AGT-001"
 SETTING = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
+REPOSITORY = "olumafecode/agentsentinel"
+GITHUB_ENVIRONMENT = "public-demo"
+"""The GitHub environment that holds the Deploy workflow's secrets and variables."""
+RENDER_API = "https://api.render.com/v1"
+API_KEY = "RENDER_API_KEY"
+SERVICE_ID = re.compile(r"^srv-[a-z0-9]+$")
+SMOKE_SCENARIOS = ("UC-01", "UC-04")
+"""One ALLOW and one BLOCK (US-11a criterion 1). Both pass again on a database that
+keeps its history, unlike UC-06, which expects a fresh audit trail."""
+SCENARIO_ADMIN = "USRASA001"
+"""The administrator the scenario runner signs in as, to give Vera a clean record."""
 
 EXTERNAL_URL = "RENDER_DATABASE_EXTERNAL_URL"
 INTERNAL_URL = "RENDER_DATABASE_INTERNAL_URL"
@@ -66,6 +86,22 @@ WAKE_SECONDS = 240
 """How long the services may take to wake: up to a minute each on the free tier."""
 ATTEMPT_SECONDS = 70
 POLL_SECONDS = 5
+API_SECONDS = 30
+RELEASE_SECONDS = 1200
+"""How long the deploys may take to go live. Render cancels one whose new instance
+fails its health checks for 15 minutes."""
+DEPLOY_POLL_SECONDS = 10
+QUEUED_SECONDS = 60
+"""How long Render may take to list a deploy it queued behind another."""
+LIVE = "live"
+FAILED = {
+    "build_failed",
+    "update_failed",
+    "pre_deploy_failed",
+    "canceled",
+    "deactivated",
+}
+"""A deploy's final statuses, other than live, as Render's own CLI reads them."""
 
 ENV_TEMPLATE = """\
 # Settings for the public demo on Render (render/README.md). Git ignores this file;
@@ -111,6 +147,20 @@ RENDER_RISK_ENGINE_URL=
 RENDER_RAG_SERVICE_URL=
 RENDER_APPROVAL_SERVICE_URL=
 RENDER_BANK_URL=
+
+# For the Deploy workflow (US-11a.4). A Render API key with only the Deploys: Run
+# permission, made in Render under Account Settings, API Keys, for this workspace.
+RENDER_API_KEY=
+
+# Each service's ID on Render (srv-...), from the address of its page in the Render
+# Dashboard. The Deploy workflow deploys each service by its ID.
+RENDER_GATEWAY_ID=
+RENDER_DASHBOARD_ID=
+RENDER_OPA_ID=
+RENDER_RISK_ENGINE_ID=
+RENDER_RAG_SERVICE_ID=
+RENDER_APPROVAL_SERVICE_ID=
+RENDER_BANK_ID=
 """
 GENERATED = (
     *(password for _, password, _ in ROLES),
@@ -135,26 +185,37 @@ class DatabaseError(Exception):
 @dataclass(frozen=True)
 class Result:
     code: int
+    out: str = ""
 
 
 class Shell:
-    """Runs a command from the repository root, showing its output as it comes.
-    ``env`` is added to this process's environment for the command alone."""
+    """Runs a command from the repository root, showing its output as it comes,
+    unless it is captured to be read. ``env`` is added to this process's environment
+    for the command alone, and ``stdin`` is sent to it."""
 
     def __init__(self, root: Path = ROOT) -> None:
         self.root = root
 
     def run(
-        self, args: Sequence[str], *, env: Mapping[str, str] | None = None
+        self,
+        args: Sequence[str],
+        *,
+        env: Mapping[str, str] | None = None,
+        stdin: str | None = None,
+        capture: bool = False,
     ) -> Result:
         program = shutil.which(args[0]) or args[0]
         completed = subprocess.run(
             [program, *args[1:]],
             cwd=self.root,
             env={**os.environ, **(env or {})},
+            input=stdin,
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE if capture else None,
             check=False,
         )
-        return Result(completed.returncode)
+        return Result(completed.returncode, completed.stdout if capture else "")
 
 
 @dataclass(frozen=True)
@@ -180,6 +241,23 @@ def http(
     request = urllib.request.Request(url, data=data, method=method)
     if data is not None:
         request.add_header("Content-Type", "application/json")
+    return _send(request, timeout)
+
+
+def render_api(
+    key: str, method: str, path: str, body: Mapping[str, Any] | None = None
+) -> Response:
+    """Call the Render API with the Deploy workflow's key."""
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(RENDER_API + path, data=data, method=method)
+    request.add_header("Authorization", f"Bearer {key}")
+    request.add_header("Accept", "application/json")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    return _send(request, API_SECONDS)
+
+
+def _send(request: urllib.request.Request, timeout: float) -> Response:
     try:
         with urllib.request.urlopen(request, timeout=timeout) as answer:
             return Response(answer.status, answer.read().decode("utf-8", "replace"))
@@ -198,6 +276,11 @@ class Service:
     """The .env.render setting that gives its address, if not the usual one."""
     live: str
     """The path Render's health check calls: it answers once the process runs."""
+
+    @property
+    def id_setting(self) -> str:
+        """The setting that gives its ID on Render, which the Deploy workflow uses."""
+        return self.setting.removesuffix("_URL") + "_ID"
 
 
 SERVICES = (
@@ -382,6 +465,26 @@ REFUSED = (
 call that carries no key or token, the same calls as tests/acceptance/
 test_service_keys.py."""
 
+DATABASE_SETTINGS = (
+    EXTERNAL_URL,
+    *(setting for _, setting, _ in ROLES),
+    *(f"STAFF_PASSWORD_{staff_id}" for staff_id in STAFF),
+)
+"""What "database" needs: the default user's external address and the passwords."""
+RELEASE_SETTINGS = (API_KEY, *(service.id_setting for service in SERVICES))
+SMOKE_SETTINGS = (
+    "VERA_AGENT_KEY",
+    "SESSION_TOKEN_KEY",
+    f"STAFF_PASSWORD_{SCENARIO_ADMIN}",
+)
+ADDRESS_SETTINGS = tuple(service.setting for service in SERVICES)
+"""Optional: only a service Render gave an address other than its name's has one."""
+CI_SECRETS = (*DATABASE_SETTINGS, API_KEY, *SMOKE_SETTINGS[:2])
+"""The Deploy workflow's secrets, in its GitHub environment."""
+CI_VARIABLES = tuple(service.id_setting for service in SERVICES)
+"""The Deploy workflow's settings that are not secret: the services' IDs, and any
+address from ADDRESS_SETTINGS that .env.render gives."""
+
 Connect = Callable[[str], Any]
 """Opens a database connection: psycopg.connect, or a stand-in in the tests."""
 
@@ -394,6 +497,7 @@ def main(
     shell: Shell | None = None,
     connect: Connect | None = None,
     send: Callable[..., Response] = http,
+    api: Callable[..., Response] | None = None,
     which: Callable[[str], str | None] = shutil.which,
     token: Callable[[], str] = lambda: tokens.token_urlsafe(32),
     sleep: Callable[[float], None] = time.sleep,
@@ -408,8 +512,14 @@ def main(
     env_command = commands.add_parser(
         "env", help="write .env.render with new passwords and keys"
     )
-    env_command.add_argument(
+    choice = env_command.add_mutually_exclusive_group()
+    choice.add_argument(
         "--force", action="store_true", help="replace an existing .env.render"
+    )
+    choice.add_argument(
+        "--update",
+        action="store_true",
+        help="add the settings an existing .env.render lacks, keeping every value",
     )
     database_command = commands.add_parser(
         "database", help="check the database's own user, run the setup, check roles"
@@ -423,19 +533,34 @@ def main(
         "secrets", help="print the values the services' Blueprint asks for"
     )
     commands.add_parser("check", help="wake every service and check the deployment")
+    commands.add_parser(
+        "github", help="put the Deploy workflow's settings in its GitHub environment"
+    )
+    for name, help_text in (
+        ("release", "deploy a commit's images to every service and wait until live"),
+        ("smoke", "the check, then Vera's UC-01 and UC-04 through the gateway"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument(
+            "--tag",
+            default=DEFAULT_TAG,
+            help=f"the images' tag: {DEFAULT_TAG}, or a commit SHA from main",
+        )
     args = parser.parse_args(argv)
 
     try:
         if args.command == "env":
-            write_env(root / ENV_FILE, force=args.force, token=token)
+            if args.update:
+                update_env(root / ENV_FILE, token=token)
+            else:
+                write_env(root / ENV_FILE, force=args.force, token=token)
             return 0
         settings = read_settings(root / ENV_FILE, environ)
+        if args.command in ("database", "smoke") and which("docker") is None:
+            raise Failed(
+                "docker not found. Start Docker Desktop, then open a new terminal.", 2
+            )
         if args.command == "database":
-            if which("docker") is None:
-                raise Failed(
-                    "docker not found. Start Docker Desktop, then open a new terminal.",
-                    2,
-                )
             database(
                 settings,
                 tag=args.tag,
@@ -444,8 +569,34 @@ def main(
             )
         elif args.command == "secrets":
             print_secrets(settings, root / BLUEPRINT)
-        else:
+        elif args.command == "check":
             check(settings, send=send, sleep=sleep, clock=clock)
+        elif args.command == "github":
+            if which("gh") is None:
+                raise Failed(
+                    "gh, GitHub's command line, not found. Install it as "
+                    "render/README.md says, then open a new terminal.",
+                    2,
+                )
+            github(settings, shell=shell or Shell(root))
+        elif args.command == "release":
+            release(
+                settings,
+                tag=args.tag,
+                blueprint=root / BLUEPRINT,
+                api=api or render_api,
+                sleep=sleep,
+                clock=clock,
+            )
+        else:
+            smoke(
+                settings,
+                tag=args.tag,
+                shell=shell or Shell(root),
+                send=send,
+                sleep=sleep,
+                clock=clock,
+            )
     except Failed as exc:
         print(exc, file=sys.stderr)
         return exc.code
@@ -472,6 +623,40 @@ def write_env(path: Path, *, force: bool, token: Callable[[], str]) -> None:
         "Next: paste the database's internal and external addresses into it, then "
         "run: py render/deploy.py database"
     )
+
+
+def update_env(path: Path, *, token: Callable[[], str]) -> None:
+    """Add the settings .env.render lacks, each with the comment above it, and keep
+    every value it has."""
+    if not path.exists():
+        raise Failed(f"{path.name} does not exist yet. Run without --update.")
+    current = path.read_text(encoding="utf-8")
+    present = {
+        match.group(1)
+        for line in current.splitlines()
+        if (match := SETTING.match(line.strip()))
+    }
+    template = ENV_TEMPLATE.format(**{name: token() for name in GENERATED})
+    added: list[str] = []
+    block: list[str] = []
+    comments: list[str] = []
+    for line in template.splitlines():
+        match = SETTING.match(line)
+        if match is None:
+            comments = [*comments, line] if line.strip() else []
+            continue
+        if match.group(1) not in present:
+            if not block or comments:
+                block.extend(["", *comments])
+            block.append(line)
+            added.append(match.group(1))
+        comments = []
+    if not added:
+        say(f"{path.name} already has every setting.")
+        return
+    text = current if current.endswith("\n") else current + "\n"
+    path.write_text(text + "\n".join(block) + "\n", encoding="utf-8")
+    say(f"Added {len(added)} setting(s) to {path.name}: {', '.join(added)}")
 
 
 def read_settings(path: Path, environ: Mapping[str, str]) -> dict[str, str]:
@@ -757,7 +942,8 @@ def check(
 ) -> None:
     urls = {service.label: address(settings, service) for service in SERVICES}
     say("Waking every service; each can take up to a minute")
-    deadline = clock() + WAKE_SECONDS
+    started = clock()
+    deadline = started + WAKE_SECONDS
     with ThreadPoolExecutor(max_workers=len(SERVICES)) as pool:
         woken = list(
             pool.map(
@@ -768,14 +954,18 @@ def check(
             )
         )
     asleep = [
-        f"{service.label} ({urls[service.label]}): {answer}"
-        for service, answer in zip(SERVICES, woken, strict=True)
-        if answer
+        f"{service.label} ({urls[service.label]}): {problem}"
+        for service, (problem, _) in zip(SERVICES, woken, strict=True)
+        if problem
     ]
     if asleep:
         raise Failed("These services did not answer:\n  " + "\n  ".join(asleep))
-    for service in SERVICES:
-        print(f"  {service.label} is up at {urls[service.label]}")
+    for service, (_, answered) in zip(SERVICES, woken, strict=True):
+        seconds = max(0, round(answered - started))
+        print(
+            f"  {service.label} is up at {urls[service.label]}, "
+            f"answering after {seconds} s"
+        )
 
     say("Checking each service is ready, on the database")
     failures = _run(READY, urls, send, sleep=sleep, clock=clock, deadline=clock() + 120)
@@ -801,15 +991,17 @@ def _wake(
     deadline: float,
     sleep: Callable[[float], None],
     clock: Callable[[], float],
-) -> str:
-    """Call ``url`` until it answers 200: an empty string, or what went wrong last."""
+) -> tuple[str, float]:
+    """Call ``url`` until it answers 200. Return what went wrong last, or an empty
+    string, and the time on ``clock`` when it answered or gave up."""
     while True:
         answer = send("GET", url, None, ATTEMPT_SECONDS)
+        now = clock()
         if answer.status == 200:
-            return ""
+            return "", now
         last = f"HTTP {answer.status}" if answer.status else answer.error or "no answer"
-        if clock() >= deadline:
-            return last
+        if now >= deadline:
+            return last, now
         sleep(POLL_SECONDS)
 
 
@@ -861,6 +1053,326 @@ def _problem(probe: Probe, answer: Response) -> str:
         if value != expected:
             wrong.append(f"{path} is {value!r}, not {expected!r}")
     return "; ".join(wrong)
+
+
+# github
+
+
+def github(settings: Mapping[str, str], *, shell: Shell) -> None:
+    """Put the Deploy workflow's settings in its GitHub environment, which only main
+    may deploy from. Secrets reach gh on standard input, never the command line."""
+    secrets = ci_secrets(settings)
+    variables = ci_variables(settings)
+    if shell.run(["gh", "auth", "status"], capture=True).code != 0:
+        raise Failed(
+            "gh is not signed in to GitHub. Run gh auth login, then try again."
+        )
+
+    environment = f"repos/{REPOSITORY}/environments/{GITHUB_ENVIRONMENT}"
+    say(f"Creating the GitHub environment {GITHUB_ENVIRONMENT}, open only to main")
+    policy = {
+        "deployment_branch_policy": {
+            "protected_branches": False,
+            "custom_branch_policies": True,
+        }
+    }
+    _gh(
+        shell,
+        ["gh", "api", "--method", "PUT", environment, "--input", "-"],
+        stdin=json.dumps(policy),
+    )
+    listed = _gh(
+        shell, ["gh", "api", f"{environment}/deployment-branch-policies"], capture=True
+    )
+    names = {
+        item.get("name")
+        for item in json.loads(listed or "{}").get("branch_policies", [])
+    }
+    if "main" not in names:
+        _gh(
+            shell,
+            [
+                "gh",
+                "api",
+                "--method",
+                "POST",
+                f"{environment}/deployment-branch-policies",
+                "-f",
+                "name=main",
+                "-f",
+                "type=branch",
+            ],
+            capture=True,
+        )
+
+    say("Setting its secrets")
+    for name, value in secrets.items():
+        _gh(
+            shell,
+            [
+                "gh",
+                "secret",
+                "set",
+                name,
+                "--env",
+                GITHUB_ENVIRONMENT,
+                "--repo",
+                REPOSITORY,
+            ],
+            stdin=value,
+        )
+        print(f"  {name}")
+    say("Setting its variables")
+    for name, value in variables.items():
+        _gh(
+            shell,
+            [
+                "gh",
+                "variable",
+                "set",
+                name,
+                "--env",
+                GITHUB_ENVIRONMENT,
+                "--repo",
+                REPOSITORY,
+                "--body",
+                value,
+            ],
+        )
+        print(f"  {name} = {value}")
+    say(
+        f"The Deploy workflow has its {len(secrets)} secrets and "
+        f"{len(variables)} variables."
+    )
+
+
+def ci_secrets(settings: Mapping[str, str]) -> dict[str, str]:
+    """The Deploy workflow's secrets, each checked as the command that uses it would."""
+    with_tls(required(settings, EXTERNAL_URL))
+    values = {name: required(settings, name) for name in CI_SECRETS}
+    for name in CI_SECRETS:
+        if name not in (EXTERNAL_URL, API_KEY):
+            password(settings, name)
+    return values
+
+
+def ci_variables(settings: Mapping[str, str]) -> dict[str, str]:
+    """The services' IDs, and any address .env.render gives."""
+    values = {service.id_setting: service_id(settings, service) for service in SERVICES}
+    for service in SERVICES:
+        if settings.get(service.setting):
+            values[service.setting] = address(settings, service)
+    return values
+
+
+def service_id(settings: Mapping[str, str], service: Service) -> str:
+    value = required(settings, service.id_setting)
+    if not SERVICE_ID.match(value):
+        raise Failed(
+            f"{service.id_setting} must be the ID of {service.name} on Render, which "
+            "starts srv-: copy it from the address of the service's page.",
+            2,
+        )
+    return value
+
+
+def _gh(
+    shell: Shell,
+    args: list[str],
+    *,
+    stdin: str | None = None,
+    capture: bool = False,
+) -> str:
+    result = shell.run(args, stdin=stdin, capture=capture)
+    if result.code != 0:
+        raise Failed(
+            f"{' '.join(args[:3])} failed; gh's message is above. The GitHub account "
+            f"gh is signed in to must be an administrator of {REPOSITORY}.",
+            result.code,
+        )
+    return result.out
+
+
+# release
+
+
+def release(
+    settings: Mapping[str, str],
+    *,
+    tag: str,
+    blueprint: Path,
+    api: Callable[..., Response],
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> None:
+    """Deploy the images tagged ``tag`` to every service, then wait until each deploy
+    is live. Render keeps the running instance until the new one passes its health
+    check, so the public demo never goes down for a deploy."""
+    if not TAG.match(tag):
+        raise Failed(f"{tag!r} is not an image tag.", 2)
+    key = required(settings, API_KEY)
+    images = blueprint_images(blueprint)
+    targets = [
+        (service, service_id(settings, service), f"{images[service.name]}:{tag}")
+        for service in SERVICES
+    ]
+
+    say(f"Deploying the images tagged {tag} to Render")
+    started = {}
+    for service, identifier, image in targets:
+        started[service.label] = (
+            identifier,
+            _start(api, key, service, identifier, image, sleep, clock),
+        )
+        print(f"  {service.label}: {image}, deploy {started[service.label][1]}")
+
+    say("Waiting for each deploy to go live; each can take a few minutes")
+    deadline = clock() + RELEASE_SECONDS
+    waiting = dict(started)
+    failures = []
+    while waiting:
+        for label, (identifier, deploy) in list(waiting.items()):
+            answer = api(key, "GET", f"/services/{identifier}/deploys/{deploy}")
+            status = _field(answer, "status") if answer.status == 200 else None
+            if status == LIVE:
+                print(f"  {label} is live")
+                del waiting[label]
+            elif status in FAILED:
+                print(f"  {label}: {status}")
+                failures.append(f"{label}: the deploy ended {status}")
+                del waiting[label]
+        if not waiting:
+            break
+        if clock() >= deadline:
+            failures += [f"{label}: still not live" for label in waiting]
+            break
+        sleep(DEPLOY_POLL_SECONDS)
+    if failures:
+        raise Failed(
+            "Not every deploy went live; each service's Events page in Render shows "
+            "why:\n  " + "\n  ".join(failures)
+        )
+    say(f"Every service runs the images tagged {tag}.")
+
+
+def blueprint_images(blueprint: Path) -> dict[str, str]:
+    """Each service's image in the Blueprint, without its tag."""
+    import yaml
+
+    document = yaml.safe_load(blueprint.read_text(encoding="utf-8"))
+    return {
+        service["name"]: service["image"]["url"].rsplit(":", 1)[0]
+        for service in document["services"]
+    }
+
+
+def _start(
+    api: Callable[..., Response],
+    key: str,
+    service: Service,
+    identifier: str,
+    image: str,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> str:
+    """Ask Render to deploy ``image`` and return the deploy's ID."""
+    path = f"/services/{identifier}/deploys"
+    answer = api(key, "POST", path, {"clearCache": "do_not_clear", "imageUrl": image})
+    if answer.status == 201 and _field(answer, "id"):
+        return _field(answer, "id")
+    if answer.status == 202:
+        # Queued behind a deploy already running: Render lists it once it is queued.
+        deadline = clock() + QUEUED_SECONDS
+        while True:
+            listed = api(key, "GET", f"{path}?status=queued&limit=1")
+            found = listed.json() if listed.status == 200 else None
+            if isinstance(found, list) and found:
+                return found[0]["deploy"]["id"]
+            if clock() >= deadline:
+                raise Failed(
+                    f"Render queued {service.label}'s deploy but did not list it."
+                )
+            sleep(POLL_SECONDS)
+    reasons = {
+        401: f"Render did not accept {API_KEY}.",
+        403: f"{API_KEY} may not deploy: give it the Deploys: Run permission.",
+        404: f"Render has no service {identifier}: check {service.id_setting}.",
+    }
+    detail = _field(answer, "message") or answer.error
+    raise Failed(
+        reasons.get(answer.status, f"Render answered HTTP {answer.status}.")
+        + f" Deploying {service.label}"
+        + (f": {detail}" if detail else ".")
+    )
+
+
+def _field(answer: Response, name: str) -> Any:
+    """A field of a JSON object answer, or None."""
+    document = answer.json()
+    return document.get(name) if isinstance(document, dict) else None
+
+
+# smoke
+
+
+def smoke(
+    settings: Mapping[str, str],
+    *,
+    tag: str,
+    shell: Shell,
+    send: Callable[..., Response],
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> None:
+    """The check, then one ALLOW and one BLOCK scenario through the public gateway
+    (US-11a criterion 1), run by the commit's banking-agent image, the image Docker
+    Compose and Kubernetes run Vera's scenarios from."""
+    if not TAG.match(tag):
+        raise Failed(f"{tag!r} is not an image tag.", 2)
+    values = {
+        "GATEWAY_URL": address(settings, _service("Gateway")),
+        "VERA_AGENT_KEY": password(settings, "VERA_AGENT_KEY"),
+        "SESSION_TOKEN_KEY": password(settings, "SESSION_TOKEN_KEY"),
+        "APPROVAL_SERVICE_URL": address(settings, _service("Approval service")),
+        "SCENARIO_ADMIN_ID": SCENARIO_ADMIN,
+        "SCENARIO_ADMIN_PASSWORD": password(
+            settings, f"STAFF_PASSWORD_{SCENARIO_ADMIN}"
+        ),
+    }
+    check(settings, send=send, sleep=sleep, clock=clock)
+
+    image = f"{REGISTRY}/banking-agent:{tag}"
+    say(
+        f"Running Vera's {' and '.join(SMOKE_SCENARIOS)} through the gateway with {image}"
+    )
+    names = [part for name in values for part in ("-e", name)]
+    result = shell.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--pull",
+            "always",
+            *HARDENED,
+            *names,
+            image,
+            "run",
+            *SMOKE_SCENARIOS,
+        ],
+        env=values,
+    )
+    if result.code != 0:
+        raise Failed(
+            "Vera's scenarios did not pass through the public gateway; the runner's "
+            "output is above.",
+            result.code,
+        )
+    say("The smoke test passed: health, one ALLOW and one BLOCK.")
+
+
+def _service(label: str) -> Service:
+    (found,) = [service for service in SERVICES if service.label == label]
+    return found
 
 
 # addresses

@@ -64,13 +64,29 @@ def root(tmp_path):
 
 
 class FakeShell:
-    def __init__(self, codes=()):
-        self.calls = []
-        self.codes = list(codes)
+    """Records each command, its environment and what it got on standard input.
+    ``outputs`` answers a captured command, matched by the start of its arguments."""
 
-    def run(self, args, *, env=None):
+    def __init__(self, codes=(), outputs=None):
+        self.calls = []
+        self.inputs = []
+        self.codes = list(codes)
+        self.outputs = outputs or {}
+
+    def run(self, args, *, env=None, stdin=None, capture=False):
         self.calls.append((list(args), dict(env or {})))
-        return deploy.Result(self.codes.pop(0) if self.codes else 0)
+        self.inputs.append(stdin)
+        out = next(
+            (
+                out
+                for start, out in self.outputs.items()
+                if list(args[: len(start)]) == list(start)
+            ),
+            "",
+        )
+        return deploy.Result(
+            self.codes.pop(0) if self.codes else 0, out if capture else ""
+        )
 
 
 class FakeDatabase:
@@ -158,7 +174,9 @@ def test_env_writes_a_new_long_random_value_for_every_generated_setting(
         deploy.EXTERNAL_URL,
         deploy.INTERNAL_URL,
         "GROQ_API_KEY",
+        deploy.API_KEY,
         *(service.setting for service in deploy.SERVICES),
+        *(service.id_setting for service in deploy.SERVICES),
     }
     assert "py render/deploy.py database" in capsys.readouterr().out
 
@@ -687,3 +705,415 @@ def test_the_role_check_passes_after_the_setup_and_fails_with_a_wrong_password(
             admin,
             {**PASSWORDS, "RAG_DB_PASSWORD": "not-the-password-0123"},
         )
+
+
+# env --update
+
+
+def test_update_adds_only_the_missing_settings_and_keeps_every_value(tmp_path, capsys):
+    full = deploy.ENV_TEMPLATE.format(**PASSWORDS)
+    before = full[: full.index("\n# For the Deploy workflow")] + "\n"
+    before = before.replace(
+        f"{deploy.EXTERNAL_URL}=\n", f"{deploy.EXTERNAL_URL}={EXTERNAL}\n"
+    )
+    (tmp_path / ".env.render").write_text(before, encoding="utf-8")
+
+    assert run(tmp_path, "env", "--update") == 0
+
+    after = (tmp_path / ".env.render").read_text(encoding="utf-8")
+    assert after.startswith(before)
+    added = after[len(before) :]
+    assert "# For the Deploy workflow (US-11a.4)." in added
+    assert "# Each service's ID on Render" in added
+    assert re.findall(r"^([A-Z_]+)=$", added, flags=re.MULTILINE) == [
+        deploy.API_KEY,
+        *(service.id_setting for service in deploy.SERVICES),
+    ]
+    assert "Added 8 setting(s)" in capsys.readouterr().out
+
+    assert run(tmp_path, "env", "--update") == 0
+    assert (tmp_path / ".env.render").read_text(encoding="utf-8") == after
+    assert "already has every setting" in capsys.readouterr().out
+
+
+def test_update_needs_the_file(tmp_path, capsys):
+    assert run(tmp_path, "env", "--update") == 1
+    assert "Run without --update" in capsys.readouterr().err
+
+
+# github
+
+API_KEY_VALUE = "rnd_ExampleDeployOnlyKey0123456789"
+IDS = {
+    service.id_setting: f"srv-{service.name.removeprefix('agentsentinel-').replace('-', '')}0"
+    for service in deploy.SERVICES
+}
+CI = {**SETTINGS, deploy.API_KEY: API_KEY_VALUE, **IDS}
+ENVIRONMENT = "repos/olumafecode/agentsentinel/environments/public-demo"
+POLICIES = ("gh", "api", f"{ENVIRONMENT}/deployment-branch-policies")
+
+
+def test_github_makes_the_environment_open_to_main_then_sets_secrets_and_variables(
+    root, capsys
+):
+    write_settings(root, CI)
+    shell = FakeShell(outputs={POLICIES: '{"total_count": 0, "branch_policies": []}'})
+
+    assert run(root, "github", shell=shell) == 0
+
+    commands = [args for args, _ in shell.calls]
+    assert commands[:4] == [
+        ["gh", "auth", "status"],
+        ["gh", "api", "--method", "PUT", ENVIRONMENT, "--input", "-"],
+        list(POLICIES),
+        [
+            "gh",
+            "api",
+            "--method",
+            "POST",
+            f"{ENVIRONMENT}/deployment-branch-policies",
+            "-f",
+            "name=main",
+            "-f",
+            "type=branch",
+        ],
+    ]
+    assert json.loads(shell.inputs[1]) == {
+        "deployment_branch_policy": {
+            "protected_branches": False,
+            "custom_branch_policies": True,
+        }
+    }
+    count = len(deploy.CI_SECRETS)
+    secrets = commands[4 : 4 + count]
+    assert [args[:3] for args in secrets] == [["gh", "secret", "set"]] * count
+    assert [args[3] for args in secrets] == list(deploy.CI_SECRETS)
+    for args, given in zip(secrets, shell.inputs[4 : 4 + count], strict=True):
+        assert args[4:] == [
+            "--env",
+            "public-demo",
+            "--repo",
+            "olumafecode/agentsentinel",
+        ]
+        assert given == CI[args[3]]
+    variables = commands[4 + count :]
+    assert {args[3]: args[-1] for args in variables} == IDS
+    out = capsys.readouterr().out
+    assert all(CI[name] not in out for name in deploy.CI_SECRETS)
+    assert f"{count} secrets and 7 variables" in out
+
+
+def test_github_adds_the_main_policy_only_once(root):
+    write_settings(root, CI)
+    shell = FakeShell(outputs={POLICIES: '{"branch_policies": [{"name": "main"}]}'})
+
+    assert run(root, "github", shell=shell) == 0
+    assert not any("POST" in args for args, _ in shell.calls)
+
+
+def test_github_passes_on_an_address_render_changed(root):
+    moved = "https://agentsentinel-opa-x1y2.onrender.com"
+    write_settings(root, {**CI, "RENDER_OPA_URL": moved})
+    shell = FakeShell(outputs={POLICIES: '{"branch_policies": []}'})
+
+    assert run(root, "github", shell=shell) == 0
+    variables = {args[3]: args[-1] for args, _ in shell.calls if args[1] == "variable"}
+    assert variables == {**IDS, "RENDER_OPA_URL": moved}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({deploy.API_KEY: ""}, "RENDER_API_KEY is not set"),
+        ({"RENDER_BANK_ID": ""}, "RENDER_BANK_ID is not set"),
+        ({"RENDER_BANK_ID": "agentsentinel-demo-bank"}, "starts srv-"),
+        ({"SESSION_TOKEN_KEY": "short"}, "SESSION_TOKEN_KEY must be at least 16"),
+    ],
+)
+def test_github_checks_every_setting_before_changing_anything(
+    root, capsys, change, message
+):
+    write_settings(root, {**CI, **change})
+    shell = FakeShell()
+
+    assert run(root, "github", shell=shell) == 2
+    assert shell.calls == []
+    assert message in capsys.readouterr().err
+
+
+def test_github_needs_gh_signed_in(root, capsys):
+    write_settings(root, CI)
+    shell = FakeShell(codes=[1])
+
+    assert run(root, "github", shell=shell) == 1
+    assert len(shell.calls) == 1
+    assert "gh auth login" in capsys.readouterr().err
+
+
+def test_github_needs_gh(root, capsys):
+    write_settings(root, CI)
+
+    assert run(root, "github", which=lambda tool: None) == 2
+    assert "gh, GitHub's command line, not found" in capsys.readouterr().err
+
+
+def test_a_failed_gh_command_stops_without_showing_the_secret(root, capsys):
+    write_settings(root, CI)
+    shell = FakeShell(
+        codes=[0, 0, 0, 0, 1], outputs={POLICIES: '{"branch_policies": []}'}
+    )
+
+    assert run(root, "github", shell=shell) == 1
+    err = capsys.readouterr().err
+    assert "gh secret set failed" in err
+    assert all(CI[name] not in err for name in deploy.CI_SECRETS)
+
+
+# release
+
+IMAGES = {
+    "agentsentinel-gateway": "sentinel-gateway",
+    "agentsentinel-dashboard": "dashboard",
+    "agentsentinel-opa": "opa",
+    "agentsentinel-risk-engine": "risk-engine",
+    "agentsentinel-rag-service": "rag-service",
+    "agentsentinel-approval-service": "approval-service",
+    "agentsentinel-demo-bank": "demo-bank-api",
+}
+
+
+class FakeRender:
+    """Render's API: each deploy goes through ``statuses``, ending on the last."""
+
+    def __init__(self, statuses=None, starts=None):
+        self.calls = []
+        self.statuses = {key: list(value) for key, value in (statuses or {}).items()}
+        self.starts = starts or {}
+
+    def __call__(self, key, method, path, body=None):
+        self.calls.append((key, method, path, body))
+        service = path.split("/")[2]
+        if method == "POST":
+            return self.starts.get(
+                service,
+                deploy.Response(
+                    201, json.dumps({"id": f"dep-{service}", "status": "created"})
+                ),
+            )
+        if "status=queued" in path:
+            return deploy.Response(
+                200, json.dumps([{"deploy": {"id": f"dep-queued-{service}"}}])
+            )
+        sequence = self.statuses.setdefault(service, ["update_in_progress", "live"])
+        status = sequence.pop(0) if len(sequence) > 1 else sequence[0]
+        return deploy.Response(
+            200, json.dumps({"id": path.split("/")[-1], "status": status})
+        )
+
+
+def release(root, render, *extra, clock=None):
+    write_settings(root, CI)
+    return run(
+        root,
+        "release",
+        "--tag",
+        SHA,
+        *extra,
+        api=render,
+        **({"clock": clock} if clock else {}),
+    )
+
+
+def test_release_deploys_each_services_image_at_the_commit_and_waits_until_live(
+    root, capsys
+):
+    render = FakeRender()
+
+    assert release(root, render) == 0
+
+    started = {path: body for _, method, path, body in render.calls if method == "POST"}
+    assert started == {
+        f"/services/{IDS[service.id_setting]}/deploys": {
+            "clearCache": "do_not_clear",
+            "imageUrl": f"{deploy.REGISTRY}/{IMAGES[service.name]}:{SHA}",
+        }
+        for service in deploy.SERVICES
+    }
+    assert {key for key, *_ in render.calls} == {API_KEY_VALUE}
+    polled = {path for _, method, path, _ in render.calls if method == "GET"}
+    assert polled == {
+        f"/services/{IDS[service.id_setting]}/deploys/dep-{IDS[service.id_setting]}"
+        for service in deploy.SERVICES
+    }
+    out = capsys.readouterr().out
+    assert out.count(" is live") == 7
+    assert f"Every service runs the images tagged {SHA}." in out
+
+
+def test_the_images_are_the_ones_the_blueprint_names():
+    assert {
+        name: url.removeprefix(f"{deploy.REGISTRY}/")
+        for name, url in deploy.blueprint_images(ROOT / deploy.BLUEPRINT).items()
+    } == IMAGES
+
+
+def test_a_deploy_queued_behind_another_is_found_and_followed(root):
+    queued = IDS["RENDER_GATEWAY_ID"]
+    render = FakeRender(starts={queued: deploy.Response(202, "")})
+
+    assert release(root, render) == 0
+    assert (
+        API_KEY_VALUE,
+        "GET",
+        f"/services/{queued}/deploys?status=queued&limit=1",
+        None,
+    ) in render.calls
+    assert any(
+        path == f"/services/{queued}/deploys/dep-queued-{queued}"
+        for _, _, path, _ in render.calls
+    )
+
+
+def test_a_deploy_that_fails_is_named(root, capsys):
+    gateway = IDS["RENDER_GATEWAY_ID"]
+    render = FakeRender(statuses={gateway: ["update_in_progress", "update_failed"]})
+
+    assert release(root, render) == 1
+    err = capsys.readouterr().err
+    assert "Gateway: the deploy ended update_failed" in err
+    assert "Events page" in err
+
+
+def test_a_deploy_that_never_goes_live_is_named(root, capsys):
+    bank = IDS["RENDER_BANK_ID"]
+    render = FakeRender(statuses={bank: ["update_in_progress"]})
+
+    assert release(root, render, clock=itertools.count(step=60).__next__) == 1
+    assert "Demo bank: still not live" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (401, "Render did not accept RENDER_API_KEY."),
+        (403, "give it the Deploys: Run permission"),
+        (404, "check RENDER_GATEWAY_ID"),
+        (400, "Render answered HTTP 400. Deploying Gateway: invalid image URL"),
+    ],
+)
+def test_render_refusing_a_deploy_says_why(root, capsys, status, message):
+    gateway = IDS["RENDER_GATEWAY_ID"]
+    answer = deploy.Response(status, json.dumps({"message": "invalid image URL"}))
+    render = FakeRender(starts={gateway: answer})
+
+    assert release(root, render) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_release_checks_its_settings_before_calling_render(root, capsys):
+    write_settings(root, {**CI, "RENDER_DASHBOARD_ID": "dashboard"})
+    render = FakeRender()
+
+    assert run(root, "release", "--tag", SHA, api=render) == 2
+    assert render.calls == []
+    assert "RENDER_DASHBOARD_ID must be the ID" in capsys.readouterr().err
+    assert run(root, "release", "--tag", "main;", api=render) == 2
+
+
+# smoke
+
+
+def test_smoke_checks_the_deployment_then_runs_one_allow_and_one_block(root, capsys):
+    internet, shell = Internet(), FakeShell()
+
+    assert run(root, "smoke", "--tag", SHA, send=internet, shell=shell) == 0
+
+    assert internet.calls
+    ((args, env),) = shell.calls
+    image = f"{deploy.REGISTRY}/banking-agent:{SHA}"
+    assert args[:12] == ["docker", "run", "--rm", "--pull", "always", *deploy.HARDENED]
+    assert args[args.index(image) :] == [image, "run", "UC-01", "UC-04"]
+    assert env == {
+        "GATEWAY_URL": "https://agentsentinel-gateway.onrender.com",
+        "VERA_AGENT_KEY": PASSWORDS["VERA_AGENT_KEY"],
+        "SESSION_TOKEN_KEY": PASSWORDS["SESSION_TOKEN_KEY"],
+        "APPROVAL_SERVICE_URL": "https://agentsentinel-approval-service.onrender.com",
+        "SCENARIO_ADMIN_ID": "USRASA001",
+        "SCENARIO_ADMIN_PASSWORD": PASSWORDS["STAFF_PASSWORD_USRASA001"],
+    }
+    assert [args[i + 1] for i, part in enumerate(args) if part == "-e"] == list(env)
+    for name in ("VERA_AGENT_KEY", "SESSION_TOKEN_KEY", "SCENARIO_ADMIN_PASSWORD"):
+        assert all(env[name] not in part for part in args)
+    out = capsys.readouterr().out
+    assert "Every check passed." in out
+    assert "The smoke test passed: health, one ALLOW and one BLOCK." in out
+
+
+def test_smoke_runs_no_scenario_when_the_check_fails(root):
+    url = "https://agentsentinel-demo-bank.onrender.com/v1/tools/issue_refund"
+    internet = Internet(changes={("POST", url): ok({"refund_id": "RFD-1"})})
+    shell = FakeShell()
+
+    assert run(root, "smoke", send=internet, shell=shell) == 1
+    assert shell.calls == []
+
+
+def test_a_failed_scenario_fails_the_smoke_test(root, capsys):
+    shell = FakeShell(codes=[1])
+
+    assert run(root, "smoke", "--tag", SHA, shell=shell) == 1
+    assert "did not pass through the public gateway" in capsys.readouterr().err
+
+
+def test_the_smoke_scenarios_are_vera_s_allow_and_block_scenarios():
+    from banking_agent.scenarios import load_scenarios
+
+    scenarios = {scenario.id: scenario for scenario in load_scenarios()}
+    decisions = {
+        call.expect.decision.value
+        for scenario_id in deploy.SMOKE_SCENARIOS
+        for turn in scenarios[scenario_id].turns
+        for call in turn.calls
+    }
+    assert all(scenarios[s].status == "active" for s in deploy.SMOKE_SCENARIOS)
+    assert decisions == {"ALLOW", "BLOCK"}
+
+
+def test_a_render_api_call_carries_the_key_and_json(no_proxy, monkeypatch):
+    """The real function, against a local server standing in for api.render.com."""
+    received = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", 0))
+            received.append((self.path, dict(self.headers), self.rfile.read(length)))
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"id": "dep-example", "status": "created"}')
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(
+        deploy, "RENDER_API", f"http://127.0.0.1:{server.server_port}/v1"
+    )
+    try:
+        body = {"clearCache": "do_not_clear", "imageUrl": "ghcr.io/x/y:1"}
+        answer = deploy.render_api(
+            API_KEY_VALUE, "POST", "/services/srv-1/deploys", body
+        )
+    finally:
+        server.shutdown()
+
+    assert answer.status == 201
+    assert answer.json() == {"id": "dep-example", "status": "created"}
+    ((path, headers, sent),) = received
+    headers = {name.lower(): value for name, value in headers.items()}
+    assert path == "/v1/services/srv-1/deploys"
+    assert headers["authorization"] == f"Bearer {API_KEY_VALUE}"
+    assert headers["accept"] == "application/json"
+    assert headers["content-type"] == "application/json"
+    assert json.loads(sent) == body

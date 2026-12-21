@@ -1,0 +1,5 @@
+# What render/deploy.py needs beyond Python's standard library (US-11a): psycopg for the
+# database checks, PyYAML to read the Blueprint. The Deploy workflow installs these;
+# requirements-dev.txt already has both, at the same versions.
+psycopg[binary]==3.3.9
+pyyaml==6.0.4
