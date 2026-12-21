@@ -5,7 +5,7 @@ AgentSentinel's public demo on Render's free tier: the seven services Docker Com
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-11a (#227 the service keys, #228 this deployment; later #229 the CD job and smoke test, #230 the live URL and the guide to recreating the database, #231 the threat model); US-11b (the final database on 23 January 2027) |
+| Stories | US-11a (#227 the service keys, #228 the first deployment, #229 deploying from main with a smoke test; later #230 the live URL and the guide to recreating the database, #231 the threat model); US-11b (the final database on 23 January 2027) |
 | Requirements | NFR-04, NFR-10, NFR-14 |
 | Decision records | [ADR-009](../docs/adr/ADR-009-render-free-tier.md) (Render's free tier), [ADR-027](../docs/adr/ADR-027-render-blueprints.md) (these Blueprints) |
 
@@ -22,7 +22,7 @@ AgentSentinel's public demo on Render's free tier: the seven services Docker Com
 | Web service `agentsentinel-gateway` | `gateway` | `services.render.yaml` | `/healthz` |
 | Web service `agentsentinel-dashboard` | `dashboard` | `services.render.yaml` | `/healthz` |
 
-Everything runs on the free plan in Render's Ohio region, in the United States, where the examiners are. Each service runs `ghcr.io/olumafecode/agentsentinel/<image>:main`, which the Images workflow tags after its vulnerability scan on main. Compose's three setup jobs run from `deploy.py` instead, because free services cannot run one-off jobs. Vera is not a service; the CD job's smoke test will run her scenarios against the gateway (US-11a.4).
+Everything runs on the free plan in Render's Ohio region, in the United States, where the examiners are. The Blueprint names each service's image as `ghcr.io/olumafecode/agentsentinel/<image>:main`, which the Images workflow tags after its vulnerability scan on main; the Deploy workflow deploys each commit's own tag. Compose's three setup jobs run from `deploy.py` instead, because free services cannot run one-off jobs. Vera is not a service; the smoke test runs two of her scenarios against the public gateway.
 
 Render's health check is each service's liveness path, the one the Kubernetes liveness probe uses. Render calls it every few seconds; the gateway's and the dashboard's readiness paths call other services, so they would keep every service awake and use up the 750 free hours a month. Readiness is checked by the dashboard's service health panel and by `py render/deploy.py check`.
 
@@ -38,7 +38,7 @@ No setting value that is secret is in this folder. Each one comes from one of th
 
 The rest are the same values as in `docker-compose.yml`, plus `PORT`, which tells Render the port each image listens on. Two Compose settings are left out on purpose: `DEMO_ADMIN_KEY`, so the bank's reset endpoint stays off (the bank keeps its data in memory, so each restart returns it to its seeded state), and `DASHBOARD_SECURE_COOKIES`, which keeps its default, true, behind HTTPS.
 
-`.env.render`, at the repository root, holds what the deployment needs from you: the database's two addresses, which you paste in, and the passwords and keys `py render/deploy.py env` makes. Git ignores it, as it ignores `.env`. Keep it; the database was set up with its passwords. When it does not exist, `deploy.py` reads every setting from the environment instead, which is how the CD job will pass them from GitHub secrets.
+`.env.render`, at the repository root, holds what the deployment needs from you: the database's two addresses, which you paste in, and the passwords and keys `py render/deploy.py env` makes. Git ignores it, as it ignores `.env`. Keep it; the database was set up with its passwords. When it does not exist, `deploy.py` reads every setting from the environment instead, which is how the Deploy workflow passes them from its GitHub environment. `py render/deploy.py env --update` adds any setting a newer `deploy.py` needs to an existing `.env.render`, and keeps every value it has.
 
 ## First deployment
 
@@ -89,9 +89,58 @@ You need Docker Desktop running, Python with `requirements-dev.txt` installed, a
 
 The explanation service, the approval service, the gateway and the dashboard connect at the database's internal address, so their readiness shows they reach it over Render's private network.
 
+## Deploying from main
+
+Every merge to main deploys the public demo (US-11a.4). The Deploy workflow, `.github/workflows/deploy.yml`, starts once the Images workflow has pushed a commit's images from main. It then runs, for that commit:
+
+| Step | What it does |
+|---|---|
+| Wait for CI | Waits for the CI workflow on the same commit, and deploys nothing unless it passed |
+| `py render/deploy.py database --tag <commit>` | The commit's own setup images against the database, as in the first deployment |
+| `py render/deploy.py release --tag <commit>` | Asks Render to deploy the commit's image to each of the seven services, and waits until every deploy is live. Render keeps the running instance until the new one passes its health check, so the demo stays up |
+| `py render/deploy.py smoke --tag <commit>` | The same checks as `check`: it wakes every service, timing each, checks each is ready on the database, and checks criterion 2's refusals. Then the commit's banking-agent image runs Vera's UC-01 (ALLOW) and UC-04 (BLOCK) through the public gateway, giving Vera a clean record first as every scenario run does |
+
+UC-01 and UC-04 pass on a database that keeps every earlier run's actions: `tests/acceptance/test_smoke_scenarios.py` runs them twelve times on one audit trail. UC-06 is left out, because it expects a fresh trail. The smoke test's actions stay in the audit trail, as Vera's, with the administrator's releases that give her a clean record.
+
+Deployments take turns, and a newer commit replaces an older one still waiting. GitHub lists each deployment under the repository's environment `public-demo`, with the dashboard's address. To deploy a commit again, open the Deploy workflow's run in the Actions tab and re-run it.
+
+### Its settings
+
+The workflow reads its settings from the GitHub environment `public-demo`, which only main may deploy from, so no workflow run for another branch can read its secrets. Each step gets only the settings its command needs.
+
+| In `public-demo` | Settings |
+|---|---|
+| Secrets | `RENDER_API_KEY`, `RENDER_DATABASE_EXTERNAL_URL`, the four role passwords, the five staff passwords, `VERA_AGENT_KEY` and `SESSION_TOKEN_KEY` |
+| Variables | Each service's ID on Render: `RENDER_GATEWAY_ID`, `RENDER_DASHBOARD_ID`, `RENDER_OPA_ID`, `RENDER_RISK_ENGINE_ID`, `RENDER_RAG_SERVICE_ID`, `RENDER_APPROVAL_SERVICE_ID`, `RENDER_BANK_ID`; and any `RENDER_..._URL` that `.env.render` gives |
+
+`RENDER_API_KEY` is a Render API key with only the Deploys: Run permission. It can start, cancel and read deploys, and change nothing else on Render.
+
+### Setting it up, once
+
+Before the Deploy workflow first runs, put its settings in GitHub from `.env.render`. You need GitHub's command line, `gh`, signed in as an administrator of the repository.
+
+1. **Make the Render API key.** In Render: Account Settings, API Keys, Create API key. Name it `agentsentinel-deploy`, choose the workspace that holds the AgentSentinel services, and give it only Deploys: Run. Generate it and copy it; Render shows it once.
+2. **Add the new settings to `.env.render`**:
+   ```
+   py render/deploy.py env --update
+   ```
+3. **Fill them in.** Paste the key into `RENDER_API_KEY`. For each service, open its page in Render and copy the ID from the page's address, the part that starts `srv-`, into its `RENDER_..._ID` setting.
+4. **Install and sign in to `gh`** (on Windows, in a new terminal after installing):
+   ```
+   winget install --id GitHub.cli -e
+   gh auth login
+   ```
+5. **Put the settings in GitHub**:
+   ```
+   py render/deploy.py github
+   ```
+   It creates the environment `public-demo` open only to main, then sets the secrets, passing each to `gh` on standard input, and the variables.
+
+`py render/deploy.py smoke` also runs from your machine, against the `main` images, and `py render/deploy.py release --tag <commit>` deploys a commit's images by hand.
+
 ## Later
 
-- `py render/deploy.py database` is safe to run again: the setup changes only what is missing or out of date. The CD job will run it on every deployment, with `--tag` set to the commit (US-11a.4).
+- `py render/deploy.py database` is safe to run again: the setup changes only what is missing or out of date. The Deploy workflow runs it on every deployment, with `--tag` set to the commit.
 - A change to either Blueprint on main is applied by Render. A setting asked for once (`sync: false`) is not asked for again; change it on the service's Environment page.
 - A free database expires 30 days after it is created. The final one is created on 23 January 2027 (US-11b); the guide to recreating it comes with US-11a.5.
 - A service sleeps after 15 minutes without a request and takes up to a minute to wake. A call to the gateway before OPA and the risk engine are awake is blocked, because the gateway fails closed; open the dashboard's service health panel first.
