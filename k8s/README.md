@@ -1,11 +1,11 @@
 # Kubernetes profile
 
-AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits, probes, self-healing, NetworkPolicy that stops Vera reaching the bank directly, and a gateway that scales with its load now, then rolling updates. The public demo runs on Render, which is not Kubernetes.
+AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits, probes, self-healing, NetworkPolicy that stops Vera reaching the bank directly, a gateway that scales with its load, and rolling updates that can be undone. The public demo runs on Render, which is not Kubernetes.
 
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI, #220 probes and self-healing, #221 NetworkPolicy and the bypass test), US-23b (#223 the shared record of decisions, #224 the autoscaler; later #225 rolling updates); later US-09 (metrics) |
+| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI, #220 probes and self-healing, #221 NetworkPolicy and the bypass test), US-23b (#223 the shared record of decisions, #224 the autoscaler, #225 rolling updates and rollback); later US-09 (metrics) |
 | Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10, NFR-14 |
 | Decision records | [ADR-026](../docs/adr/ADR-026-kubernetes-profile.md), [ADR-028](../docs/adr/ADR-028-shared-decision-record.md) (more than one gateway); both profiles in [ADR-006](../docs/adr/ADR-006-dual-deployment-profile.md) |
 
@@ -19,7 +19,7 @@ Everything is in the namespace `agentsentinel`.
 | Jobs `audit-setup`, `rag-setup`, `approval-setup` | `audit`, `rag-setup`, `approval-setup` | | Each waits for PostgreSQL, then sets up its schema and role |
 | Deployment `opa` | `opa` | 1 | The bank's policy bundle |
 | Deployment `demo-bank` | `demo-bank` | 1 | One copy: the bank keeps its data in memory (ADR-011) |
-| Deployment `risk-engine` | `risk-engine` | 2 | No state, so one keeps answering while the other is replaced |
+| Deployment `risk-engine` | `risk-engine` | 2 | No state, so one keeps answering while the other is replaced. A new image replaces them one at a time (see Rolling updates) |
 | Deployment `rag-service` | `rag-service` | 1 | |
 | Deployment `approval-service` | `approval-service` | 1 | |
 | Deployment and HorizontalPodAutoscaler `gateway` | `gateway` | 2 to 5 | The autoscaler sets how many. They share their record of decisions in PostgreSQL, so a request that reaches two is decided once (ADR-028), and the others keep answering while one is replaced |
@@ -58,6 +58,17 @@ The CPU figures come from metrics-server, which k3s runs already, so nothing mor
 The gateway's Deployment gives no `replicas`, because a number there would undo the autoscaler's every time `up` applies the manifests. On a cluster made before the autoscaler, the first `up` therefore drops the gateway to one copy for a moment, until the autoscaler brings back the second.
 
 A copy that is being removed keeps answering for five seconds while its Service stops sending it new connections, then finishes the requests it has.
+
+## Rolling updates
+
+A new risk engine image replaces its copies one at a time (US-23b, AT-15). Its Deployment sets `maxSurge: 1` and `maxUnavailable: 0`: Kubernetes starts one extra copy on the new image, and removes an old copy only once the new one passes its readiness check. So two copies answer throughout, and an image that never becomes ready replaces nothing: the release stops there, with the old copies still answering, until someone rolls it back. As in the gateway, a copy that is being removed keeps answering for five seconds first.
+
+```
+kubectl set image -n agentsentinel deployment/risk-engine risk-engine=<image>   # release
+kubectl rollout undo -n agentsentinel deployment/risk-engine                    # go back
+```
+
+Kubernetes keeps each earlier release, so going back needs no build. `up` always puts the risk engine back on the image built from your files.
 
 ## NetworkPolicy
 
@@ -101,6 +112,7 @@ py k8s/cluster.py scenarios     # run Vera's scenarios in the cluster
 py k8s/cluster.py heal          # AT-14: delete pods and watch Kubernetes replace them
 py k8s/cluster.py bypass        # check the agent cannot reach the bank directly
 py k8s/cluster.py scale         # load the gateway and watch the autoscaler add copies
+py k8s/cluster.py rollout       # AT-15: release a risk engine image and roll it back
 py k8s/cluster.py down          # delete the cluster, its database included
 ```
 
@@ -125,6 +137,15 @@ Staff sign in to the dashboard on http://localhost:8080 with the same staff IDs 
 
 The load is one lookup, sent again and again from Vera's image under her agent label. The first is decided and run; the gateways answer every copy of it from the record they share. So the load costs CPU at every gateway, but it adds one action to the audit trail and cannot use up Vera's velocity limits or get her quarantined. `scale` fails if any copy was decided again, which tests US-23b's first criterion on the cluster too. It is not a measure of decision speed: US-27 does that with Locust. Run `scenarios` first if you need both, since they expect a fresh stack.
 
+`rollout` is AT-15, US-23b's third criterion. It builds the risk engine as a new image, `agentsentinel/risk-engine:next`, loads it into the cluster, and then:
+
+1. Releases the new image, and waits until it runs in both copies with their health checks passing.
+2. Rolls back, and waits until the old image is back in both.
+3. Releases a wrong image, OPA's, which starts but never answers the risk engine's health checks. For 45 seconds both old copies must stay ready and the wrong one must not.
+4. Rolls that back too.
+
+It shows how many copies of each image are ready at every change. Every few seconds it also asks the gateway whether it reaches the risk engine; two misses in a row fail the test, and the total is shown at the end. If a step fails, it puts the old image back. The new image has the same code as the old one with a different label, so `rollout` changes no data and no decision, and can run before or after `scenarios`. It takes a few minutes.
+
 `cluster.py` only ever acts on the context `k3d-agentsentinel` and the namespace `agentsentinel`. k3d makes `k3d-agentsentinel` your current kubectl context, so you can look around:
 
 ```
@@ -143,7 +164,7 @@ After a change to `.env`, run `down` and then `up`: the database keeps the passw
 - `tests/test_kubernetes_manifests.py` also checks that each service's readiness probe asks what its Compose health check asks, and that no liveness probe asks another service.
 - It compares the NetworkPolicy with every pod's settings: each pod can connect to every service it has an address for, and to no other. It also checks that the bank's policy and the agent's policy each keep the agent from the bank on their own.
 - `tests/acceptance/test_gateway_load.py` runs the load's script against the real gateway and checks that only its first request is decided.
-- The cluster itself runs on your machine: `heal` (AT-14), `bypass` and `scale` are recorded for the sprint review.
+- The cluster itself runs on your machine: `heal` (AT-14), `bypass`, `scale` and `rollout` (AT-15) are recorded for the sprint review.
 
 ## Rules for this folder
 
