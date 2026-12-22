@@ -50,7 +50,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: postgres
-          image: pgvector/pgvector:0.8.7-pg17
+          image: pgvector/pgvector:1.0.0-pg17
           imagePullPolicy: Never
           env:
             - name: POSTGRES_DB

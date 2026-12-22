@@ -30,7 +30,7 @@ AGENTSENTINEL_IMAGES = [
     "agentsentinel/dashboard:local",
     "agentsentinel/banking-agent:local",
 ]
-IMAGES = ["pgvector/pgvector:0.8.7-pg17", *AGENTSENTINEL_IMAGES]
+IMAGES = ["pgvector/pgvector:1.0.0-pg17", *AGENTSENTINEL_IMAGES]
 IN_CLUSTER = "\n".join(f"docker.io/{image}" for image in IMAGES)
 DEPLOYMENTS = "deployment.apps/dashboard\ndeployment.apps/gateway\n"
 NODE = "k3d-agentsentinel-server-0"
@@ -264,7 +264,7 @@ def test_an_image_that_did_not_reach_the_cluster_stops_the_run_before_deploying(
     assert run(["up"], shell, root) == 1
 
     assert (
-        "These images did not reach the cluster: pgvector/pgvector:0.8.7-pg17"
+        "These images did not reach the cluster: pgvector/pgvector:1.0.0-pg17"
         in capsys.readouterr().err
     )
     assert not any(command[:1] == ["kubectl"] for command in shell.commands)
@@ -399,7 +399,7 @@ def test_up_without_building_stops_when_an_image_is_missing(root, capsys):
 
 
 def test_up_pulls_the_database_image_when_docker_does_not_have_it(root):
-    database = "pgvector/pgvector:0.8.7-pg17"
+    database = "pgvector/pgvector:1.0.0-pg17"
     shell = FakeShell({("docker", "image", "inspect", database): [cluster.Result(1)]})
 
     assert run(["up"], shell, root) == 0
