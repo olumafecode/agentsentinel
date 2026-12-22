@@ -1,0 +1,76 @@
+# Sends the gateway copies of one request, so its autoscaler acts (US-23b.2): load.py says
+# how. It runs in Vera's image with her agent label, so the NetworkPolicy treats it as
+# the agent: it can reach the gateway and never the bank. Like her scenario runner, it
+# plays the customer's sign-in, so it gets SESSION_TOKEN_KEY (ADR-012).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gateway-load
+  labels:
+    app.kubernetes.io/name: gateway-load
+    app.kubernetes.io/component: agent
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway-load
+        app.kubernetes.io/component: agent
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway-load
+          image: agentsentinel/banking-agent:local
+          imagePullPolicy: Never
+          command:
+            - python
+            - /load/load.py
+          env:
+            - name: GATEWAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: GATEWAY_URL
+            - name: VERA_AGENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: VERA_AGENT_KEY
+            - name: SESSION_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: SESSION_TOKEN_KEY
+          resources:
+            requests:
+              cpu: 100m
+              memory: 96Mi
+            limits:
+              cpu: 1
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: load
+              mountPath: /load
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: load
+          configMap:
+            name: gateway-load
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

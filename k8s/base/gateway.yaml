@@ -19,10 +19,10 @@ metadata:
     app.kubernetes.io/name: gateway
     app.kubernetes.io/component: server
 spec:
-  # Two copies, which share their record of decisions by correlation ID in PostgreSQL
-  # (US-23b.1, ADR-028), so a request that reaches both is decided once. One keeps
-  # answering while the other is replaced.
-  replicas: 2
+  # No replicas here: the autoscaler below sets how many copies run, and a number here
+  # would put it back to that on every apply. The copies share their record of decisions
+  # by correlation ID in PostgreSQL (US-23b.1, ADR-028), so a request that reaches two
+  # is decided once. The others keep answering while one is replaced.
   selector:
     matchLabels:
       app.kubernetes.io/name: gateway
@@ -141,9 +141,17 @@ spec:
                   key: AUDIT_GATEWAY_DB_PASSWORD
             - name: AUDIT_DATABASE_URL
               value: postgresql://sentinel_gateway:$(AUDIT_GATEWAY_DB_PASSWORD)@postgres:5432/agentsentinel
+          # A copy that is being removed keeps answering for 5 seconds, while its
+          # Service stops sending it new connections; then it finishes what it has.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          # The autoscaler's target is a share of the CPU request. With 200m, five
+          # copies and the rest of the stack fit on two CPUs.
           resources:
             requests:
-              cpu: 100m
+              cpu: 200m
               memory: 128Mi
             limits:
               cpu: 1
@@ -161,3 +169,29 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+---
+# Runs two to five copies of the gateway (US-23b.2, NFR-05). When the copies' average CPU
+# passes 70% of their request, 140m each, it adds copies; two minutes after the load has
+# gone it removes them. The figures come from metrics-server, which k3s runs already.
+# Try it: py k8s/cluster.py scale
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gateway
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: gateway
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 120
