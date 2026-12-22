@@ -84,7 +84,7 @@ From the repository root: `py -m pytest services/audit-service -q`.
 The PostgreSQL tests (the store, the role's privileges and the tamper test, and AT-10 in `tests/acceptance`, which replays an incident from PostgreSQL and checks its chain) need a server and an account that can create databases. They are skipped unless `AUDIT_TEST_DATABASE_URL` is set; CI starts PostgreSQL and sets it. To run them on your machine, start a throwaway server and point the tests at it:
 
 ```
-docker run --rm -d --name audit-test-db -p 127.0.0.1:5433:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:0.8.7-pg17
+docker run --rm -d --name audit-test-db -p 127.0.0.1:5433:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:1.0.0-pg17
 $env:AUDIT_TEST_DATABASE_URL = "postgresql://postgres:postgres@localhost:5433/postgres"
 py -m pytest services/audit-service tests/acceptance -q
 docker stop audit-test-db
