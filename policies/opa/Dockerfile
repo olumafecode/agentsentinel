@@ -12,7 +12,7 @@
 # Every request but the health check needs OPA_TOKEN as a bearer token: OPA checks it
 # with the rule in system/authz.rego (US-11a, ADR-009). Set OPA_TOKEN in the
 # container's environment; without it, OPA answers only its health check.
-FROM openpolicyagent/opa:1.22.4-static AS opa
+FROM openpolicyagent/opa:1.23.3-static AS opa
 
 FROM busybox:1.37.0-musl
 
