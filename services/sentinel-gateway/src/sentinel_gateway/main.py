@@ -54,7 +54,13 @@ from sentinel_gateway.checks import Check
 from sentinel_gateway.config import ConfigError, Settings
 from sentinel_gateway.containment import containment_for
 from sentinel_gateway.control import AgentControl, ControlRefused
-from sentinel_gateway.decisions import CorrelationConflict, DecisionStore
+from sentinel_gateway.decisions import (
+    CorrelationConflict,
+    DecisionInProgress,
+    DecisionRecord,
+    DecisionRecordUnavailable,
+    decisions_for,
+)
 from sentinel_gateway.explanations import (
     DEFAULT_WORKERS,
     ExplanationRecorder,
@@ -112,6 +118,7 @@ def create_app(
     explainer: ExplanationService | None = None,
     explainer_client: httpx2.Client | None = None,
     explanation_workers: int = DEFAULT_WORKERS,
+    decisions: DecisionRecord | None = None,
     clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     """Build the gateway. Reads settings from the environment when none are given.
@@ -133,6 +140,10 @@ def create_app(
     ``staff`` replaces the client that asks the approval service at
     APPROVAL_SERVICE_URL who a staff token belongs to, for the kill switch and
     release; it uses ``approvals_client`` too.
+
+    ``decisions`` replaces the record of decisions by correlation ID, which is in
+    PostgreSQL beside the audit trail when the audit sink is the PostgreSQL store,
+    and in memory otherwise (decisions.py).
     """
     settings = settings or Settings.from_env()
     agents = AgentRegistry.load() if agents is None else agents
@@ -225,6 +236,7 @@ def create_app(
         else None
     )
     containment = containment_for(audit)
+    record = decisions if decisions is not None else decisions_for(audit, clock=clock)
     owns_staff = staff is None
     if staff is None:
         staff = StaffClient(
@@ -245,7 +257,7 @@ def create_app(
         agents=agents,
         tools=tools,
         orchestrator=orchestrator,
-        decisions=DecisionStore(clock=clock),
+        decisions=record,
         bank=bank,
         audit=audit,
         history=history_for(audit),
@@ -301,6 +313,32 @@ def create_app(
             "this correlation ID was already used for a different request",
         )
 
+    @app.exception_handler(DecisionInProgress)
+    async def decision_in_progress(_: Request, exc: DecisionInProgress) -> JSONResponse:
+        log.warning(
+            "a repeat of %s waited too long for its outcome", exc.correlation_id
+        )
+        return _error(
+            503,
+            "decision_in_progress",
+            "an identical request with this correlation ID is still being decided; "
+            "nothing was run for this one; try again",
+        )
+
+    @app.exception_handler(DecisionRecordUnavailable)
+    async def decision_record_unavailable(
+        _: Request, exc: DecisionRecordUnavailable
+    ) -> JSONResponse:
+        log.error(
+            "action refused because the record of decisions is unavailable: %s", exc
+        )
+        return _error(
+            503,
+            "decision_record_unavailable",
+            "the action was not evaluated because its correlation ID could not be "
+            "recorded; try again",
+        )
+
     @app.exception_handler(AuditUnavailable)
     async def audit_unavailable(_: Request, exc: AuditUnavailable) -> JSONResponse:
         log.error("action refused because the audit trail is unavailable: %s", exc)
@@ -317,26 +355,29 @@ def create_app(
 
     @app.get("/readyz", tags=["health"])
     def readyz() -> JSONResponse:
-        """Readiness: the audit trail can be written and the bank policy answers.
+        """Readiness: the audit trail can be written, the record of decisions can be
+        used and the bank policy answers.
 
-        Answers HTTP 503 while either is unavailable, because every action would be
-        refused or blocked until it is back. The risk engine is reported but does
+        Answers HTTP 503 while any of them is unavailable, because every action would
+        be refused or blocked until it is back. The risk engine is reported but does
         not decide readiness: without it, read-only lookups still go ahead (ADR-018).
         Nor does the explanation service: decisions never wait for it (ADR-019).
         Nor does the approval service: without it, an action that needs a person
         is blocked instead of held (ADR-020).
         """
         audit_ready = sink_ready(audit)
+        decisions_ready = record.ready()
         policy_ready = _policy_ready(policy)
         risk_ready = _risk_ready(risk)
         explanations_ready = _explanations_ready(explainer)
         approvals_state = _approvals_state(approvals)
-        ready = audit_ready and policy_ready
+        ready = audit_ready and decisions_ready and policy_ready
         return JSONResponse(
             status_code=200 if ready else 503,
             content={
                 "status": "ready" if ready else "not_ready",
                 "audit": "ready" if audit_ready else "unavailable",
+                "decisions": "ready" if decisions_ready else "unavailable",
                 "policy": "ready" if policy_ready else "unavailable",
                 "risk": "ready" if risk_ready else "unavailable",
                 "explanations": "ready" if explanations_ready else "unavailable",
@@ -357,7 +398,11 @@ def create_app(
             401: {"description": "The agent key is missing or wrong"},
             409: {"description": "The correlation ID was used for a different request"},
             413: {"description": "The body is larger than 64 KB"},
-            503: {"description": "The audit trail is unavailable; nothing was run"},
+            503: {
+                "description": "The audit trail or the record of decisions is "
+                "unavailable, or an identical request is still being decided; "
+                "nothing was run"
+            },
         },
     )
     async def evaluate(request: Request) -> JSONResponse:

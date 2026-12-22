@@ -62,7 +62,7 @@ from sentinel_gateway.containment import (
     ContainmentTrail,
     NoContainment,
 )
-from sentinel_gateway.decisions import DecisionStore
+from sentinel_gateway.decisions import DecisionRecord
 from sentinel_gateway.explanations import ExplanationRecorder, explain_request
 from sentinel_gateway.history import ActionHistory, Activity, NoHistory
 from sentinel_gateway.incidents import incident_for
@@ -118,7 +118,7 @@ class Gateway:
         agents: AgentRegistry,
         tools: ToolRegistry,
         orchestrator: Orchestrator,
-        decisions: DecisionStore,
+        decisions: DecisionRecord,
         bank: BankClient,
         audit: AuditSink,
         history: ActionHistory | None = None,

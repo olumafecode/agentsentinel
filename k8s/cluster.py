@@ -335,7 +335,7 @@ def scenarios(
 def heal(
     shell: Shell, *, sleep: Callable[[float], None], clock: Callable[[], float]
 ) -> None:
-    """AT-14: delete a risk engine pod, then the gateway's pod, and check that each
+    """AT-14: delete a risk engine pod, then a gateway pod, and check that each
     Deployment replaces it, with no help, within HEAL_SECONDS."""
     if not cluster_exists(shell):
         raise Failed(f"There is no cluster {CLUSTER}. Run: py k8s/cluster.py up", 2)
