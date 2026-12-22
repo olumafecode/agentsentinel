@@ -22,7 +22,7 @@ Everything is in the namespace `agentsentinel`.
 | Deployment `risk-engine` | `risk-engine` | 2 | No state, so one keeps answering while the other is replaced |
 | Deployment `rag-service` | `rag-service` | 1 | |
 | Deployment `approval-service` | `approval-service` | 1 | |
-| Deployment `gateway` | `gateway` | 1 | Replaced, never overlapped, until US-23b.1 shares its record of decisions (ADR-012) |
+| Deployment `gateway` | `gateway` | 2 | The two share their record of decisions in PostgreSQL, so a request that reaches both is decided once (ADR-028), and one keeps answering while the other is replaced |
 | Deployment `dashboard` and Ingress `dashboard` | `dashboard` | 1 | The only way in from outside: http://localhost:8080 |
 | Job `vera` (in `scenarios/`) | `vera` | | Vera's scenarios, run on demand |
 | Job `bypass-check` (in `bypass/`) | | | The bypass test, run on demand |
@@ -98,7 +98,7 @@ Staff sign in to the dashboard on http://localhost:8080 with the same staff IDs 
 
 `scenarios` first asks the gateway whether it is ready, then runs Vera's active scenarios as the Job `vera`, shows her results as they come and fails if any scenario fails. As in Compose, they expect a fresh stack: to run them again, `down` then `up`.
 
-`heal` is AT-14. It deletes one of the risk engine's two pods, then the gateway's pod, and passes when each Deployment has replaced the deleted pod with a new one that is ready, with no help, within three minutes. It shows how long each took, and, while the risk engine pod is replaced, how often the gateway still reached the risk engine: the other copy keeps answering. The gateway has one copy until US-23b.1, so it is unavailable until its new pod is ready. Run it after `up`; it changes no data, so `scenarios` can run before or after it.
+`heal` is AT-14. It deletes one of the risk engine's two pods, then one of the gateway's two, and passes when each Deployment has replaced the deleted pod with a new one that is ready, with no help, within three minutes. It shows how long each took, and, while the risk engine pod is replaced, how often the gateway still reached the risk engine: the other copy keeps answering. Run it after `up`; it changes no data, so `scenarios` can run before or after it.
 
 `bypass` checks US-23a's second criterion. First, from the gateway's pod, it checks that the bank answers, so a failure later shows the policy at work, not a bank that is down. Then it runs the Job `bypass-check` (`bypass/`), which the policies treat exactly as Vera: her image and her agent label. Unlike Vera, it is given the bank's address. From there, a direct call to the bank must fail at the connection, after the bank's name resolved, while the gateway answers. `bypass` changes no data. `scenarios`, run on a fresh stack, then shows Vera's calls through the gateway working with the policies in place.
 

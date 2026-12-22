@@ -44,6 +44,7 @@ def test_liveness_and_readiness(gateway):
     assert gateway.get("/readyz").json() == {
         "status": "ready",
         "audit": "ready",
+        "decisions": "ready",
         "policy": "ready",
         "risk": "ready",
         "explanations": "ready",

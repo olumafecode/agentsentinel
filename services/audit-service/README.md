@@ -7,7 +7,7 @@ Stores the hash-linked audit trail in PostgreSQL and checks it. The gateway writ
 | First built in | Sprint 1, extended in Sprint 3 |
 | Stories | US-19 (tasks US-19.1 to US-19.5); US-06b (US-06b.2 the timeline command) |
 | Requirements | FR-13, FR-14; NFR-06, NFR-11 |
-| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) (the reader role), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) (incidents and quarantine), [ADR-025](../../docs/adr/ADR-025-incident-timeline.md) (the timeline) |
+| Decision records | [ADR-005](../../docs/adr/ADR-005-postgresql-pgvector.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-022](../../docs/adr/ADR-022-dashboard-approval-screens.md) (the reader role), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md) (incidents and quarantine), [ADR-025](../../docs/adr/ADR-025-incident-timeline.md) (the timeline), [ADR-028](../../docs/adr/ADR-028-shared-decision-record.md) (the gateway's record of decisions) |
 
 ## What is stored
 
@@ -18,6 +18,8 @@ Schema `audit` in the shared PostgreSQL database:
 | `audit.events` | Every audit event, in the shape of the AuditEvent entity in `data/synthetic/models.py`, with `previous_event_hash` and `event_hash` |
 | `audit.tool_calls` | Every well-formed action Vera proposed, one row per correlation ID (the ToolCall entity) |
 | `audit.schema_migrations` | Which migrations have run |
+
+Beside it, in schema `gateway`, migration 005 creates `gateway.decisions`: the gateway's record of decisions by correlation ID, which every gateway replica shares (US-23b.1, ADR-028). It is not part of the audit trail. The gateway claims a correlation ID there for the first copy of a request, stores the outcome once it is decided, gives up a claim whose decision failed, and removes rows after an hour, through `claim_decision`, `decision`, `keep_decision` and `release_decision`.
 
 ## Incidents and containment
 
@@ -34,8 +36,8 @@ Each event's hash follows the audit hash rule in `data/synthetic/README.md`: SHA
 
 ## Append-only
 
-- The gateway connects as `sentinel_gateway`, a role that can insert and read audit rows and nothing else. Updates, deletes, truncation and schema changes are refused with "permission denied".
-- The dashboard connects as `audit_reader`, a role that can only read `audit.events`. It cannot read the other tables or write anything. It can sign in only once `migrate` has given it a password; running `migrate` without `AUDIT_READER_DB_PASSWORD` takes the sign-in away again.
+- The gateway connects as `sentinel_gateway`, a role that can insert and read audit rows and nothing else. Updates, deletes, truncation and schema changes are refused with "permission denied". Its only other right is to select, insert, update and delete rows of `gateway.decisions`, outside the audit trail.
+- The dashboard connects as `audit_reader`, a role that can only read `audit.events`. It cannot read the other tables, `gateway.decisions` included, or write anything. It can sign in only once `migrate` has given it a password; running `migrate` without `AUDIT_READER_DB_PASSWORD` takes the sign-in away again.
 - A trigger refuses updates, deletes and truncation for every role, the table owner included.
 - Someone who owns the tables can still switch the trigger off and edit a row. `verify-chain` then reports the exact event that was changed.
 

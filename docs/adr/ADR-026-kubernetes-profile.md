@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted |
+| Status | Accepted; the gateway's one copy with `Recreate` is replaced by two by [ADR-028](ADR-028-shared-decision-record.md) |
 | Date | 2026-12-18 |
 | Deciders | Product Owner, Scrum Master, Code Owners |
 | Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10, NFR-14 |

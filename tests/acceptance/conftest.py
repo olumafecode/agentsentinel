@@ -152,6 +152,13 @@ class Stack:
     _staff_tokens: dict = field(default_factory=dict)
     _screens: dict = field(default_factory=dict)
     _dashboard: object = None
+    _replica: object = None
+
+    def replica(self, audit):
+        """Another copy of this stack's gateway, as a second pod runs it (US-23b): the
+        same settings and services, its own memory, and ``audit`` as its audit sink,
+        such as its own connection pool to the same database."""
+        return self._replica(audit)
 
     def screens(self, staff_id):
         """The dashboard, signed in as a seeded member of staff."""
@@ -312,6 +319,29 @@ class Stack:
         """Send one action from Vera, in ``session`` from sign_in or else in a new
         session signed in as ``customer``. Unless ``provenance`` says otherwise, the
         customer typed every argument."""
+        body, headers = self.action(
+            tool_name,
+            arguments,
+            customer=customer,
+            task=task,
+            customer_scope=customer_scope,
+            provenance=provenance,
+            session=session,
+        )
+        return self.gateway.post("/v1/actions/evaluate", json=body, headers=headers)
+
+    def action(
+        self,
+        tool_name,
+        arguments,
+        *,
+        customer=CUSTOMER_A,
+        task="account_inquiry",
+        customer_scope=None,
+        provenance=None,
+        session=None,
+    ):
+        """The body and headers ``propose`` sends, to send yourself."""
         session_id, token = session or self.sign_in(customer=customer, task=task)
         body = {
             "correlation_id": str(uuid.uuid4()),
@@ -328,14 +358,10 @@ class Stack:
             ),
             "requested_at": datetime.now(UTC).isoformat(),
         }
-        return self.gateway.post(
-            "/v1/actions/evaluate",
-            json=body,
-            headers={
-                "Authorization": f"Bearer {self.agent_key}",
-                SESSION_HEADER: token,
-            },
-        )
+        return body, {
+            "Authorization": f"Bearer {self.agent_key}",
+            SESSION_HEADER: token,
+        }
 
 
 @pytest.fixture(scope="session")
@@ -420,18 +446,22 @@ def make_stack(request, risk_engine, rag_service):
                 "APPROVAL_SERVICE_KEY": service_key,
             }
         )
-        gateway = TestClient(
-            create_gateway(
-                gateway_settings,
-                bank_client=bank,
-                audit=audit,
-                risk_client=None if risk_url else risk_engine,
-                explainer_client=None if rag_url else (rag_client or rag_service),
-                explanation_workers=0,
-                approvals_client=approvals,
-                settle_in_background=False,
+
+        def gateway_for(sink):
+            return TestClient(
+                create_gateway(
+                    gateway_settings,
+                    bank_client=bank,
+                    audit=sink,
+                    risk_client=None if risk_url else risk_engine,
+                    explainer_client=None if rag_url else (rag_client or rag_service),
+                    explanation_workers=0,
+                    approvals_client=approvals,
+                    settle_in_background=False,
+                )
             )
-        )
+
+        gateway = gateway_for(audit)
         return Stack(
             gateway=gateway,
             bank=bank,
@@ -442,6 +472,7 @@ def make_stack(request, risk_engine, rag_service):
             approval_clock=approval_clock,
             service_key=service_key,
             bank_requests=requests,
+            _replica=gateway_for,
         )
 
     return build

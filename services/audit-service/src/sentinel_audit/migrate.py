@@ -1,4 +1,5 @@
-"""Creates and updates the audit schema (US-19.1).
+"""Creates and updates the audit schema (US-19.1), and beside it the gateway's record
+of decisions by correlation ID (US-23b.1, ADR-028).
 
 Migrations are the numbered SQL files in ``sentinel_audit/migrations``. Each runs
 once, in order, and is recorded in ``audit.schema_migrations``. Everything happens in
