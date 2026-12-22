@@ -46,8 +46,18 @@ updates:
       # BusyBox 1.38 is its development line (Docker tags it "unstable"); stay on 1.37.
       - dependency-name: "busybox"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
-  # The PostgreSQL image in docker-compose.yml
+  # The PostgreSQL image in docker-compose.yml. Dependabot changes it only there, and
+  # the tests fail while Compose and Kubernetes name different tags, so take an update
+  # by hand, in one pull request that changes every place with the old tag: Compose,
+  # k8s/base, ci.yml, tests/test_kubernetes_cluster.py and the audit service's README.
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # pgvector stays on 0.8. The 1.0.0 image also moves from Debian bookworm to
+      # trixie, which can put the text indexes of a database volume made on bookworm
+      # out of order, and nothing here uses what 1.0 adds: the explanation service
+      # searches without an index.
+      - dependency-name: "pgvector/pgvector"
+        update-types: ["version-update:semver-major"]
