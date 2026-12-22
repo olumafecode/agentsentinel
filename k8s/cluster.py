@@ -7,6 +7,7 @@ From the repository root, with Docker Desktop running and k3d and kubectl instal
     py k8s/cluster.py heal          AT-14: delete pods and watch Kubernetes replace them
     py k8s/cluster.py bypass        check the agent cannot reach the bank directly
     py k8s/cluster.py scale         load the gateway and watch the autoscaler add copies
+    py k8s/cluster.py rollout       AT-15: release a risk engine image and roll it back
     py k8s/cluster.py down          delete the cluster, its database included
 
 "up" builds the images with Docker Compose, so both profiles run the same images
@@ -57,6 +58,17 @@ AUTOSCALER = "horizontalpodautoscalers.v2.autoscaling"
 SETTLE_SECONDS = 600
 """How long the autoscaler may take to have CPU figures and run its fewest copies: it
 removes copies two minutes after the load has gone (k8s/base/gateway.yaml)."""
+RELEASED = "risk-engine"
+"""The Deployment AT-15 releases a new image to; its container has the same name."""
+OLD_IMAGE = "agentsentinel/risk-engine:local"
+NEW_IMAGE = "agentsentinel/risk-engine:next"
+WRONG_IMAGE = "agentsentinel/opa:local"
+"""Released by mistake in AT-15: OPA's image starts and keeps running, but never
+answers the risk engine's health checks. "up" has loaded it already."""
+ROLLOUT_SECONDS = 300
+"""How long Kubernetes may take to replace both copies."""
+WRONG_SECONDS = 45
+"""How long the wrong image is watched, to see that it replaces nothing."""
 SETUP_JOBS = "app.kubernetes.io/component=setup"
 SCENARIO_JOB = "vera"
 TOOLS = ("docker", "k3d", "kubectl")
@@ -190,6 +202,9 @@ def main(
     commands.add_parser(
         "scale", help="load the gateway and watch the autoscaler add copies"
     )
+    commands.add_parser(
+        "rollout", help="AT-15: release a risk engine image and roll it back"
+    )
     commands.add_parser("down", help="delete the cluster and everything in it")
     args = parser.parse_args(argv)
 
@@ -212,6 +227,8 @@ def main(
             bypass(shell, sleep=sleep, clock=clock)
         elif args.command == "scale":
             scale(shell, sleep=sleep, clock=clock)
+        elif args.command == "rollout":
+            rollout(shell, sleep=sleep, clock=clock)
         else:
             down(shell)
     except Failed as exc:
@@ -429,11 +446,14 @@ def ready_pods(shell: Shell, name: str) -> list[str]:
     return sorted(
         pod["metadata"]["name"]
         for pod in json.loads(answer.out)["items"]
-        if not pod["metadata"].get("deletionTimestamp")
-        and any(
-            condition.get("type") == "Ready" and condition.get("status") == "True"
-            for condition in pod.get("status", {}).get("conditions") or []
-        )
+        if not pod["metadata"].get("deletionTimestamp") and is_ready(pod)
+    )
+
+
+def is_ready(pod: dict) -> bool:
+    return any(
+        condition.get("type") == "Ready" and condition.get("status") == "True"
+        for condition in pod.get("status", {}).get("conditions") or []
     )
 
 
@@ -698,6 +718,258 @@ def report_the_load(shell: Shell) -> None:
     if answers:
         others = ", ".join(f"{count} {what}" for what, count in sorted(answers.items()))
         say(f"Other answers: {others}")
+
+
+@dataclass(frozen=True)
+class Copy:
+    """One of the risk engine's pods that is not being removed."""
+
+    name: str
+    image: str
+    ready: bool
+    running: bool
+    """Its container has started; the health checks decide whether it is ready."""
+
+
+class Availability:
+    """Whether the gateway reaches the risk engine, looked at again and again while the
+    copies change. Two misses in a row are a gap in the service, so the test fails."""
+
+    def __init__(self, shell: Shell) -> None:
+        self._shell = shell
+        self._missed = 0
+        self.checks = self.reached = 0
+
+    def check(self) -> None:
+        self.checks += 1
+        if gateway_reaches(self._shell, "risk"):
+            self.reached += 1
+            self._missed = 0
+            return
+        self._missed += 1
+        if self._missed == 2:
+            raise Failed(
+                "The gateway could not reach the risk engine twice in a row, so the "
+                "service did not stay available."
+            )
+
+
+def rollout(
+    shell: Shell, *, sleep: Callable[[float], None], clock: Callable[[], float]
+) -> None:
+    """AT-15: release a new risk engine image, then roll it back. Then release a wrong
+    image: its health checks must stop it replacing a copy that works, and rolling back
+    must remove it. The gateway must reach the risk engine throughout."""
+    if not cluster_exists(shell):
+        raise Failed(f"There is no cluster {CLUSTER}. Run: py k8s/cluster.py up", 2)
+    wait_for_gateway(shell, sleep=sleep, clock=clock)
+    desired = desired_replicas(shell, RELEASED)
+    if not runs_only(copies(shell), OLD_IMAGE, desired):
+        show_pods(shell)
+        raise Failed(
+            f"The risk engine does not have {desired} ready copies of {OLD_IMAGE}, so "
+            "the test cannot start. Run: py k8s/cluster.py up"
+        )
+
+    say(f"Building the new image {NEW_IMAGE}")
+    # The label makes it a different image even when the code has not changed. Without
+    # a provenance record it is stored as Compose stores the others, so it loads alike.
+    _check(
+        shell.run(
+            [
+                "docker",
+                "build",
+                "--file",
+                "services/risk-engine/Dockerfile",
+                "--label",
+                "org.opencontainers.image.version=next",
+                "--provenance=false",
+                "--tag",
+                NEW_IMAGE,
+                ".",
+            ]
+        )
+    )
+    load_images(shell, [NEW_IMAGE], docker_platform(shell))
+
+    service = Availability(shell)
+    watch = {"sleep": sleep, "clock": clock}
+    undo = kubectl("rollout", "undo", f"deployment/{RELEASED}")
+    try:
+        say(f"AT-15: releasing {NEW_IMAGE}")
+        _check(shell.run(set_image(NEW_IMAGE)))
+        took = watch_the_rollout(shell, service, NEW_IMAGE, desired, **watch)
+        say(f"The new image runs in every copy after {took:.0f} seconds, all ready")
+        show_releases(shell)
+
+        say("AT-15: rolling back")
+        _check(shell.run(undo))
+        took = watch_the_rollout(shell, service, OLD_IMAGE, desired, **watch)
+        say(f"The old image is back in every copy after {took:.0f} seconds")
+
+        say(f"AT-15: releasing a wrong image, {WRONG_IMAGE}")
+        _check(shell.run(set_image(WRONG_IMAGE)))
+        watch_the_wrong_image(shell, service, desired, **watch)
+        show_releases(shell)
+
+        say("AT-15: rolling back the wrong image")
+        _check(shell.run(undo))
+        took = watch_the_rollout(shell, service, OLD_IMAGE, desired, **watch)
+        say(f"Only the old image runs again after {took:.0f} seconds")
+    except Failed:
+        show_releases(shell)
+        say(f"Putting the risk engine back on {OLD_IMAGE}")
+        shell.run(set_image(OLD_IMAGE))
+        raise
+    show_releases(shell)
+    say(
+        f"The gateway reached the risk engine in {service.reached} of "
+        f"{service.checks} checks along the way"
+    )
+    say(
+        "AT-15 passed: the new image rolled out with its health checks passing, "
+        "rolling back restored the old one, and a wrong image replaced nothing."
+    )
+
+
+def set_image(image: str) -> list[str]:
+    return kubectl("set", "image", f"deployment/{RELEASED}", f"{RELEASED}={image}")
+
+
+def copies(shell: Shell) -> list[Copy]:
+    """The risk engine's pods, without those being removed."""
+    answer = shell.run(
+        kubectl(
+            "get",
+            "pods",
+            "--selector",
+            f"app.kubernetes.io/name={RELEASED}",
+            "--output",
+            "json",
+        ),
+        capture=True,
+    )
+    _check(answer)
+    return [
+        Copy(
+            name=pod["metadata"]["name"],
+            image=pod["spec"]["containers"][0]["image"],
+            ready=is_ready(pod),
+            running=any(
+                "running" in (container.get("state") or {})
+                for container in pod.get("status", {}).get("containerStatuses") or []
+            ),
+        )
+        for pod in json.loads(answer.out)["items"]
+        if not pod["metadata"].get("deletionTimestamp")
+    ]
+
+
+def runs_only(found: Sequence[Copy], image: str, desired: int) -> bool:
+    """Every copy runs this image and is ready, and there are as many as asked for."""
+    return len(found) == desired and all(
+        copy.image == image and copy.ready for copy in found
+    )
+
+
+def watch_the_rollout(
+    shell: Shell,
+    service: Availability,
+    image: str,
+    desired: int,
+    *,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> float:
+    """Show the copies at each change until only ready copies of this image are left.
+    Returns how many seconds that took."""
+    started = clock()
+    last = None
+    while True:
+        service.check()
+        found = copies(shell)
+        now = describe_copies(found)
+        if now != last:
+            say(f"{clock() - started:3.0f} s: {now}")
+            last = now
+        if runs_only(found, image, desired):
+            return clock() - started
+        if clock() - started >= ROLLOUT_SECONDS:
+            raise Failed(
+                f"{image} was not in every copy, ready, within {ROLLOUT_SECONDS} "
+                "seconds."
+            )
+        sleep(HEAL_POLL_SECONDS)
+
+
+def watch_the_wrong_image(
+    shell: Shell,
+    service: Availability,
+    desired: int,
+    *,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> None:
+    """Watch the wrong image for WRONG_SECONDS from when its container starts. It must
+    never be ready, and must not replace a copy that is."""
+    asked = clock()
+    started = last = None
+    while True:
+        service.check()
+        found = copies(shell)
+        now = describe_copies(found)
+        if now != last:
+            say(f"{clock() - asked:3.0f} s: {now}")
+            last = now
+        wrong = [copy for copy in found if copy.image == WRONG_IMAGE]
+        if any(copy.ready for copy in wrong):
+            raise Failed(f"{WRONG_IMAGE} passed the risk engine's health checks.")
+        if sum(copy.ready for copy in found) < desired:
+            raise Failed(
+                f"Fewer than {desired} copies were ready while the wrong image was out."
+            )
+        if started is None and any(copy.running for copy in wrong):
+            started = clock()
+        if started is not None and clock() - started >= WRONG_SECONDS:
+            say(
+                f"The wrong image ran for {clock() - started:.0f} seconds and never "
+                f"passed its health checks, so the {desired} old copies stayed"
+            )
+            return
+        if clock() - asked >= ROLLOUT_SECONDS:
+            raise Failed(
+                f"The wrong image did not start within {ROLLOUT_SECONDS} seconds, so "
+                "its health checks were not tested."
+            )
+        sleep(HEAL_POLL_SECONDS)
+
+
+def describe_copies(found: Sequence[Copy]) -> str:
+    """Each image, with how many of its copies are ready, such as
+    "agentsentinel/risk-engine:next 1 of 2 ready"."""
+    if not found:
+        return "no copies"
+    images = dict.fromkeys(copy.image for copy in found)
+    return ", ".join(
+        f"{image} {sum(copy.ready for copy in found if copy.image == image)} of "
+        f"{sum(copy.image == image for copy in found)} ready"
+        for image in sorted(images)
+    )
+
+
+def show_releases(shell: Shell) -> None:
+    """The risk engine's releases, each with its image and how many copies it has, and
+    its pods."""
+    for kind in ("replicasets", "pods"):
+        shell.run(
+            kubectl(
+                "get",
+                kind,
+                "--selector",
+                f"app.kubernetes.io/name={RELEASED}",
+                *(["--output", "wide"] if kind == "replicasets" else []),
+            )
+        )
 
 
 def down(shell: Shell) -> None:

@@ -1158,3 +1158,234 @@ def test_scale_needs_the_cluster(root, capsys):
     assert run(["scale"], FakeShell(), root) == 2
 
     assert "Run: py k8s/cluster.py up" in capsys.readouterr().err
+
+
+OLD = "agentsentinel/risk-engine:local"
+NEW = "agentsentinel/risk-engine:next"
+WRONG = "agentsentinel/opa:local"
+UNDO = [*KUBECTL, "rollout", "undo", "deployment/risk-engine"]
+
+
+def releases(image):
+    return [
+        *KUBECTL,
+        "set",
+        "image",
+        "deployment/risk-engine",
+        f"risk-engine={image}",
+    ]
+
+
+def engine(name, image=OLD, ready=True, running=True, deleting=False):
+    found = pod(f"risk-engine-{name}", ready=ready, deleting=deleting)
+    found["spec"] = {"containers": [{"image": image}]}
+    found["status"]["containerStatuses"] = [
+        {"state": {"running": {}} if running else {"waiting": {}}}
+    ]
+    return found
+
+
+BOTH_OLD = pods(engine("a"), engine("b"))
+FIRST_NEW = pods(engine("a"), engine("b"), engine("c", NEW, ready=False))
+SECOND_NEW = pods(
+    engine("a", deleting=True), engine("b"), engine("c", NEW), engine("d", NEW, False)
+)
+BOTH_NEW = pods(engine("b", deleting=True), engine("c", NEW), engine("d", NEW))
+GOING_BACK = pods(engine("c", NEW), engine("d", NEW), engine("e", ready=False))
+BACK = pods(engine("e"), engine("f"))
+WRONG_STARTS = pods(engine("e"), engine("f"), engine("g", WRONG, False, running=False))
+WRONG_RUNS = pods(engine("e"), engine("f"), engine("g", WRONG, ready=False))
+WRONG_GONE = pods(
+    engine("e"), engine("f"), engine("g", WRONG, ready=False, deleting=True)
+)
+REACHES = cluster.Result(0, '{"status": "ready", "risk": "ready"}')
+MISSES = cluster.Result(0, '{"status": "ready", "risk": "unavailable"}')
+WRONG_LOOKS = cluster.WRONG_SECONDS // cluster.HEAL_POLL_SECONDS + 2
+
+
+def rolling(engines=None, readyz=None, **answers):
+    """A cluster where the new image replaces both copies, the old one comes back, and
+    the wrong image never becomes ready."""
+    return FakeShell(
+        {
+            # Only the checks' own look at the pods, not the listing shown to people.
+            (*selector("risk-engine"), "--output", "json"): engines
+            or [
+                BOTH_OLD,
+                BOTH_OLD,
+                FIRST_NEW,
+                SECOND_NEW,
+                BOTH_NEW,
+                BOTH_NEW,
+                GOING_BACK,
+                BACK,
+                BACK,
+                WRONG_STARTS,
+                *[WRONG_RUNS] * WRONG_LOOKS,
+                WRONG_GONE,
+            ],
+            (*KUBECTL, "get", "deployment", "risk-engine"): [replicas(2)],
+            tuple(CTR): [cluster.Result(0, f"docker.io/{NEW}")],
+            tuple(READYZ): readyz or [REACHES],
+        },
+        clusters=[{"name": "agentsentinel"}],
+    )
+
+
+def test_rollout_releases_a_new_image_rolls_it_back_and_survives_a_wrong_one(
+    root, capsys
+):
+    shell = rolling()
+
+    assert run(["rollout"], shell, root, Clock()) == 0
+
+    changes = [
+        command
+        for command in shell.commands
+        if command[0] == "kubectl" and {"set", "undo"} & set(command)
+    ]
+    assert changes == [releases(NEW), UNDO, releases(WRONG), UNDO]
+    assert all(c[:5] == KUBECTL for c in shell.commands if c[0] == "kubectl")
+    out = capsys.readouterr().out
+    assert f"0 s: {OLD} 2 of 2 ready" in out
+    assert f"2 s: {OLD} 2 of 2 ready, {NEW} 0 of 1 ready" in out
+    assert f"4 s: {OLD} 1 of 1 ready, {NEW} 1 of 2 ready" in out
+    assert f"6 s: {NEW} 2 of 2 ready" in out
+    assert "The new image runs in every copy after 6 seconds, all ready" in out
+    assert "The old image is back in every copy after 4 seconds" in out
+    assert f"{WRONG} 0 of 1 ready, {OLD} 2 of 2 ready" in out
+    assert "never passed its health checks, so the 2 old copies stayed" in out
+    assert "Only the old image runs again after 0 seconds" in out
+    checks = shell.commands.count([*READYZ, "python", "-c", cluster.READYZ]) - 1
+    assert f"reached the risk engine in {checks} of {checks} checks" in out
+    assert "AT-15 passed" in out
+
+
+def test_rollout_builds_and_loads_a_new_image_before_it_changes_anything(root):
+    shell = rolling()
+
+    assert run(["rollout"], shell, root, Clock()) == 0
+
+    build = [
+        "docker",
+        "build",
+        "--file",
+        "services/risk-engine/Dockerfile",
+        "--label",
+        "org.opencontainers.image.version=next",
+        "--provenance=false",
+        "--tag",
+        NEW,
+        ".",
+    ]
+    (loaded,) = shell.pipes
+    assert loaded[0][-1] == NEW
+    built = shell.commands.index(build)
+    piped = shell.commands.index(["|", *loaded[0], "|", *loaded[1]])
+    assert built < piped < shell.commands.index(releases(NEW))
+
+
+def test_rollout_does_not_start_unless_only_the_old_image_runs(root, capsys):
+    for engines in (
+        pods(engine("a")),
+        pods(engine("a"), engine("b", ready=False)),
+        pods(engine("c", NEW), engine("d", NEW)),
+    ):
+        shell = rolling(engines=[engines])
+
+        assert run(["rollout"], shell, root, Clock()) == 1
+
+        assert (
+            f"does not have 2 ready copies of {OLD}, so the test cannot start. Run: "
+            "py k8s/cluster.py up"
+        ) in capsys.readouterr().err
+        assert not any("set" in command for command in shell.commands)
+
+
+def test_rollout_puts_the_old_image_back_when_the_new_one_never_becomes_ready(
+    root, capsys
+):
+    shell = rolling(engines=[BOTH_OLD, BOTH_OLD, FIRST_NEW])
+
+    assert run(["rollout"], shell, root, Clock()) == 1
+
+    printed = capsys.readouterr()
+    assert f"{NEW} was not in every copy, ready, within 300 seconds." in printed.err
+    assert f"Putting the risk engine back on {OLD}" in printed.out
+    assert shell.commands[-1] == releases(OLD)
+    assert "AT-15 passed" not in printed.out
+
+
+def test_the_first_error_is_reported_even_if_the_old_image_cannot_be_put_back(
+    root, capsys
+):
+    shell = rolling(engines=[BOTH_OLD, BOTH_OLD, FIRST_NEW])
+    shell.answers.insert(0, (releases(OLD), [cluster.Result(1)]))
+
+    assert run(["rollout"], shell, root, Clock()) == 1
+
+    assert "was not in every copy" in capsys.readouterr().err
+
+
+def test_rollout_reports_one_missed_check_and_goes_on(root, capsys):
+    shell = rolling(readyz=[REACHES, REACHES, MISSES, REACHES])
+
+    assert run(["rollout"], shell, root, Clock()) == 0
+
+    checks = shell.commands.count([*READYZ, "python", "-c", cluster.READYZ]) - 1
+    out = capsys.readouterr().out
+    assert f"reached the risk engine in {checks - 1} of {checks} checks" in out
+
+
+def test_rollout_fails_when_the_risk_engine_stops_answering(root, capsys):
+    shell = rolling(readyz=[REACHES, REACHES, MISSES])
+
+    assert run(["rollout"], shell, root, Clock()) == 1
+
+    assert "could not reach the risk engine twice in a row" in capsys.readouterr().err
+    assert shell.commands[-1] == releases(OLD)
+
+
+def rolled_back_then(*engines):
+    return [BOTH_OLD, BOTH_NEW, BACK, *engines]
+
+
+def test_rollout_fails_when_the_wrong_image_passes_the_health_checks(root, capsys):
+    ready = pods(engine("e"), engine("f"), engine("g", WRONG))
+    shell = rolling(engines=rolled_back_then(ready))
+
+    assert run(["rollout"], shell, root, Clock()) == 1
+
+    assert f"{WRONG} passed the risk engine's health checks." in capsys.readouterr().err
+
+
+def test_rollout_fails_when_the_wrong_image_costs_a_copy(root, capsys):
+    fewer = pods(engine("e"), engine("g", WRONG, ready=False))
+    shell = rolling(engines=rolled_back_then(fewer))
+
+    assert run(["rollout"], shell, root, Clock()) == 1
+
+    assert "Fewer than 2 copies were ready" in capsys.readouterr().err
+
+
+def test_rollout_fails_when_the_wrong_image_never_starts(root, capsys):
+    shell = rolling(engines=rolled_back_then(WRONG_STARTS))
+
+    assert run(["rollout"], shell, root, Clock()) == 1
+
+    assert "did not start within 300 seconds" in capsys.readouterr().err
+
+
+def test_a_failed_build_changes_nothing_in_the_cluster(root):
+    shell = rolling()
+    shell.answers.insert(0, (["docker", "build"], [cluster.Result(1)]))
+
+    assert run(["rollout"], shell, root, Clock()) == 1
+
+    assert not any("set" in command for command in shell.commands)
+
+
+def test_rollout_needs_the_cluster(root, capsys):
+    assert run(["rollout"], FakeShell(), root) == 2
+
+    assert "Run: py k8s/cluster.py up" in capsys.readouterr().err

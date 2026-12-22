@@ -323,6 +323,34 @@ def test_a_gateway_that_is_removed_first_waits_for_its_service_to_drop_it():
     assert gateway["lifecycle"] == {"preStop": {"sleep": {"seconds": 5}}}
 
 
+def test_a_new_risk_engine_image_never_leaves_fewer_copies_than_before():
+    """AT-15 (US-23b.3): one extra copy starts, and an old one goes only once the new
+    one is ready, after its Service has dropped it."""
+    engine = WORKLOADS["risk-engine"]["spec"]
+
+    assert engine["strategy"] == {
+        "type": "RollingUpdate",
+        "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0},
+    }
+    assert main_container("risk-engine")["lifecycle"] == {
+        "preStop": {"sleep": {"seconds": 5}}
+    }
+
+
+def test_the_rollout_test_releases_the_risk_engine_and_a_wrong_image_up_has_loaded():
+    engine = main_container("risk-engine")
+
+    assert engine["name"] == cluster.RELEASED
+    assert engine["image"] == cluster.OLD_IMAGE
+    assert cluster.NEW_IMAGE.split(":")[0] == cluster.OLD_IMAGE.split(":")[0]
+    assert main_container("opa")["image"] == cluster.WRONG_IMAGE
+    ports = {port["containerPort"] for port in main_container("opa")["ports"]}
+    assert ports.isdisjoint(port["containerPort"] for port in engine["ports"])
+    startup = engine["startupProbe"]
+    restarted_after = startup["periodSeconds"] * startup["failureThreshold"]
+    assert cluster.WRONG_SECONDS < restarted_after
+
+
 def test_five_gateways_the_stack_and_the_load_fit_on_two_cpus():
     """So a small Docker Desktop can start every copy the autoscaler asks for."""
     k3s = 200  # CoreDNS and metrics-server ask for 100m each in k3s v1.35.5

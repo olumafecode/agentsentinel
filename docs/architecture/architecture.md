@@ -260,7 +260,7 @@ The public demo maximizes reliability for the grader. The Kubernetes profile dem
 | NetworkPolicy | Restrict unnecessary network paths; block the agent from reaching bank tools directly |
 | Readiness and liveness probes | Remove unhealthy instances from traffic and restart failed workloads |
 | Horizontal Pod Autoscaler | Run two to five copies of the gateway, by their CPU (US-23b) |
-| Rolling updates | Deploy new versions gradually, with rollback |
+| Rolling updates | Replace the risk engine's copies one at a time, with rollback (US-23b, AT-15) |
 | Resource requests and limits | Prevent uncontrolled CPU and memory use |
 | Ingress | Expose only intended public entry points |
 

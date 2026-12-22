@@ -1,6 +1,7 @@
 # Scores actions for the gateway (US-04, ADR-017), with RISK_ENGINE_KEY from the gateway
 # (ADR-009). It keeps no state, so it runs two copies: when one pod is deleted, the
-# other answers while it is replaced (AT-14).
+# other answers while it is replaced (AT-14). A new image replaces them one at a time,
+# and can be rolled back (AT-15): py k8s/cluster.py rollout
 apiVersion: v1
 kind: Service
 metadata:
@@ -22,6 +23,14 @@ metadata:
     app.kubernetes.io/component: server
 spec:
   replicas: 2
+  # A new image starts one extra copy, and an old copy is removed only once the new one
+  # is ready. So two copies answer throughout, and a copy that never becomes ready
+  # replaces nothing.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: risk-engine
@@ -76,6 +85,12 @@ spec:
                 secretKeyRef:
                   name: agentsentinel
                   key: RISK_ENGINE_KEY
+          # A copy that is being removed keeps answering for 5 seconds, while its
+          # Service stops sending it new connections; then it finishes what it has.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           resources:
             requests:
               cpu: 50m
