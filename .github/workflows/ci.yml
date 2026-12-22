@@ -93,9 +93,17 @@ jobs:
           # Exit code 5 means no tests exist yet. Allowed only until the first test lands in Sprint 0.
           if [ "$code" -ne 0 ] && [ "$code" -ne 5 ]; then exit "$code"; fi
 
+      # Pillow comes in only through matplotlib in requirements-dev.txt, which draws the
+      # evaluation notebooks' figures (US-04.5); no service image installs it. Its
+      # advisory CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), a crash in ImageMath's integer
+      # divide and modulo on a crafted image, covers 13.0.0, the latest release, and
+      # 12.3.0 before it, and has no fixed release yet. Nothing here uses ImageMath or
+      # opens an image from outside. As the image scan does with findings that have no
+      # fix, it does not block work; the audit still reports it as ignored. Remove the
+      # ignore once Pillow ships a fixed release.
       - name: Dependency audit
         run: |
           for f in $(git ls-files '*requirements*.txt'); do
             echo "Auditing $f"
-            pip-audit -r "$f"
+            pip-audit -r "$f" --ignore-vuln CVE-2026-137940
           done
