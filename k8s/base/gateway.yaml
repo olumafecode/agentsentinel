@@ -19,12 +19,10 @@ metadata:
     app.kubernetes.io/name: gateway
     app.kubernetes.io/component: server
 spec:
-  # One copy, replaced rather than overlapped, until its record of decisions by
-  # correlation ID moves to PostgreSQL (US-23b.1, ADR-012). Two copies could each act on
-  # the same correlation ID.
-  replicas: 1
-  strategy:
-    type: Recreate
+  # Two copies, which share their record of decisions by correlation ID in PostgreSQL
+  # (US-23b.1, ADR-028), so a request that reaches both is decided once. One keeps
+  # answering while the other is replaced.
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: gateway

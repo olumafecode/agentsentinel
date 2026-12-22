@@ -16,6 +16,7 @@ updates:
       - "/services/rag-service"
       - "/services/risk-engine"
       - "/services/sentinel-gateway"
+      - "/render"
     schedule:
       interval: "weekly"
     ignore:

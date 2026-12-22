@@ -86,6 +86,7 @@ FastAPI renders Jinja2 templates on the server. Pages use links and forms and no
 | `DASHBOARD_TIMEOUT_SECONDS` | `5` | How long to wait for the approval service |
 | `GATEWAY_URL`, `OPA_URL`, `RISK_ENGINE_URL`, `RAG_SERVICE_URL`, `BANK_URL` | not set | The other services, for the overview's service health panel; each one not set shows as not set up |
 | `POLICY_DIR` | `data/policy-documents` | The policy documents; the image sets it |
+| `BUILD_SHA` | not set | The commit the image was built from, shown with a link in every page's footer. The Images workflow sets it when it builds the image on main; any other build shows Development build |
 
 ## Try it in Docker
 

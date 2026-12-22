@@ -108,6 +108,25 @@ def test_the_gateway_says_what_it_cannot_reach():
     assert gateway.detail == "It cannot reach the audit trail or the bank policy."
 
 
+def test_a_gateway_that_cannot_use_its_record_of_decisions_says_so():
+    def answer(request):
+        if request.url.host == "gateway.test":
+            return httpx2.Response(
+                503,
+                json={
+                    "status": "not_ready",
+                    "audit": "ready",
+                    "decisions": "unavailable",
+                },
+            )
+        return ready(request)
+
+    gateway = by_name(checker(answer).check())["Gateway"]
+
+    assert gateway.health is Health.NOT_READY
+    assert gateway.detail == "It cannot reach its record of decisions."
+
+
 def test_a_ready_gateway_still_says_which_helper_is_down():
     def answer(request):
         if request.url.host == "gateway.test":

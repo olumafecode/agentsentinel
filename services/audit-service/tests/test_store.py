@@ -52,6 +52,7 @@ class TestMigrations:
             "002_history_indexes",
             "003_audit_reader",
             "004_containment_and_incidents",
+            "005_gateway_decisions",
         ]
         assert migrate(database.admin_url, database.password) == []
 
@@ -158,6 +159,7 @@ class TestMigrations:
                 "UPDATE audit.events SET actor = 'someone-else'",
                 "DELETE FROM audit.events",
                 "SELECT * FROM audit.schema_migrations",
+                "SELECT * FROM gateway.decisions",
             ):
                 with pytest.raises(errors.InsufficientPrivilege):
                     conn.execute(statement)
@@ -176,8 +178,9 @@ class TestMigrations:
         assert main(["migrate"]) == 0
         out = capsys.readouterr().out
         assert (
-            "Applied 4 migration(s): 001_audit_trail, 002_history_indexes, "
-            "003_audit_reader, 004_containment_and_incidents" in out
+            "Applied 5 migration(s): 001_audit_trail, 002_history_indexes, "
+            "003_audit_reader, 004_containment_and_incidents, 005_gateway_decisions"
+            in out
         )
         assert "already up to date" in out
 
@@ -638,6 +641,127 @@ class TestPrivileges:
             migrated.admin() as conn,
             pytest.raises(psycopg.Error, match="append-only"),
         ):
+            conn.execute(statement)
+
+
+CLAIMED_AT = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
+FINGERPRINT = "a" * 64
+STORED_OUTCOME = {"decision": {"decision": "BLOCK"}, "execution": None}
+
+
+class TestDecisionRecord:
+    """The gateway's record of decisions by correlation ID, beside the trail
+    (US-23b.1, ADR-028)."""
+
+    def claim(self, store, correlation_id, *, fingerprint=FINGERPRINT, at=CLAIMED_AT):
+        mine = str(uuid.uuid4())
+        row = store.claim_decision(
+            correlation_id=correlation_id,
+            fingerprint=fingerprint,
+            claim=mine,
+            at=at,
+            expired_before=at - timedelta(hours=1),
+        )
+        return mine, row
+
+    def test_the_first_request_claims_its_correlation_id(self, store):
+        cid = str(uuid.uuid4())
+
+        mine, row = self.claim(store, cid)
+
+        assert row == {
+            "fingerprint": FINGERPRINT,
+            "claim": mine,
+            "outcome": None,
+            "created_at": CLAIMED_AT,
+        }
+        assert store.decision(cid) == row
+        assert store.decision(str(uuid.uuid4())) is None
+
+    def test_a_later_request_finds_the_claim_that_came_first(self, store):
+        cid = str(uuid.uuid4())
+        first, _ = self.claim(store, cid)
+
+        second, row = self.claim(store, cid, fingerprint="b" * 64)
+
+        assert second != first
+        assert row["claim"] == first
+        assert row["fingerprint"] == FINGERPRINT
+
+    def test_only_the_claim_that_holds_the_id_keeps_its_outcome_once(self, store):
+        cid = str(uuid.uuid4())
+        mine, _ = self.claim(store, cid)
+        keep = {"correlation_id": cid, "outcome": STORED_OUTCOME, "at": CLAIMED_AT}
+
+        assert store.keep_decision(claim=str(uuid.uuid4()), **keep) is False
+        assert store.keep_decision(claim=mine, **keep) is True
+        assert store.keep_decision(claim=mine, **{**keep, "outcome": {}}) is False
+        assert store.decision(cid)["outcome"] == STORED_OUTCOME
+
+    def test_a_claim_given_up_frees_the_id_but_a_decided_one_stays(self, store):
+        cid = str(uuid.uuid4())
+        mine, _ = self.claim(store, cid)
+
+        store.release_decision(correlation_id=cid, claim=str(uuid.uuid4()))
+        assert store.decision(cid)["claim"] == mine
+        store.release_decision(correlation_id=cid, claim=mine)
+        assert store.decision(cid) is None
+
+        again, row = self.claim(store, cid)
+        assert row["claim"] == again
+        store.keep_decision(
+            correlation_id=cid, claim=again, outcome=STORED_OUTCOME, at=CLAIMED_AT
+        )
+        store.release_decision(correlation_id=cid, claim=again)
+        assert store.decision(cid)["outcome"] == STORED_OUTCOME
+
+    def test_a_claim_an_hour_old_no_longer_holds_its_id_and_is_removed(self, store):
+        old, other = str(uuid.uuid4()), str(uuid.uuid4())
+        self.claim(store, old)
+        self.claim(store, other)
+        later = CLAIMED_AT + timedelta(hours=1, seconds=1)
+
+        mine, row = self.claim(store, old, fingerprint="b" * 64, at=later)
+
+        assert row["claim"] == mine
+        assert row["fingerprint"] == "b" * 64
+        assert store.decision(other) is None
+
+    def test_requests_that_arrive_together_leave_one_claim(self, store):
+        cid = str(uuid.uuid4())
+        results = []
+        start = threading.Barrier(8)
+
+        def claim():
+            start.wait()
+            results.append(self.claim(store, cid))
+
+        threads = [threading.Thread(target=claim) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        holders = {row["claim"] for _, row in results}
+        assert len(holders) == 1
+        assert [mine for mine, row in results if row["claim"] == mine] == [
+            holders.pop()
+        ]
+
+    def test_the_record_is_ready_once_migrated(self, store):
+        assert store.decisions_ready() is True
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "TRUNCATE gateway.decisions",
+            "DROP TABLE gateway.decisions",
+            "CREATE TABLE gateway.shadow (id int)",
+            "ALTER TABLE gateway.decisions DROP CONSTRAINT decisions_pkey",
+        ],
+    )
+    def test_the_gateway_role_can_only_use_the_rows(self, migrated, statement):
+        with migrated.gateway() as conn, pytest.raises(errors.InsufficientPrivilege):
             conn.execute(statement)
 
 

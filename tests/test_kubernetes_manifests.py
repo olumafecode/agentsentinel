@@ -279,11 +279,12 @@ def test_only_the_dashboard_is_reachable_from_outside_the_cluster():
     } == {"ClusterIP"}
 
 
-def test_the_gateway_runs_one_copy_and_is_replaced_without_overlap():
+def test_the_gateway_runs_two_copies_that_are_replaced_one_at_a_time():
+    """They share their record of decisions in PostgreSQL (US-23b.1, ADR-028)."""
     gateway = WORKLOADS["gateway"]["spec"]
 
-    assert gateway["replicas"] == 1
-    assert gateway["strategy"] == {"type": "Recreate"}
+    assert gateway["replicas"] == 2
+    assert "strategy" not in gateway
 
 
 def test_the_bank_runs_one_copy_and_the_risk_engine_two():

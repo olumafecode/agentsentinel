@@ -1,6 +1,7 @@
 """The dashboard's pages, against the real approval service (US-03 #183, US-35)."""
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -1945,3 +1946,30 @@ class TestOverviewServices:
         assert 'name="tool"' not in top
         assert '<button type="submit">Refresh</button>' in top
         assert '<button type="submit">Show decisions</button>' in page
+
+
+class TestBuild:
+    """Every page's footer shows the commit the image was built from (US-11a.5)."""
+
+    COMMIT = "34277a3" + "0" * 33
+
+    def test_the_footer_links_to_the_commit_on_every_page(
+        self, make_app, settings, open_browser
+    ):
+        browser = open_browser(make_app(replace(settings, build_sha=self.COMMIT)))
+        sign_in = browser.get("/sign-in")
+        assert browser.sign_in(MAKER).status_code == 303
+        approvals = browser.get("/approvals")
+
+        for page in (sign_in, approvals):
+            assert (
+                '<footer class="build">\n    <p>Build <a href="https://github.com/'
+                f'olumafecode/agentsentinel/commit/{self.COMMIT}"><code>34277a3</code>'
+                "</a> from main</p>"
+            ) in page.text
+
+    def test_a_development_build_says_so(self, browser):
+        page = browser.get("/sign-in")
+
+        assert "<p>Development build</p>" in page.text
+        assert "/commit/" not in page.text

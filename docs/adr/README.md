@@ -31,6 +31,7 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-025](ADR-025-incident-timeline.md) | Incident timeline: built from the audit trail and served by the dashboard | Accepted |
 | [ADR-026](ADR-026-kubernetes-profile.md) | Kubernetes profile: k3d, Kustomize, and the same images and settings as Compose | Accepted |
 | [ADR-027](ADR-027-render-blueprints.md) | Render Blueprints: the database first, keys made by Render, and the main tag | Accepted |
+| [ADR-028](ADR-028-shared-decision-record.md) | The gateway's record of decisions in PostgreSQL, shared by every replica | Accepted |
 
 ## When to write a new ADR
 

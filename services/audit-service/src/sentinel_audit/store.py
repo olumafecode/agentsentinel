@@ -15,6 +15,12 @@ last minute. For containment (US-05, ADR-024) it reads ``latest_containment``, a
 agent's latest quarantine or release, ``blocked_decisions``, the decisions that
 blocked or quarantined the agent's recent actions, and ``open_incidents``, the
 incidents about an agent that nobody has closed yet.
+
+Beside the trail, in its own schema, the gateway keeps its record of decisions by
+correlation ID (US-23b.1, ADR-028): ``claim_decision`` claims an ID for one request
+or returns the row that holds it, ``decision`` reads that row, ``keep_decision``
+stores the outcome, and ``release_decision`` gives up a claim whose decision failed.
+Rows older than an hour no longer hold their IDs and are removed as new ones come.
 """
 
 import hashlib
@@ -119,6 +125,25 @@ WHERE opened.event_type = 'incident_opened'
                 = 'INC-' || lpad(opened.position::text, 6, '0')
     )
 ORDER BY opened.position
+"""
+
+
+_DECISION = """
+SELECT fingerprint, claim::text AS claim, outcome, created_at
+FROM gateway.decisions
+WHERE correlation_id = %(correlation_id)s
+"""
+
+# Removes up to 100 rows that no longer hold their IDs, skipping any another
+# gateway is working on, so two gateways never wait for each other here.
+_REMOVE_EXPIRED_DECISIONS = """
+DELETE FROM gateway.decisions WHERE correlation_id IN (
+    SELECT correlation_id FROM gateway.decisions
+    WHERE created_at < %(expired_before)s
+    ORDER BY created_at
+    LIMIT 100
+    FOR UPDATE SKIP LOCKED
+)
 """
 
 
@@ -288,6 +313,99 @@ class AuditStore:
                 _OPEN_INCIDENTS, {"agent_id": agent_id, "kind": kind}
             ).fetchall()
         return [int(position) for (position,) in rows]
+
+    def claim_decision(
+        self,
+        *,
+        correlation_id: str,
+        fingerprint: str,
+        claim: str,
+        at: datetime,
+        expired_before: datetime,
+    ) -> dict[str, Any] | None:
+        """Claim ``correlation_id`` for one request, or find the request that holds it.
+
+        Returns the row that holds the ID after this call: with ``claim`` when this
+        call made it, or the claim of the request that came first. Each row has the
+        request's ``fingerprint``, its ``claim``, its ``outcome`` (None until it is
+        decided) and when it was claimed (``created_at``). A row claimed before
+        ``expired_before`` no longer holds its ID. Returns None in the rare case that
+        the request holding the ID gives up its claim while this call reads it.
+        """
+        params = {
+            "correlation_id": correlation_id,
+            "fingerprint": fingerprint,
+            "claim": claim,
+            "at": at,
+            "expired_before": expired_before,
+        }
+        with self._pool.connection() as conn:
+            conn.execute(_REMOVE_EXPIRED_DECISIONS, params)
+        with (
+            self._pool.connection() as conn,
+            conn.transaction(),
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            cursor.execute(
+                "DELETE FROM gateway.decisions"
+                " WHERE correlation_id = %(correlation_id)s"
+                " AND created_at < %(expired_before)s",
+                params,
+            )
+            cursor.execute(
+                "INSERT INTO gateway.decisions"
+                " (correlation_id, fingerprint, claim, created_at)"
+                " VALUES (%(correlation_id)s, %(fingerprint)s, %(claim)s, %(at)s)"
+                " ON CONFLICT (correlation_id) DO NOTHING",
+                params,
+            )
+            cursor.execute(_DECISION, params)
+            return cursor.fetchone()
+
+    def decision(self, correlation_id: str) -> dict[str, Any] | None:
+        """The row that holds ``correlation_id``, as ``claim_decision`` returns it, or
+        None when no request holds it."""
+        with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=dict_row) as cursor,
+        ):
+            cursor.execute(_DECISION, {"correlation_id": correlation_id})
+            return cursor.fetchone()
+
+    def keep_decision(
+        self,
+        *,
+        correlation_id: str,
+        claim: str,
+        outcome: dict[str, Any],
+        at: datetime,
+    ) -> bool:
+        """Store the outcome of the claimed request. False if the claim is gone."""
+        with self._pool.connection() as conn:
+            cursor = conn.execute(
+                "UPDATE gateway.decisions SET outcome = %s, decided_at = %s"
+                " WHERE correlation_id = %s AND claim = %s AND outcome IS NULL",
+                (Jsonb(outcome), at, correlation_id, claim),
+            )
+            return cursor.rowcount == 1
+
+    def release_decision(self, *, correlation_id: str, claim: str) -> None:
+        """Give up a claim whose request was not decided, so the ID is free again."""
+        with self._pool.connection() as conn:
+            conn.execute(
+                "DELETE FROM gateway.decisions"
+                " WHERE correlation_id = %s AND claim = %s AND outcome IS NULL",
+                (correlation_id, claim),
+            )
+
+    def decisions_ready(self) -> bool:
+        """True when the database answers and the record of decisions can be read."""
+        try:
+            with self._pool.connection(timeout=2.0) as conn:
+                conn.execute("SELECT 1 FROM gateway.decisions LIMIT 0")
+        except psycopg.Error:
+            return False
+        return True
 
     @contextmanager
     def exclusive(self, name: str) -> Iterator[bool]:

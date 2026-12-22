@@ -74,6 +74,7 @@ SERVICES = (
 SETTINGS = tuple(service.setting for service in SERVICES)
 GATEWAY_NEEDS = {
     "audit": "the audit trail",
+    "decisions": "its record of decisions",
     "policy": "the bank policy",
     "risk": "the risk engine",
     "explanations": "the explanation service",
