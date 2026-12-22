@@ -11,6 +11,14 @@ change or a disabled account takes effect on the next click.
 - Lapse time: for everyone to read, and administrators and auditors to change.
 - Staff, change log and audit trail: administrators manage staff; auditors read all
   three and change nobody (US-35, ADR-023).
+- Incidents: every member of staff sees the open critical incidents at the top of
+  every page, and each incident's own page (US-05.4, ADR-024).
+- Timelines: an action's audit events as steps in order, as JSON for auditors,
+  administrators and analysts, with numbers masked for analysts (US-06b, ADR-025).
+- Overview: the security dashboard for analysts, administrators and auditors, with
+  what needs attention (approvals waiting and open critical incidents), each agent's
+  status, and the gateway's decisions with their reasons and risk scores, refreshed
+  only when the user asks (US-22, ADR-009).
 
 The roles each page needs mirror the approval service's, which decides in the end:
 a page shown to the wrong role would still be refused there.
@@ -23,10 +31,11 @@ import logging
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx2
 import jinja2
@@ -42,9 +51,11 @@ from dashboard.audit import (
     EVENT_TYPES,
     AuditReader,
     AuditUnavailable,
+    IncidentRow,
     PostgresAuditReader,
 )
 from dashboard.config import Settings
+from dashboard.health import ServiceHealth, trail_tile
 from dashboard.policy import load_policy
 from dashboard.security import (
     SESSION_COOKIE,
@@ -58,8 +69,18 @@ from dashboard.security import (
     same,
 )
 from dashboard.staff_api import ApiError, ApiUnavailable, StaffApi
-from sentinel_contracts import ApprovalDetail, StaffMember
+from dashboard.story import tell
+from sentinel_contracts import (
+    ApprovalDetail,
+    RiskBand,
+    StaffMember,
+    Timeline,
+    build_timeline,
+)
+from sentinel_contracts.timeline import MAX_STEPS
 
+SOURCE = "https://github.com/olumafecode/agentsentinel"
+"""Where the footer's build links to."""
 ROLES = tuple(wording.ROLE)
 REPORT_ROLES = ("analyst", "administrator", "auditor")
 RECORD_ROLES = ("administrator", "auditor")
@@ -67,6 +88,11 @@ RECORD_ROLES = ("administrator", "auditor")
 LAPSE_ROLES = ("administrator", "auditor")
 FULL_NUMBER_ROLES = ("administrator", "auditor")
 """See account, transaction and dispute numbers in full."""
+TIMELINE_ROLES = ("analyst", "administrator", "auditor")
+"""May open an action's timeline (US-06b, ADR-025)."""
+OVERVIEW_ROLES = ("analyst", "administrator", "auditor")
+"""May open the security overview and its decision feed (US-22)."""
+RISK_BANDS = tuple(band.value for band in RiskBand)
 OPEN = ("pending_review", "pending_approval")
 SETTLED = ("approved", "rejected", "expired")
 VIEWS = {
@@ -76,7 +102,18 @@ VIEWS = {
     "all": "All",
 }
 AUDIT_PAGE = 50
+FEED_PAGE = 50
+"""Decisions on the overview at a time; older ones are a link away."""
+WAITING_SHOWN = 5
+"""Approvals waiting that the overview lists, those lapsing soonest first."""
+INCIDENT_PAGE = 100
+ALERTS_SHOWN = 5
+"""Open critical incidents listed at the top of every page; the rest are a link away."""
 APPROVAL_ID = re.compile(r"APR-\d{6}")
+INCIDENT_ID = re.compile(r"INC-\d{6}")
+CORRELATION_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+)
 STAFF_ID = re.compile(r"USR[A-Z]{2,5}\d{3}")
 SECTIONS = {
     "approvals.html": "approvals",
@@ -86,6 +123,11 @@ SECTIONS = {
     "staff.html": "staff",
     "changes.html": "changes",
     "audit.html": "audit",
+    "incidents.html": "incidents",
+    "incident.html": "incidents",
+    "timelines.html": "timelines",
+    "timeline.html": "timelines",
+    "overview.html": "overview",
 }
 """Which menu entry each page belongs to."""
 NOTICES = {
@@ -160,6 +202,14 @@ class Visit:
     def full_numbers(self) -> bool:
         return self.has(*FULL_NUMBER_ROLES)
 
+    @property
+    def timelines(self) -> bool:
+        return self.has(*TIMELINE_ROLES)
+
+    @property
+    def overview(self) -> bool:
+        return self.has(*OVERVIEW_ROLES)
+
 
 def create_app(
     settings: Settings | None = None,
@@ -167,10 +217,12 @@ def create_app(
     api: StaffApi | None = None,
     api_client: httpx2.Client | None = None,
     audit: AuditReader | None = None,
+    health_client: httpx2.Client | None = None,
 ) -> FastAPI:
     """Build the dashboard. ``api_client`` is an HTTP client for the approval
     service, such as a test client; ``audit`` replaces the audit trail reader that
-    AUDIT_READER_DATABASE_URL would give."""
+    AUDIT_READER_DATABASE_URL would give; ``health_client`` is the HTTP client the
+    service health panel asks the services with."""
     settings = settings or Settings.from_env()
     owns_api = api is None
     api = api or StaffApi(
@@ -182,11 +234,19 @@ def create_app(
     if audit is None and settings.audit_database_url:
         audit = PostgresAuditReader.connect(settings.audit_database_url)
     policy = load_policy(settings.policy_dir)
-    templates = Jinja2Templates(env=_environment())
+    health = ServiceHealth(
+        {
+            **settings.service_urls,
+            "APPROVAL_SERVICE_URL": settings.approval_service_url,
+        },
+        client=health_client,
+    )
+    templates = Jinja2Templates(env=_environment(settings.build_sha))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        health.close()
         if owns_api:
             api.close()
         if owns_audit and audit is not None:
@@ -217,6 +277,20 @@ def create_app(
             raise SignInNeeded(ended=True) from exc
         return Visit(token, member, form_token(settings.session_key, token))
 
+    def alerts(current: Visit | None) -> tuple[list[IncidentRow], str | None]:
+        """The open critical incidents for the top of the page (IRS-4.1)."""
+        if current is None or audit is None:
+            return [], None
+        try:
+            found = audit.incidents(
+                open_only=True, severity="critical", limit=INCIDENT_PAGE
+            )
+        except AuditUnavailable:
+            return [], (
+                "Critical incidents could not be read from the audit trail just now."
+            )
+        return [shown(row, current) for row in found], None
+
     def page(
         request: Request,
         template: str,
@@ -225,12 +299,16 @@ def create_app(
         status_code: int = 200,
         **context: Any,
     ) -> HTMLResponse:
+        critical, alerts_error = alerts(current)
         defaults = {
             "visit": current,
             "audit_on": audit is not None,
             "section": SECTIONS.get(template, ""),
             "notice": None,
             "error": None,
+            "alerts": critical,
+            "alerts_shown": ALERTS_SHOWN,
+            "alerts_error": alerts_error,
         }
         return templates.TemplateResponse(
             request, template, {**defaults, **context}, status_code=status_code
@@ -703,6 +781,252 @@ def create_app(
             request, "changes.html", current, changes=api.admin_changes(current.token)
         )
 
+    # Incidents
+
+    @app.get("/incidents", response_class=HTMLResponse)
+    def incidents_page(request: Request, view: str = "open") -> Response:
+        current = visit(request)
+        view = view if view in ("open", "all") else "open"
+        context: dict[str, Any] = {"view": view, "incidents": [], "error": None}
+        if audit is None:
+            context["error"] = (
+                "The audit trail is not connected: set AUDIT_READER_DATABASE_URL."
+            )
+            return page(request, "incidents.html", current, status_code=503, **context)
+        try:
+            found = audit.incidents(open_only=view == "open", limit=INCIDENT_PAGE)
+        except AuditUnavailable:
+            context["error"] = (
+                "The audit trail could not be read. Try again in a moment."
+            )
+            return page(request, "incidents.html", current, status_code=503, **context)
+        context["incidents"] = [shown(row, current) for row in found]
+        return page(request, "incidents.html", current, **context)
+
+    @app.get("/incidents/{incident_id}", response_class=HTMLResponse)
+    def incident_page(request: Request, incident_id: str) -> Response:
+        current = visit(request)
+        known(INCIDENT_ID, incident_id)
+        if audit is None:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not connected",
+                message="Set AUDIT_READER_DATABASE_URL to read incidents.",
+            )
+        try:
+            found = audit.incident(incident_id)
+        except AuditUnavailable:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not available",
+                message="The incident could not be read. Try again in a moment.",
+            )
+        if found is None:
+            raise StarletteHTTPException(404)
+        return page(request, "incident.html", current, row=shown(found, current))
+
+    # Overview
+
+    @app.get("/overview", response_class=HTMLResponse)
+    def overview(
+        request: Request,
+        decision: str = "",
+        tool: str = "",
+        risk: str = "",
+        before: str = "",
+    ) -> Response:
+        """The security overview: what needs attention, each agent's status, and the
+        gateway's decisions, newest first, each with its reason in plain English and
+        its risk score, filtered as asked. The page never reloads itself; Refresh
+        reads the trail again (US-22, ADR-009)."""
+        current = visit(request)
+        require(current, *OVERVIEW_ROLES)
+        waiting = sorted(
+            api.approvals(current.token, statuses=OPEN),
+            key=lambda detail: detail.approval.expires_at,
+        )
+        filters = {
+            "decision": decision if decision in wording.VERDICT else "",
+            "tool": tool if tool in wording.TOOL else "",
+            "risk": risk if risk in RISK_BANDS else "",
+        }
+        older_than = int(before) if before.isdigit() and len(before) < 16 else None
+        tiles = [*health.check(), trail_tile(audit)]
+        context: dict[str, Any] = {
+            "tiles": tiles,
+            "waiting": waiting,
+            "waiting_shown": WAITING_SHOWN,
+            "agents": [],
+            "filters": filters,
+            "decisions": [],
+            "older": None,
+            "paged": older_than is not None,
+            "updated": datetime.now(UTC),
+            "masked": not current.full_numbers,
+            "error": None,
+        }
+        if audit is None:
+            context["error"] = (
+                "The audit trail is not connected: set AUDIT_READER_DATABASE_URL."
+            )
+            return page(request, "overview.html", current, status_code=503, **context)
+        try:
+            found = audit.decisions(
+                decision=filters["decision"] or None,
+                tool=filters["tool"] or None,
+                risk_band=filters["risk"] or None,
+                before=older_than,
+                limit=FEED_PAGE + 1,
+            )
+            agents = audit.agents()
+        except AuditUnavailable:
+            context["error"] = (
+                "The audit trail could not be read. Try again in a moment."
+            )
+            return page(request, "overview.html", current, status_code=503, **context)
+        if len(found) > FEED_PAGE:
+            found = found[:FEED_PAGE]
+            chosen = {name: value for name, value in filters.items() if value}
+            context["older"] = urlencode({**chosen, "before": found[-1].position})
+        context["decisions"] = [
+            row
+            if current.full_numbers or row.summary is None
+            else replace(row, summary=wording.mask(row.summary))
+            for row in found
+        ]
+        context["agents"] = [
+            row
+            if current.full_numbers or row.reason is None
+            else replace(row, reason=wording.mask(row.reason))
+            for row in agents
+        ]
+        return page(request, "overview.html", current, **context)
+
+    # Timelines
+
+    def read_timeline(
+        audit: AuditReader, correlation_id: str, current: Visit
+    ) -> Timeline | None:
+        """The action's timeline as this member of staff may see it: numbers masked
+        unless their roles show them in full. None when the trail holds no events
+        for it; AuditUnavailable when the trail cannot be read."""
+        rows = audit.events(correlation_id=correlation_id, limit=MAX_STEPS)
+        found = build_timeline(correlation_id, rows)
+        if found is None or current.full_numbers:
+            return found
+        return Timeline.model_validate(_masked(found.model_dump(mode="json")))
+
+    @app.get("/timelines", response_class=HTMLResponse)
+    def timelines(request: Request, correlation_id: str = "") -> Response:
+        """Open an action's timeline by its correlation ID (US-06b.3)."""
+        current = visit(request)
+        require(current, *TIMELINE_ROLES)
+        wanted = correlation_id.strip().lower()
+        if CORRELATION_ID.fullmatch(wanted):
+            return RedirectResponse(f"/timelines/{wanted}", status_code=303)
+        error = (
+            "That is not a correlation ID. One looks like"
+            " 42ca70d9-3346-4fab-b95b-e4ab99213f6f."
+            if wanted
+            else None
+        )
+        return page(
+            request,
+            "timelines.html",
+            current,
+            correlation_id=correlation_id.strip(),
+            error=error,
+        )
+
+    @app.get("/timelines/{correlation_id}.json")
+    def timeline_json(request: Request, correlation_id: str) -> JSONResponse:
+        """One action's timeline as JSON, steps in trail order (US-06b.2, ADR-025).
+
+        Errors come back as JSON in the gateway's shape, not as pages, so a script
+        that signs in with the dashboard's cookie can read them."""
+        try:
+            current = visit(request)
+        except SignInNeeded:
+            return _api_error(401, "sign_in_needed", "Sign in to the dashboard first.")
+        except ApiUnavailable:
+            return _api_error(
+                503,
+                "approvals_unavailable",
+                "The approval service could not say who is signed in. Try again.",
+            )
+        if not current.timelines:
+            return _api_error(
+                403,
+                "not_for_your_role",
+                "Timelines are for auditors, administrators and analysts.",
+            )
+        correlation_id = correlation_id.lower()
+        if not CORRELATION_ID.fullmatch(correlation_id):
+            return _api_error(404, "not_found", "That is not a correlation ID.")
+        if audit is None:
+            return _api_error(
+                503,
+                "audit_unavailable",
+                "The audit trail is not connected: set AUDIT_READER_DATABASE_URL.",
+            )
+        try:
+            found = read_timeline(audit, correlation_id, current)
+        except AuditUnavailable:
+            return _api_error(
+                503,
+                "audit_unavailable",
+                "The audit trail could not be read. Try again.",
+            )
+        if found is None:
+            return _api_error(
+                404, "not_found", "The audit trail holds no events for that action."
+            )
+        return JSONResponse(found.model_dump(mode="json"))
+
+    @app.get("/timelines/{correlation_id}", response_class=HTMLResponse)
+    def timeline_page(request: Request, correlation_id: str) -> Response:
+        """One action's timeline in plain English, from what was asked to how it
+        ended (US-06b.3, ADR-025)."""
+        current = visit(request)
+        require(current, *TIMELINE_ROLES)
+        correlation_id = known(CORRELATION_ID, correlation_id.lower())
+        if audit is None:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not connected",
+                message="Set AUDIT_READER_DATABASE_URL to read timelines.",
+            )
+        try:
+            found = read_timeline(audit, correlation_id, current)
+        except AuditUnavailable:
+            return page(
+                request,
+                "error.html",
+                current,
+                status_code=503,
+                title="The audit trail is not available",
+                message="The timeline could not be read. Try again in a moment.",
+            )
+        if found is None:
+            raise StarletteHTTPException(404)
+        return page(
+            request,
+            "timeline.html",
+            current,
+            timeline=found,
+            story=tell(found),
+            masked=not current.full_numbers,
+        )
+
     @app.get("/admin/audit", response_class=HTMLResponse)
     def audit_page(
         request: Request,
@@ -745,7 +1069,9 @@ def create_app(
     return app
 
 
-def _environment() -> jinja2.Environment:
+def _environment(build_sha: str | None = None) -> jinja2.Environment:
+    """The pages' templates. Every page's footer shows ``build_sha``, the commit the
+    image was built from, with a link to it (US-11a.5)."""
     env = jinja2.Environment(
         loader=jinja2.PackageLoader("dashboard", "templates"),
         autoescape=True,
@@ -756,6 +1082,8 @@ def _environment() -> jinja2.Environment:
     env.globals.update(
         word=wording.word,
         when=wording.when,
+        ORIGIN=wording.ORIGIN,
+        VERDICT=wording.VERDICT,
         STATUS=wording.STATUS,
         ROLE=wording.ROLE,
         KIND=wording.KIND,
@@ -764,9 +1092,48 @@ def _environment() -> jinja2.Environment:
         TOOL=wording.TOOL,
         REASON=wording.REASON,
         EVENT=wording.EVENT,
+        SEVERITY=wording.SEVERITY,
+        INCIDENT_STATUS=wording.INCIDENT_STATUS,
+        INCIDENT_KIND=wording.INCIDENT_KIND,
+        RISK=wording.RISK,
+        ACTOR=wording.ACTOR,
+        QUARANTINE_CAUSE=wording.QUARANTINE_CAUSE,
+        HEALTH=wording.HEALTH,
+        build=build_sha,
+        commit_url=f"{SOURCE}/commit/{build_sha}" if build_sha else None,
     )
     env.filters["pretty"] = _pretty
     return env
+
+
+def shown(row: IncidentRow, current: Visit) -> IncidentRow:
+    """The incident as this member of staff may see it: account, transaction and
+    dispute numbers masked unless their roles show them in full."""
+    if current.full_numbers:
+        return row
+    incident = row.incident.model_copy(
+        update={"summary": wording.mask(row.incident.summary)}
+    )
+    reason = wording.mask(row.closed_reason) if row.closed_reason else None
+    return replace(row, incident=incident, closed_reason=reason)
+
+
+def _masked(value: Any) -> Any:
+    """``value`` with every account, transaction and dispute number in its text
+    masked, however deep it sits."""
+    if isinstance(value, str):
+        return wording.mask(value)
+    if isinstance(value, list):
+        return [_masked(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _masked(item) for name, item in value.items()}
+    return value
+
+
+def _api_error(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code, content={"error": {"code": code, "message": message}}
+    )
 
 
 def _pretty(value: Any) -> str:

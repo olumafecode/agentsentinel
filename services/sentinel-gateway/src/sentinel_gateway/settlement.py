@@ -19,7 +19,10 @@ under (ADR-021):
    force for the action, ALLOW or BLOCK.
 5. For ALLOW, sign an execution token and forward the call to the bank, then write
    action_executed; otherwise write action_stopped.
-6. Ask for the decision's explanation, and report the outcome to the approval
+6. If the outcome is an incident under the Incident Response Standard, write
+   incident_opened, unless the action opened one when it was held: an action opens
+   at most one (incidents.py, ADR-024).
+7. Ask for the decision's explanation, and report the outcome to the approval
    service, which then stops handing the request out.
 
 An action is never paid twice. If a round stops between step 4 and step 5, for
@@ -27,7 +30,8 @@ example because the gateway was restarted, the next round finds approval_decided
 without the event that should follow it. For BLOCK it writes action_stopped. For
 ALLOW the bank may or may not have run the call, so it does not forward it again: it
 records the call as failed with ``gateway_interrupted`` ("the bank may have run it"),
-the same way the gateway records a call the bank did not answer.
+the same way the gateway records a call the bank did not answer. Either way it then
+goes on from step 6.
 """
 
 import logging
@@ -70,8 +74,14 @@ from sentinel_gateway.audit import AuditSink, AuditUnavailable
 from sentinel_gateway.bank import BankClient
 from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
+from sentinel_gateway.containment import (
+    AgentContainment,
+    ContainmentTrail,
+    NoContainment,
+)
 from sentinel_gateway.explanations import ExplanationRecorder, explain_request
 from sentinel_gateway.history import NO_ACTIVITY
+from sentinel_gateway.incidents import incident_for
 from sentinel_gateway.orchestrator import Orchestrator, Verdict
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
 
@@ -85,6 +95,7 @@ INTERRUPTED = ExecutionError(
 )
 
 _DECIDED = AuditEventType.APPROVAL_DECIDED.value
+_INCIDENT_OPENED = AuditEventType.INCIDENT_OPENED.value
 _FINAL = {
     AuditEventType.ACTION_EXECUTED.value: ApprovalOutcome.EXECUTED,
     AuditEventType.ACTION_STOPPED.value: ApprovalOutcome.STOPPED,
@@ -203,6 +214,7 @@ class Settlement:
         audit: AuditSink,
         trail: AuditTrail,
         settings: Settings,
+        containment: ContainmentTrail | None = None,
         explanations: ExplanationRecorder | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -213,6 +225,7 @@ class Settlement:
         self._bank = bank
         self._audit = audit
         self._trail = trail
+        self._containment = containment or NoContainment()
         self._settings = settings
         self._explanations = explanations
         self._clock = clock
@@ -271,6 +284,7 @@ class Settlement:
             policy_version=decision.policy_version,
             payload=_decided_payload(approval, decision, resolution.recheck),
         )
+        execution = None
         if decision.permits_execution:
             execution = self._execute(request, decision)
             self._final(
@@ -295,6 +309,9 @@ class Settlement:
                 },
             )
             outcome = ApprovalOutcome.STOPPED
+        self._open_incident(
+            request, decision.decision, decision.reason_codes, execution
+        )
         log.info(
             "%s for %s (%s): %s",
             outcome.value,
@@ -384,6 +401,7 @@ class Settlement:
                 session_error=None,
                 received_at=self._now(),
                 activity=lambda: NO_ACTIVITY,
+                containment=AgentContainment(self._containment, request.agent_id),
             )
         )
 
@@ -457,16 +475,19 @@ class Settlement:
                     "approval_id": approval.approval_id,
                 },
             )
+            self._open_incident(item.request, Decision.ALLOW, reasons, execution)
             return self._closure(ApprovalOutcome.EXECUTED, reasons)
+        stopped = Decision(decided.decision or Decision.BLOCK.value)
         self._write(
             AuditEventType.ACTION_STOPPED,
             approval.correlation_id,
-            decision=Decision(decided.decision or Decision.BLOCK.value),
+            decision=stopped,
             payload={
                 "reason_codes": [code.value for code in reasons],
                 "approval_id": approval.approval_id,
             },
         )
+        self._open_incident(item.request, stopped, reasons)
         return self._closure(ApprovalOutcome.STOPPED, reasons)
 
     def _execute(
@@ -505,6 +526,44 @@ class Settlement:
             # The action has been paid or stopped; the outcome is still reported, and
             # the gap is logged for the operator, as for any other action.
             log.exception("final audit record lost for %s", decision.correlation_id)
+
+    def _open_incident(
+        self,
+        request: ProtectedActionRequest,
+        decision: Decision,
+        reasons: Iterable[ReasonCode],
+        execution: ExecutionResult | None = None,
+    ) -> None:
+        """Write incident_opened if the outcome is an incident and the action has
+        none yet. Called while the action's lock is held."""
+        correlation_id = request.correlation_id
+        incident = incident_for(
+            correlation_id,
+            decision,
+            reasons,
+            agent_id=request.agent_id,
+            tool_name=request.tool_name,
+            execution=execution,
+        )
+        if incident is None:
+            return
+        try:
+            events = self._trail.events(correlation_id)
+        except Exception:
+            log.exception("could not read %s to open its incident", correlation_id)
+            return
+        if any(event.event_type == _INCIDENT_OPENED for event in events):
+            return
+        try:
+            self._write(
+                AuditEventType.INCIDENT_OPENED,
+                correlation_id,
+                payload=incident.model_dump(mode="json"),
+            )
+        except AuditUnavailable:
+            # The action has been paid or stopped; as with the final record, the gap
+            # is logged for the operator.
+            log.exception("incident record lost for %s", correlation_id)
 
     def _write(
         self,

@@ -1,0 +1,307 @@
+# The three one-shot setup steps of Compose (audit, rag-setup, approval-setup), as
+# Jobs. Each waits for PostgreSQL first, as depends_on does in Compose, and each is
+# safe to run again: k8s/cluster.py runs them afresh on every "up".
+#
+# audit-setup: the audit schema, the gateway's database role and the read-only
+# audit_reader role the dashboard uses (ADR-022).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: audit-setup
+  labels:
+    app.kubernetes.io/name: audit-setup
+    app.kubernetes.io/component: setup
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: audit-setup
+        app.kubernetes.io/component: setup
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-postgres
+          image: pgvector/pgvector:0.8.7-pg17
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - until pg_isready --host=postgres --port=5432 --dbname=agentsentinel --username=agentsentinel --quiet; do sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            runAsUser: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: audit-setup
+          image: agentsentinel/audit-service:local
+          imagePullPolicy: Never
+          args:
+            - migrate
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: POSTGRES_PASSWORD
+            - name: AUDIT_GATEWAY_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: AUDIT_GATEWAY_DB_PASSWORD
+            - name: AUDIT_READER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: AUDIT_READER_DB_PASSWORD
+            - name: AUDIT_ADMIN_DATABASE_URL
+              value: postgresql://agentsentinel:$(POSTGRES_PASSWORD)@postgres:5432/agentsentinel
+            - name: AUDIT_DATABASE_URL
+              value: postgresql://sentinel_gateway:$(AUDIT_GATEWAY_DB_PASSWORD)@postgres:5432/agentsentinel
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# rag-setup: the rag schema and the explanation service's database role, then the
+# policy sections with their embeddings.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rag-setup
+  labels:
+    app.kubernetes.io/name: rag-setup
+    app.kubernetes.io/component: setup
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rag-setup
+        app.kubernetes.io/component: setup
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-postgres
+          image: pgvector/pgvector:0.8.7-pg17
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - until pg_isready --host=postgres --port=5432 --dbname=agentsentinel --username=agentsentinel --quiet; do sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            runAsUser: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: rag-setup
+          image: agentsentinel/rag-service:local
+          imagePullPolicy: Never
+          command:
+            - python
+            - -m
+            - rag_service
+            - setup
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: POSTGRES_PASSWORD
+            - name: RAG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RAG_DB_PASSWORD
+            - name: RAG_ADMIN_DATABASE_URL
+              value: postgresql://agentsentinel:$(POSTGRES_PASSWORD)@postgres:5432/agentsentinel
+            - name: RAG_DATABASE_URL
+              value: postgresql://rag_service:$(RAG_DB_PASSWORD)@postgres:5432/agentsentinel
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# approval-setup: the approvals schema and the approval service's database role, then
+# the five seeded members of staff with their first passwords from .env. Staff who
+# already exist are left as they are.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: approval-setup
+  labels:
+    app.kubernetes.io/name: approval-setup
+    app.kubernetes.io/component: setup
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: approval-setup
+        app.kubernetes.io/component: setup
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-postgres
+          image: pgvector/pgvector:0.8.7-pg17
+          imagePullPolicy: Never
+          command:
+            - sh
+            - -c
+            - until pg_isready --host=postgres --port=5432 --dbname=agentsentinel --username=agentsentinel --quiet; do sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            runAsUser: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: approval-setup
+          image: agentsentinel/approval-service:local
+          imagePullPolicy: Never
+          command:
+            - python
+            - -m
+            - approval_service
+            - setup
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: POSTGRES_PASSWORD
+            - name: APPROVAL_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: APPROVAL_DB_PASSWORD
+            - name: APPROVAL_ADMIN_DATABASE_URL
+              value: postgresql://agentsentinel:$(POSTGRES_PASSWORD)@postgres:5432/agentsentinel
+            - name: APPROVAL_DATABASE_URL
+              value: postgresql://approval_service:$(APPROVAL_DB_PASSWORD)@postgres:5432/agentsentinel
+            - name: STAFF_PASSWORD_USRRAPP001
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: STAFF_PASSWORD_USRRAPP001
+            - name: STAFF_PASSWORD_USRRAPP002
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: STAFF_PASSWORD_USRRAPP002
+            - name: STAFF_PASSWORD_USRRAV001
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: STAFF_PASSWORD_USRRAV001
+            - name: STAFF_PASSWORD_USRASA001
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: STAFF_PASSWORD_USRASA001
+            - name: STAFF_PASSWORD_USRAUDIT001
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: STAFF_PASSWORD_USRAUDIT001
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

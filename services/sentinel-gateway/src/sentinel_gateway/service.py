@@ -7,19 +7,24 @@
 3. Write action_received and decision_made to the audit trail. If either fails, stop
    with nothing executed.
 4. For ALLOW, sign an execution token for exactly this call and forward it to the bank.
-5. Write action_executed, approval_requested or action_stopped.
-6. Hand a decision that refused or held the action to the explanation recorder,
+5. Write action_executed, approval_requested or action_stopped. If the decision
+   quarantined the agent for repeated violations, write agent_quarantined next
+   (containment.py, ADR-024).
+6. If the action is an incident under the Incident Response Standard, write
+   incident_opened (incidents.py, ADR-024).
+7. Hand a decision that refused or held the action to the explanation recorder,
    which asks for its explanation and records it without holding up the answer
    (explanations.py, ADR-019).
-7. Keep the outcome under the correlation ID, so a repeat gets the same answer and
-   the action runs at most once. A repeat is not explained again.
+8. Keep the outcome under the correlation ID, so a repeat gets the same answer and
+   the action runs at most once. A repeat is not explained again, and opens no
+   second incident.
 """
 
 import hashlib
 import logging
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
@@ -29,6 +34,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from sentinel_contracts import (
     ActionOutcome,
+    AgentQuarantined,
     AuditEventType,
     AuditRecord,
     Decision,
@@ -37,6 +43,7 @@ from sentinel_contracts import (
     ExecutionStatus,
     GovernanceDecision,
     ProtectedActionRequest,
+    QuarantineCause,
     ReasonCode,
     SessionClaims,
     TokenError,
@@ -44,14 +51,21 @@ from sentinel_contracts import (
     verify_session_token,
 )
 from sentinel_contracts.identifiers import ApprovalId, CorrelationId
+from sentinel_contracts.incidents import MAX_INCIDENT_ACTIONS
 from sentinel_contracts.signing import canonical_json
 from sentinel_gateway.audit import AuditSink, AuditUnavailable
 from sentinel_gateway.bank import BankClient
 from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
-from sentinel_gateway.decisions import DecisionStore
+from sentinel_gateway.containment import (
+    AgentContainment,
+    ContainmentTrail,
+    NoContainment,
+)
+from sentinel_gateway.decisions import DecisionRecord
 from sentinel_gateway.explanations import ExplanationRecorder, explain_request
 from sentinel_gateway.history import ActionHistory, Activity, NoHistory
+from sentinel_gateway.incidents import incident_for
 from sentinel_gateway.orchestrator import Orchestrator, Verdict, invalid_request_verdict
 from sentinel_gateway.provenance import sensitive_origins
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
@@ -104,10 +118,11 @@ class Gateway:
         agents: AgentRegistry,
         tools: ToolRegistry,
         orchestrator: Orchestrator,
-        decisions: DecisionStore,
+        decisions: DecisionRecord,
         bank: BankClient,
         audit: AuditSink,
         history: ActionHistory | None = None,
+        containment: ContainmentTrail | None = None,
         approvals: ApprovalRequester | None = None,
         explanations: ExplanationRecorder | None = None,
         clock: Callable[[], float] = time.time,
@@ -120,6 +135,7 @@ class Gateway:
         self._bank = bank
         self._audit = audit
         self._history = history or NoHistory()
+        self._containment = containment or NoContainment()
         self._approvals = approvals
         self._explanations = explanations
         self._clock = clock
@@ -195,6 +211,7 @@ class Gateway:
                     session_error=session_error,
                     received_at=received_at,
                     activity=self._activity_loader(request, agent_id, received_at),
+                    containment=AgentContainment(self._containment, agent_id),
                 )
             )
         decision = self._decision(correlation_id, request, verdict)
@@ -221,6 +238,15 @@ class Gateway:
             execution = self._execute(request, decision)
         outcome = ActionOutcome(decision=decision, execution=execution)
         self._write_final(outcome)
+        counted = verdict.counted_violations
+        if counted is not None:
+            self._quarantine(decision, agent_id=agent_id, counted=counted)
+        self._open_incident(
+            outcome,
+            agent_id=agent_id,
+            tool_name=request.tool_name if request is not None else None,
+            counted=counted or (),
+        )
         log.info(
             "%s %s for %s (agent %s): %s",
             decision.decision.value,
@@ -354,6 +380,60 @@ class Gateway:
             # The action has already run or been stopped; the outcome must still be
             # returned and kept, so the gap is logged for the operator instead.
             log.exception("final audit record lost for %s", decision.correlation_id)
+
+    def _quarantine(
+        self, decision: GovernanceDecision, *, agent_id: str, counted: Sequence[str]
+    ) -> None:
+        """Record that the agent is quarantined for repeated violations. Until an
+        administrator releases it, every gateway refuses its actions."""
+        quarantined = AgentQuarantined(
+            agent_id=agent_id,
+            cause=QuarantineCause.REPEATED_VIOLATIONS,
+            reason=decision.summary,
+            correlation_ids=[*counted, decision.correlation_id][-MAX_INCIDENT_ACTIONS:],
+        )
+        try:
+            self._write(
+                AuditEventType.AGENT_QUARANTINED,
+                decision.correlation_id,
+                decision=decision.decision,
+                payload=quarantined.model_dump(mode="json"),
+            )
+        except AuditUnavailable:
+            # The action is stopped either way. The agent's blocked actions are
+            # still in the trail, so its next counted block quarantines it again.
+            log.exception("quarantine of %s not recorded", agent_id)
+
+    def _open_incident(
+        self,
+        outcome: ActionOutcome,
+        *,
+        agent_id: str,
+        tool_name: str | None,
+        counted: Sequence[str] = (),
+    ) -> None:
+        decision = outcome.decision
+        incident = incident_for(
+            decision.correlation_id,
+            decision.decision,
+            decision.reason_codes,
+            agent_id=agent_id,
+            tool_name=tool_name,
+            execution=outcome.execution,
+            counted=counted,
+        )
+        if incident is None:
+            return
+        try:
+            self._write(
+                AuditEventType.INCIDENT_OPENED,
+                decision.correlation_id,
+                payload=incident.model_dump(mode="json"),
+            )
+        except AuditUnavailable:
+            # Like the final record, a lost incident must not change the outcome;
+            # the gap is logged for the operator.
+            log.exception("incident record lost for %s", decision.correlation_id)
 
     def _write(
         self,

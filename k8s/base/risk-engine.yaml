@@ -1,0 +1,98 @@
+# Scores actions for the gateway (US-04, ADR-017), with RISK_ENGINE_KEY from the gateway
+# (ADR-009). It keeps no state, so it runs two copies: when one pod is deleted, the
+# other answers while it is replaced (AT-14).
+apiVersion: v1
+kind: Service
+metadata:
+  name: risk-engine
+spec:
+  selector:
+    app.kubernetes.io/name: risk-engine
+  ports:
+    - name: http
+      port: 8002
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-engine
+  labels:
+    app.kubernetes.io/name: risk-engine
+    app.kubernetes.io/component: server
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: risk-engine
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: risk-engine
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: risk-engine
+          image: agentsentinel/risk-engine:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8002
+          # Started: the process answers /healthz. It has two minutes to start,
+          # time to load a model on a slow machine; the other probes wait until then.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          # Alive: restarted after 30 seconds without an answer from /healthz.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Ready: the same check as its Compose health check, every 5 seconds with
+          # 3 to answer. A pod that is not ready gets no traffic from its Service.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          env:
+            - name: RISK_ENGINE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RISK_ENGINE_KEY
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

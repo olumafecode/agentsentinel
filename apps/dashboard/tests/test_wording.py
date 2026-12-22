@@ -7,15 +7,25 @@ import pytest
 from approval_service.masking import mask_text
 from dashboard import wording
 from dashboard.audit import EVENT_TYPES
+from dashboard.health import Health
 from dashboard.security import form_token, new_sign_in_token, same
 from sentinel_contracts import (
     ApprovalOutcome,
     ApprovalStatus,
     AuditEventType,
     CheckerDecision,
+    Decision,
+    ExecutionStatus,
+    IncidentKind,
+    IncidentSeverity,
+    IncidentStatus,
     MakerDecision,
+    Provenance,
+    QuarantineCause,
     ReasonCode,
+    RiskBand,
     StaffRole,
+    TaskType,
 )
 
 
@@ -27,6 +37,16 @@ from sentinel_contracts import (
         (wording.OUTCOME, ApprovalOutcome),
         (wording.REASON, ReasonCode),
         (wording.EVENT, AuditEventType),
+        (wording.SEVERITY, IncidentSeverity),
+        (wording.INCIDENT_STATUS, IncidentStatus),
+        (wording.INCIDENT_KIND, IncidentKind),
+        (wording.VERDICT, Decision),
+        (wording.TASK, TaskType),
+        (wording.ORIGIN, Provenance),
+        (wording.EXECUTION, ExecutionStatus),
+        (wording.RISK, RiskBand),
+        (wording.QUARANTINE_CAUSE, QuarantineCause),
+        (wording.HEALTH, Health),
     ],
 )
 def test_every_code_has_words(table, codes):
@@ -67,6 +87,7 @@ def test_messages_become_sentences(message, shown):
 def test_times_are_shown_in_utc():
     moment = datetime(2027, 1, 15, 11, 5, tzinfo=timezone(timedelta(hours=2)))
     assert wording.when(moment) == "15 Jan 2027, 09:05 UTC"
+    assert wording.when(moment, seconds=True) == "15 Jan 2027, 09:05:00 UTC"
     assert wording.when(None) == ""
 
 

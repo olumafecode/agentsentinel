@@ -25,6 +25,9 @@ class AuditEventType(StrEnum):
     ACTION_STOPPED = "action_stopped"
     AGENT_QUARANTINED = "agent_quarantined"
     EXPLANATION_GENERATED = "explanation_generated"
+    AGENT_RELEASED = "agent_released"
+    INCIDENT_OPENED = "incident_opened"
+    INCIDENT_CLOSED = "incident_closed"
 
 
 class AuditRecord(Contract):

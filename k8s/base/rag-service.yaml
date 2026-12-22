@@ -1,0 +1,109 @@
+# Explains decisions after they are made, citing the bank's policy sections (US-06a,
+# ADR-019). Without GROQ_API_KEY in .env every explanation is the fixed fallback.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rag-service
+spec:
+  selector:
+    app.kubernetes.io/name: rag-service
+  ports:
+    - name: http
+      port: 8003
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rag-service
+  labels:
+    app.kubernetes.io/name: rag-service
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rag-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rag-service
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rag-service
+          image: agentsentinel/rag-service:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8003
+          # Started: the process answers /healthz. It has two minutes to start,
+          # time to load a model on a slow machine; the other probes wait until then.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          # Alive: restarted after 30 seconds without an answer from /healthz.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Ready: the same check as its Compose health check, every 5 seconds with
+          # 3 to answer. A pod that is not ready gets no traffic from its Service.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          env:
+            - name: RAG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RAG_DB_PASSWORD
+            - name: RAG_DATABASE_URL
+              value: postgresql://rag_service:$(RAG_DB_PASSWORD)@postgres:5432/agentsentinel
+            - name: RAG_SERVICE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: RAG_SERVICE_KEY
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: GROQ_API_KEY
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

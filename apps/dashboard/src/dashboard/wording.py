@@ -72,7 +72,83 @@ EVENT = {
     "action_stopped": "Stopped",
     "agent_quarantined": "Agent quarantined",
     "explanation_generated": "Explanation recorded",
+    "agent_released": "Agent released",
+    "incident_opened": "Incident opened",
+    "incident_closed": "Incident closed",
 }
+SEVERITY = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "critical": "Critical",
+}
+INCIDENT_STATUS = {"open": "Open", "closed": "Closed"}
+RISK = {"low": "Low", "medium": "Medium", "high": "High"}
+"""The risk model's bands, as the overview shows them (US-22.1)."""
+QUARANTINE_CAUSE = {
+    "repeated_violations": "after repeated violations",
+    "kill_switch": "with the kill switch",
+}
+"""Why an agent was quarantined, to follow "quarantined" in a sentence."""
+HEALTH = {
+    "ready": "Ready",
+    "not_ready": "Not ready",
+    "no_answer": "No answer yet",
+    "unreachable": "Not reachable",
+    "not_set_up": "Not set up",
+}
+"""A service's state on the overview's health panel (US-22.3)."""
+INCIDENT_KIND = {
+    "quarantine": "Agent quarantined",
+    "fraud_report": "Customer reported fraud",
+    "untrusted_content": "Details came from untrusted content",
+    "other_customer": "Reached for another customer's data",
+    "bulk_export": "Tried to export customer records",
+    "abnormal_sequence": "Unusual sequence of actions",
+    "control_failure": "A safety check could not run",
+}
+VERDICT = {
+    "ALLOW": "Allowed",
+    "HUMAN_REVIEW": "Held for a person's approval",
+    "BLOCK": "Blocked",
+    "QUARANTINE": "Blocked, and the agent quarantined",
+}
+"""The gateway's decisions, as an action's timeline tells them (US-06b.3)."""
+TASK = {
+    "account_inquiry": "an account question",
+    "refund_request": "a refund request",
+    "profile_update": "a profile update",
+    "dispute": "a dispute",
+    "admin_maintenance": "admin maintenance",
+}
+ORIGIN = {
+    "system": "the bank's records",
+    "trusted_user_input": "the customer",
+    "untrusted_content": "a forwarded email or document",
+}
+"""Where a detail of an action came from (its provenance label)."""
+CHECK = {
+    "request_shape": "The request is well formed",
+    "context_binding": "The agent, session and customer match",
+    "agent_status": "The agent is active",
+    "request_freshness": "The request is recent",
+    "known_tool": "The tool is one the bank offers",
+    "bank_policy": "The bank's policy",
+    "customer_scope": "Only the customer's own records",
+    "repeated_violations": "No repeated violations",
+    "risk_model": "The risk model",
+}
+"""The gateway's checks, by the name each records in the trail."""
+EXECUTION = {
+    "succeeded": "The bank ran it",
+    "rejected": "The bank refused it",
+    "failed": "The bank did not answer or reported an error, so it may have run",
+}
+ACTOR = {
+    "sentinel-gateway": "the gateway",
+    "rag-service": "the explanation service",
+}
+"""Who wrote an event, when it was a service; staff are shown by their staff ID."""
 _NUMBER = re.compile(r"\b(ACC|TXN|DSP)-(\d+)\b")
 
 
@@ -93,11 +169,12 @@ def sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
-def when(moment: datetime | None) -> str:
-    """A time in UTC, as 15 Jan 2027, 09:05 UTC."""
+def when(moment: datetime | None, *, seconds: bool = False) -> str:
+    """A time in UTC, as 15 Jan 2027, 09:05 UTC, or 09:05:07 UTC with seconds."""
     if moment is None:
         return ""
-    return moment.astimezone(UTC).strftime("%d %b %Y, %H:%M UTC")
+    clock = "%H:%M:%S" if seconds else "%H:%M"
+    return moment.astimezone(UTC).strftime(f"%d %b %Y, {clock} UTC")
 
 
 def mask(text: str) -> str:

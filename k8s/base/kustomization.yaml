@@ -1,0 +1,27 @@
+# The AgentSentinel stack on Kubernetes (US-23a, ADR-026): the same images, service
+# names and ports as docker-compose.yml. Apply it with k8s/cluster.py, which first
+# creates the Secret "agentsentinel" from .env; no secret is ever kept in this folder.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: agentsentinel
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: agentsentinel
+    includeSelectors: false
+    includeTemplates: true
+
+resources:
+  - namespace.yaml
+  - settings.yaml
+  - postgres.yaml
+  - setup-jobs.yaml
+  - opa.yaml
+  - demo-bank.yaml
+  - risk-engine.yaml
+  - rag-service.yaml
+  - approval-service.yaml
+  - gateway.yaml
+  - dashboard.yaml
+  - network-policies.yaml

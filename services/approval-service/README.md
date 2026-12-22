@@ -176,7 +176,7 @@ py -m approval_service seed      # create the five seeded members of staff who d
 py -m approval_service setup     # both
 ```
 
-`migrate` needs `APPROVAL_ADMIN_DATABASE_URL`, an account that may create schemas and roles, and `APPROVAL_DB_PASSWORD`, the service role's password, at least 16 characters. `seed` needs `APPROVAL_DATABASE_URL` and all four `STAFF_PASSWORD_` settings. Both are safe to run again: `migrate` applies only what is missing, and `seed` leaves anyone who already exists as they are, so an administrator's changes are kept.
+`migrate` needs `APPROVAL_ADMIN_DATABASE_URL`, an account that may create schemas and roles, and `APPROVAL_DB_PASSWORD`, the service role's password, at least 16 characters. It need not be a superuser: an account that may create roles, such as Render's default user, can run it again and again. A role that exists only has its password set, and `migrate` stops if the role has a right it must not have, such as SUPERUSER or CREATEDB (ADR-027). `seed` needs `APPROVAL_DATABASE_URL` and all five `STAFF_PASSWORD_` settings. Both are safe to run again: `migrate` applies only what is missing, and `seed` leaves anyone who already exists as they are, so an administrator's changes are kept.
 
 The `approval_service` role may read, add and update rows but delete none. Triggers in the schema stop anyone, the owner included, from deleting a request, changing the call it holds, or changing a step, a settled status or an outcome once recorded, and keep the log of administrators' changes append-only.
 

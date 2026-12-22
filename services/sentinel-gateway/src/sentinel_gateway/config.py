@@ -4,6 +4,12 @@ The gateway refuses to start without its keys, so it never runs in a state where
 could sign execution tokens or accept sessions with a missing or weak key. Without
 APPROVAL_SERVICE_KEY it has no approval service, and blocks every action it would
 hold for a person with DEPENDENCY_UNAVAILABLE.
+
+OPA_TOKEN, RISK_ENGINE_KEY and RAG_SERVICE_KEY are what OPA, the risk engine and the
+explanation service ask the gateway for (US-11a, ADR-009). The gateway starts without
+them, but those services then refuse it: every action that reaches the policy check
+is blocked, the risk check reports the engine unavailable, and every explanation is
+missing.
 """
 
 import os
@@ -44,10 +50,16 @@ class Settings:
     bank_audience: str = BANK_AUDIENCE
     audit_database_url: str | None = field(default=None, repr=False)
     opa_url: str = DEFAULT_OPA_URL
+    opa_token: str | None = field(default=None, repr=False)
+    """Sent to OPA as a bearer token."""
     opa_timeout_seconds: float = DEFAULT_OPA_TIMEOUT
     risk_engine_url: str = DEFAULT_RISK_ENGINE_URL
+    risk_engine_key: str | None = field(default=None, repr=False)
+    """Sent to the risk engine in X-Service-Key."""
     risk_timeout_seconds: float = DEFAULT_RISK_TIMEOUT
     rag_service_url: str = DEFAULT_RAG_SERVICE_URL
+    rag_service_key: str | None = field(default=None, repr=False)
+    """Sent to the explanation service in X-Service-Key."""
     rag_timeout_seconds: float = DEFAULT_RAG_TIMEOUT
     approval_service_url: str = DEFAULT_APPROVAL_SERVICE_URL
     approval_service_key: str | None = field(default=None, repr=False)
@@ -81,14 +93,16 @@ class Settings:
             raise ConfigError(
                 "APPROVAL_SERVICE_URL must start with http:// or https://"
             )
-        if (
-            self.approval_service_key is not None
-            and len(self.approval_service_key) < MIN_SERVICE_KEY_LENGTH
+        for name, key in (
+            ("OPA_TOKEN", self.opa_token),
+            ("RISK_ENGINE_KEY", self.risk_engine_key),
+            ("RAG_SERVICE_KEY", self.rag_service_key),
+            ("APPROVAL_SERVICE_KEY", self.approval_service_key),
         ):
-            raise ConfigError(
-                f"APPROVAL_SERVICE_KEY must be at least {MIN_SERVICE_KEY_LENGTH} "
-                "characters long"
-            )
+            if key is not None and len(key) < MIN_SERVICE_KEY_LENGTH:
+                raise ConfigError(
+                    f"{name} must be at least {MIN_SERVICE_KEY_LENGTH} characters long"
+                )
         if not 0 < self.approval_timeout_seconds <= 10:
             raise ConfigError("APPROVAL_TIMEOUT_SECONDS must be between 0 and 10")
         if not 0.5 <= self.settlement_interval_seconds <= 60:
@@ -125,14 +139,17 @@ class Settings:
             ),
             audit_database_url=env.get("AUDIT_DATABASE_URL") or None,
             opa_url=env.get("OPA_URL", DEFAULT_OPA_URL),
+            opa_token=env.get("OPA_TOKEN") or None,
             opa_timeout_seconds=_seconds(
                 env, "OPA_TIMEOUT_SECONDS", DEFAULT_OPA_TIMEOUT
             ),
             risk_engine_url=env.get("RISK_ENGINE_URL", DEFAULT_RISK_ENGINE_URL),
+            risk_engine_key=env.get("RISK_ENGINE_KEY") or None,
             risk_timeout_seconds=_seconds(
                 env, "RISK_TIMEOUT_SECONDS", DEFAULT_RISK_TIMEOUT
             ),
             rag_service_url=env.get("RAG_SERVICE_URL", DEFAULT_RAG_SERVICE_URL),
+            rag_service_key=env.get("RAG_SERVICE_KEY") or None,
             rag_timeout_seconds=_seconds(
                 env, "RAG_TIMEOUT_SECONDS", DEFAULT_RAG_TIMEOUT
             ),

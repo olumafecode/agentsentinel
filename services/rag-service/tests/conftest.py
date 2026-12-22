@@ -170,18 +170,32 @@ def retriever(policies, embedder):
     return Retriever(policies, embedder, MemoryIndex(policies, embedder))
 
 
+SERVICE_KEY = "rag-service-key-for-tests-0123456789"
+"""RAG_SERVICE_KEY in these tests; make_client's clients send it with every request."""
+
+
+@pytest.fixture
+def service_key():
+    return SERVICE_KEY
+
+
 @pytest.fixture
 def settings():
-    return Settings(embedding_model="hash", llm_provider="mock")
+    return Settings(
+        embedding_model="hash", llm_provider="mock", service_key=SERVICE_KEY
+    )
 
 
 @pytest.fixture
 def make_client(settings):
-    """Build the service. Keyword arguments go to create_app."""
+    """Build the service. Keyword arguments go to create_app; ``key`` is the service
+    key the client sends, or None to send none."""
 
-    def build(**kwargs):
+    def build(key=SERVICE_KEY, **kwargs):
         kwargs.setdefault("clock", lambda: NOW)
-        return TestClient(create_app(kwargs.pop("settings", settings), **kwargs))
+        headers = {"X-Service-Key": key} if key is not None else {}
+        app = create_app(kwargs.pop("settings", settings), **kwargs)
+        return TestClient(app, headers=headers)
 
     return build
 

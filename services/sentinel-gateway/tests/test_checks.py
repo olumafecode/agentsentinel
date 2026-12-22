@@ -14,8 +14,11 @@ from sentinel_contracts import (
 from sentinel_gateway.checks import (
     MAX_CLOCK_AHEAD,
     MAX_REQUEST_AGE,
+    NO_OBJECTION,
+    NOTHING_RECORDED,
     ActionContext,
     AgentStatusCheck,
+    ContainmentState,
     ContextBindingCheck,
     KnownToolCheck,
     RequestFreshnessCheck,
@@ -40,7 +43,13 @@ SESSION = SessionClaims(
 
 
 def context(
-    *, session=SESSION, session_error=None, agent=VERA, agent_id="AGT-001", **changes
+    *,
+    session=SESSION,
+    session_error=None,
+    agent=VERA,
+    agent_id="AGT-001",
+    containment=NOTHING_RECORDED,
+    **changes,
 ):
     """An action in the standard session, with any request fields changed."""
     fields = {
@@ -63,6 +72,7 @@ def context(
         session=session,
         session_error=session_error,
         received_at=RECEIVED,
+        containment=containment,
     )
 
 
@@ -152,6 +162,41 @@ class TestAgentStatus:
         assert finding.decision is decision
         assert finding.reasons == (reason,)
         assert "Vera" in finding.summary
+
+    def test_a_quarantine_in_the_audit_trail_contains_an_active_agent(self):
+        trail = Trail(ContainmentState(quarantined=True, position=12))
+
+        finding = self.check.evaluate(context(containment=trail), [])
+
+        assert finding.decision is Decision.QUARANTINE
+        assert finding.reasons == (ReasonCode.AGENT_QUARANTINED,)
+        assert finding.summary == (
+            "Vera is quarantined, so none of its actions can run until an "
+            "administrator releases it."
+        )
+
+    def test_a_release_in_the_audit_trail_lets_the_agent_act(self):
+        trail = Trail(ContainmentState(quarantined=False, position=13))
+
+        assert self.check.evaluate(context(containment=trail), []) == NO_OBJECTION
+
+    def test_an_unreadable_trail_fails_the_check(self):
+        with pytest.raises(ConnectionError):
+            self.check.evaluate(context(containment=Trail(error=True)), [])
+
+
+class Trail:
+    def __init__(self, state=None, *, error=False):
+        self._state = state
+        self._error = error
+
+    def state(self):
+        if self._error:
+            raise ConnectionError("the audit database went away")
+        return self._state
+
+    def violations(self, *, since):
+        return ()
 
 
 class TestRequestFreshness:

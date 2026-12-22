@@ -13,8 +13,9 @@ RISK              The machine learning risk signal (US-04), advisory only (ADR-0
 
 This module holds the building blocks and the CONTEXT checks. Each later story adds
 its rules in a module of its own (policy.py for US-02a, scope.py for US-01, risk.py
-for US-04), and pipeline.py lists the checks the gateway runs. To add a rule,
-subclass Check, set its name and stage, and add it to default_checks in pipeline.py.
+for US-04, containment.py for US-05), and pipeline.py lists the checks the gateway
+runs. To add a rule, subclass Check, set its name and stage, and add it to
+default_checks in pipeline.py.
 """
 
 from abc import ABC, abstractmethod
@@ -22,7 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import IntEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol
 
 from sentinel_contracts import (
     Decision,
@@ -40,6 +41,14 @@ MAX_CLOCK_AHEAD = timedelta(seconds=30)
 
 _ABSENT_OR_LAPSED = (None, "session_expired", "session_not_yet_valid")
 """Session problems that mean missing context. Any other one suggests tampering."""
+
+REQUEST_SHAPE = "request_shape"
+"""The name under which a request that failed validation is recorded. No check by
+that name runs: the request is refused before the checks (orchestrator.py)."""
+BLOCKING_REASONS = "blocking_reasons"
+"""A detail a check records when its reasons ask for different decisions: the
+reasons behind its BLOCK alone. The bank policy uses it (policy.py), because a refund
+can be blocked by one rule and held by another in the same answer."""
 
 
 class Stage(IntEnum):
@@ -102,6 +111,46 @@ class CheckRecord:
 
 
 @dataclass(frozen=True)
+class ContainmentState:
+    """Whether an agent is quarantined, from its latest containment event (ADR-024).
+
+    ``position`` is where that event sits in the audit trail, or 0 when the agent
+    has none. Blocked actions count towards a quarantine only after it, so a release
+    starts the count again.
+    """
+
+    quarantined: bool = False
+    position: int = 0
+
+
+class AgentTrail(Protocol):
+    """The calling agent's containment, read from the audit trail (containment.py)."""
+
+    def state(self) -> ContainmentState:
+        """The agent's latest containment state. Raises if the trail cannot be read."""
+        ...
+
+    def violations(self, *, since: datetime) -> tuple[str, ...]:
+        """Correlation IDs of the agent's actions blocked for a reason that counts
+        towards a quarantine, from ``since`` on and after its latest containment
+        event, oldest first. Raises if the trail cannot be read."""
+        ...
+
+
+class _NothingRecorded:
+    """For contexts with no audit trail to read: the agent has never been contained."""
+
+    def state(self) -> ContainmentState:
+        return ContainmentState()
+
+    def violations(self, *, since: datetime) -> tuple[str, ...]:
+        return ()
+
+
+NOTHING_RECORDED: AgentTrail = _NothingRecorded()
+
+
+@dataclass(frozen=True)
 class ActionContext:
     """Everything the checks may look at for one action.
 
@@ -109,6 +158,8 @@ class ActionContext:
     session token, never from the request body. ``activity`` reads the actions
     before this one from the audit trail the first time a check asks for them
     (history.py); it raises if the trail cannot be read, so that check fails closed.
+    ``containment`` reads the agent's quarantine and its blocked actions from the
+    trail in the same way (containment.py).
     """
 
     request: ProtectedActionRequest
@@ -119,10 +170,15 @@ class ActionContext:
     session_error: str | None
     received_at: datetime
     activity: Callable[[], Activity] = lambda: NO_ACTIVITY
+    containment: AgentTrail = NOTHING_RECORDED
 
 
 class Check(ABC):
     """One rule. Subclasses set ``name`` and ``stage`` and implement ``evaluate``.
+
+    Once a CONTEXT check has objected, no later check runs, unless it sets
+    ``runs_after_context_failure``: only a check that judges the authenticated agent
+    rather than the request may, since the request's context cannot be trusted.
 
     A check in the review or risk stage is skipped once an earlier check has asked
     for BLOCK or QUARANTINE, unless it sets ``records_after_hard_stop``. Such a check
@@ -132,6 +188,7 @@ class Check(ABC):
 
     name: ClassVar[str]
     stage: ClassVar[Stage]
+    runs_after_context_failure: ClassVar[bool] = False
     records_after_hard_stop: ClassVar[bool] = False
 
     @abstractmethod
@@ -194,7 +251,14 @@ class ContextBindingCheck(Check):
 
 
 class AgentStatusCheck(Check):
-    """Only registered, active agents may act. A quarantined agent stays contained."""
+    """Only registered, active agents may act. A quarantined agent stays contained.
+
+    The registry gives each agent its starting status. Whether it is quarantined now
+    is its latest ``agent_quarantined`` or ``agent_released`` event in the audit
+    trail, so every gateway replica agrees and a restart releases nobody (ADR-024).
+    If the trail cannot be read the check raises, and the action is blocked with
+    DEPENDENCY_UNAVAILABLE.
+    """
 
     name = "agent_status"
     stage = Stage.CONTEXT
@@ -209,7 +273,10 @@ class AgentStatusCheck(Check):
                 ReasonCode.IDENTITY_MISMATCH,
                 summary="The agent is not registered with the gateway.",
             )
-        if agent.status is AgentStatus.QUARANTINED:
+        if (
+            agent.status is AgentStatus.QUARANTINED
+            or context.containment.state().quarantined
+        ):
             return objection(
                 Decision.QUARANTINE,
                 ReasonCode.AGENT_QUARANTINED,

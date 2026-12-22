@@ -13,7 +13,7 @@ The bank's deterministic rules, written in Rego for Open Policy Agent (OPA): whi
 
 | Path | What it holds |
 |---|---|
-| `.manifest` | The bundle's `revision`, which is the `policy_version` in every decision and audit event |
+| `.manifest` | The bundle's `revision`, which is the `policy_version` in every decision and audit event, and its two roots: `agentsentinel` for the bank policy and `system` for OPA's access rule |
 | `agentsentinel/data.json` | The settings and tables the rules use (see below) |
 | `agentsentinel/gateway/decision.rego` | The decision document the gateway asks for, and the rule for incomplete input |
 | `agentsentinel/gateway/tools.rego` | Bulk export, and which tools an agent and a task allow |
@@ -21,11 +21,13 @@ The bank's deterministic rules, written in Rego for Open Policy Agent (OPA): whi
 | `agentsentinel/gateway/origins.rego` | Sensitive details of a high-impact tool that did not come from the customer or the bank |
 | `agentsentinel/gateway/velocity.rego` | Ceilings on tool calls and refunds per conversation and per agent, and on refunds without approval per customer per day |
 | `agentsentinel/gateway/*_test.rego` | Unit tests. OPA's server does not load them |
+| `system/authz.rego` | Who may use OPA's API: only a caller with `OPA_TOKEN`, except for the health check (US-11a, ADR-009). OPA asks it about every request when it runs with `--authentication=token --authorization=basic`, as the image does |
+| `system/authz_test.rego` | Its unit tests |
 | `Dockerfile` | The OPA image Docker Compose runs |
 
 ## What the gateway sends and gets back
 
-The gateway posts to `/v1/data/agentsentinel/gateway/decision?provenance=true` with this input:
+The gateway posts to `/v1/data/agentsentinel/gateway/decision?provenance=true`, with `OPA_TOKEN` as a bearer token, and this input:
 
 ```json
 {
@@ -115,7 +117,7 @@ opa test policies/opa -v
 opa test policies/opa --coverage --threshold 100
 ```
 
-CI runs the same four commands. The gateway's policy tests and the acceptance tests also start a real OPA server with this folder (`opa_url` in the repository's `conftest.py`). Without the `opa` command they are skipped on your machine; in CI they fail instead.
+CI runs the same four commands. The gateway's policy tests and the acceptance tests also start a real OPA server with this folder (`opa_url` and `opa_with_token` in the repository's `conftest.py`; the second runs OPA with the image's own arguments, token check included). Without the `opa` command they are skipped on your machine; in CI they fail instead.
 
 ## Running OPA
 
@@ -123,8 +125,10 @@ CI runs the same four commands. The gateway's policy tests and the acceptance te
 
 ```
 docker build -f policies/opa/Dockerfile -t agentsentinel/opa .
-docker run --rm -p 8181:8181 agentsentinel/opa
+docker run --rm -p 8181:8181 -e OPA_TOKEN=<a token of at least 32 characters> agentsentinel/opa
 ```
+
+The image runs OPA with `--authentication=token --authorization=basic`, so `system/authz.rego` decides every request. Every service on Render's free tier has a public address, so OPA answers only its health check, `GET /health`, without `OPA_TOKEN` as a bearer token; anything else gets HTTP 401. Only the gateway has the token. Without `OPA_TOKEN` in its environment, OPA answers nothing but its health check. `tests/test_opa_access.py` runs OPA with the image's own arguments and checks this.
 
 Or with the `opa` command, from the repository root:
 
@@ -132,4 +136,4 @@ Or with the `opa` command, from the repository root:
 opa run --server --addr=127.0.0.1:8181 --bundle --ignore=*_test.rego policies/opa
 ```
 
-OPA must serve the folder as a bundle (`--bundle`). Otherwise it reports no revision, and the gateway blocks every action with `DEPENDENCY_UNAVAILABLE`, because it will not record a decision without the policy version.
+Run this way, without `--authentication` and `--authorization`, OPA checks no token, which suits the policy tests on your machine. OPA must serve the folder as a bundle (`--bundle`). Otherwise it reports no revision, and the gateway blocks every action with `DEPENDENCY_UNAVAILABLE`, because it will not record a decision without the policy version.

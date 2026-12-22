@@ -1,0 +1,20 @@
+# The public demo's database on Render's free tier (US-11a, ADR-009, ADR-027).
+#
+# A Blueprint of its own, created before the services' Blueprint, as render/README.md
+# describes: the check that Render's default user can create the services' roles, and
+# the setup, run against this database first, and the services' database settings
+# need its internal address. A free database expires 30 days after it is created; the
+# final one is created on 23 January 2027 (US-11b).
+databases:
+  - name: agentsentinel-db
+    plan: free
+    region: ohio
+    postgresMajorVersion: "17"
+    databaseName: agentsentinel
+    user: agentsentinel
+    # Open to every address: the setup runs from GitHub Actions and from the
+    # maintainers' machines, whose addresses change. The default user's password,
+    # kept only in .env.render and in GitHub secrets, protects it (ADR-009).
+    ipAllowList:
+      - source: 0.0.0.0/0
+        description: setup from GitHub Actions and the maintainers' machines

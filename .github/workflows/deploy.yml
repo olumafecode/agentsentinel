@@ -1,0 +1,114 @@
+name: Deploy
+
+# US-11a.4: deploy the public demo on every merge to main (ADR-009, ADR-027). Once the
+# Images workflow has pushed a commit's images and CI has passed on that commit, this
+# sets up the database, deploys the commit's own images to every Render service, waits
+# until each is live, then runs the smoke test: it wakes every service, checks each is
+# ready and that the internal ones refuse a call without their key, and runs one ALLOW
+# and one BLOCK scenario through the public gateway.
+#
+# The settings come from the GitHub environment public-demo, which only main may
+# deploy from: `py render/deploy.py github` puts them there from .env.render.
+# Deployments take turns; a newer commit replaces an older one still waiting.
+
+on:
+  workflow_run:
+    workflows: [Images]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-public-demo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy (Render)
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment:
+      name: public-demo
+      url: https://agentsentinel-dashboard.onrender.com
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Wait for CI to pass on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 60); do
+            state=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$SHA" --event push --limit 1 --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')
+            case "$state" in
+              "completed success") echo "CI passed on $SHA"; exit 0 ;;
+              completed*) echo "CI did not pass on $SHA ($state), so nothing is deployed"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "CI did not finish on $SHA within 30 minutes, so nothing is deployed"
+          exit 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the deploy script's packages
+        run: pip install -r render/requirements.txt
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up the database
+        env:
+          RENDER_DATABASE_EXTERNAL_URL: ${{ secrets.RENDER_DATABASE_EXTERNAL_URL }}
+          AUDIT_GATEWAY_DB_PASSWORD: ${{ secrets.AUDIT_GATEWAY_DB_PASSWORD }}
+          AUDIT_READER_DB_PASSWORD: ${{ secrets.AUDIT_READER_DB_PASSWORD }}
+          RAG_DB_PASSWORD: ${{ secrets.RAG_DB_PASSWORD }}
+          APPROVAL_DB_PASSWORD: ${{ secrets.APPROVAL_DB_PASSWORD }}
+          STAFF_PASSWORD_USRRAPP001: ${{ secrets.STAFF_PASSWORD_USRRAPP001 }}
+          STAFF_PASSWORD_USRRAPP002: ${{ secrets.STAFF_PASSWORD_USRRAPP002 }}
+          STAFF_PASSWORD_USRRAV001: ${{ secrets.STAFF_PASSWORD_USRRAV001 }}
+          STAFF_PASSWORD_USRASA001: ${{ secrets.STAFF_PASSWORD_USRASA001 }}
+          STAFF_PASSWORD_USRAUDIT001: ${{ secrets.STAFF_PASSWORD_USRAUDIT001 }}
+        run: python render/deploy.py database --tag "$SHA"
+
+      - name: Deploy the commit's images
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_GATEWAY_ID: ${{ vars.RENDER_GATEWAY_ID }}
+          RENDER_DASHBOARD_ID: ${{ vars.RENDER_DASHBOARD_ID }}
+          RENDER_OPA_ID: ${{ vars.RENDER_OPA_ID }}
+          RENDER_RISK_ENGINE_ID: ${{ vars.RENDER_RISK_ENGINE_ID }}
+          RENDER_RAG_SERVICE_ID: ${{ vars.RENDER_RAG_SERVICE_ID }}
+          RENDER_APPROVAL_SERVICE_ID: ${{ vars.RENDER_APPROVAL_SERVICE_ID }}
+          RENDER_BANK_ID: ${{ vars.RENDER_BANK_ID }}
+        run: python render/deploy.py release --tag "$SHA"
+
+      - name: Smoke test
+        env:
+          VERA_AGENT_KEY: ${{ secrets.VERA_AGENT_KEY }}
+          SESSION_TOKEN_KEY: ${{ secrets.SESSION_TOKEN_KEY }}
+          STAFF_PASSWORD_USRASA001: ${{ secrets.STAFF_PASSWORD_USRASA001 }}
+          RENDER_GATEWAY_URL: ${{ vars.RENDER_GATEWAY_URL }}
+          RENDER_DASHBOARD_URL: ${{ vars.RENDER_DASHBOARD_URL }}
+          RENDER_OPA_URL: ${{ vars.RENDER_OPA_URL }}
+          RENDER_RISK_ENGINE_URL: ${{ vars.RENDER_RISK_ENGINE_URL }}
+          RENDER_RAG_SERVICE_URL: ${{ vars.RENDER_RAG_SERVICE_URL }}
+          RENDER_APPROVAL_SERVICE_URL: ${{ vars.RENDER_APPROVAL_SERVICE_URL }}
+          RENDER_BANK_URL: ${{ vars.RENDER_BANK_URL }}
+        run: python render/deploy.py smoke --tag "$SHA"

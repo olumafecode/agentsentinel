@@ -1,4 +1,5 @@
-/* AgentSentinel dashboard. Colours meet WCAG AA contrast on white (NFR-12). */
+/* AgentSentinel dashboard. Every colour meets WCAG AA contrast where it is drawn (NFR-12);
+   apps/dashboard/tests/test_contrast.py checks each one, so give a new colour a variable and a check. */
 :root {
   --ink: #1b1f24;
   --muted: #4a5560;
@@ -40,6 +41,8 @@ nav a[aria-current="page"] { font-weight: 700; color: var(--ink); }
 .who { margin-left: auto; display: flex; align-items: center; gap: 0.75rem; }
 .who p { margin: 0; }
 main { max-width: 72rem; margin: 0 auto; padding: 1.5rem; }
+.build { max-width: 72rem; margin: 0 auto; padding: 0.75rem 1.5rem 1.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; }
+.build p { margin: 0; }
 h1 { font-size: 1.75rem; margin-top: 0; }
 h2 { font-size: 1.3rem; margin-top: 2rem; }
 table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
@@ -50,6 +53,9 @@ th { background: var(--panel); }
 .empty { color: var(--muted); }
 .notice { background: var(--good-bg); color: var(--good-ink); padding: 0.75rem 1rem; border-left: 4px solid var(--good-ink); }
 .problem { background: var(--bad-bg); color: var(--bad-ink); padding: 0.75rem 1rem; border-left: 4px solid var(--bad-ink); }
+.alarm { background: var(--bad-bg); color: var(--bad-ink); padding: 0.75rem 1rem; border: 2px solid var(--bad-ink); margin-bottom: 1rem; }
+.alarm p, .alarm ul { margin: 0.25rem 0; }
+.alarm a { color: var(--bad-ink); font-weight: 700; }
 .status { font-size: 1.1rem; }
 .big { font-size: 2rem; font-weight: 700; margin: 0.5rem 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1.5rem; }
@@ -57,6 +63,13 @@ th { background: var(--panel); }
 .facts dd { margin: 0; }
 .explanation { font-size: 1.05rem; border-left: 4px solid var(--line); padding-left: 1rem; }
 .policy-text { white-space: pre-line; padding: 0.5rem 0 0.5rem 1rem; }
+.timeline { padding-left: 0; list-style: none; }
+.timeline > li { border-left: 4px solid var(--line); padding: 0 0 0.5rem 1rem; margin-bottom: 1rem; }
+.timeline h2 { margin-top: 1rem; }
+.when { color: var(--muted); margin-top: 0; }
+.hash { word-break: break-all; }
+.attention { padding-left: 1.25rem; }
+.attention li { margin-bottom: 0.25rem; }
 details { margin: 0.5rem 0; }
 summary { cursor: pointer; }
 pre { white-space: pre-wrap; word-break: break-word; background: var(--panel); padding: 0.75rem; max-width: 40rem; }

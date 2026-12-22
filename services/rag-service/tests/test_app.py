@@ -4,8 +4,8 @@ import uuid
 
 import pytest
 
-from rag_service.config import Settings
-from rag_service.main import MAX_BODY_BYTES, chat_model
+from rag_service.config import ConfigError, Settings
+from rag_service.main import MAX_BODY_BYTES, chat_model, create_app
 
 BODY = {
     "correlation_id": "3f2b8c1e-5a7d-4e9b-9c1a-2d4f6a8b0c1e",
@@ -45,8 +45,14 @@ def test_a_held_refund_is_explained_with_a_citation_it_retrieved(make_client):
     assert "decision" not in body and "decision" not in body["evidence"]
 
 
-def test_without_a_provider_key_every_explanation_is_the_fallback(make_client):
-    client = make_client(settings=Settings(embedding_model="hash", llm_provider="groq"))
+def test_without_a_provider_key_every_explanation_is_the_fallback(
+    make_client, service_key
+):
+    client = make_client(
+        settings=Settings(
+            embedding_model="hash", llm_provider="groq", service_key=service_key
+        )
+    )
 
     body = client.post("/v1/explain", json=BODY).json()
 
@@ -187,3 +193,43 @@ def test_the_mock_needs_no_key():
     assert chat_model(Settings(embedding_model="hash", llm_provider="mock")).name == (
         "mock-1.0"
     )
+
+
+# The service key (US-11a, ADR-009)
+
+
+def test_an_explanation_is_refused_without_the_key(make_client):
+    response = make_client(key=None).post("/v1/explain", json=BODY)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "missing_service_key"
+
+
+def test_a_wrong_key_is_refused_and_logged(make_client, service_key, caplog):
+    response = make_client(key=service_key + "x").post("/v1/explain", json=BODY)
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_service_key"
+    assert "refused a call with a wrong service key" in caplog.text
+    assert service_key not in caplog.text
+
+
+def test_the_key_is_checked_before_the_body_is_read(make_client):
+    response = make_client(key=None).post("/v1/explain", content=b"not json")
+
+    assert response.status_code == 401
+
+
+def test_the_health_checks_need_no_key(make_client):
+    client = make_client(key=None)
+
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/readyz").status_code == 200
+
+
+@pytest.mark.parametrize("key", ["", "too-short"])
+def test_the_service_does_not_start_without_a_long_enough_key(key):
+    settings = Settings(embedding_model="hash", llm_provider="mock", service_key=key)
+
+    with pytest.raises(ConfigError, match="RAG_SERVICE_KEY must be at least 32"):
+        create_app(settings)

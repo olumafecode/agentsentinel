@@ -3,11 +3,16 @@
 python -m sentinel_audit migrate        Create or update the audit schema and the gateway's role
 python -m sentinel_audit verify-chain   Check every link in the hash chain
 python -m sentinel_audit completeness   Check that every action has a complete trail
+python -m sentinel_audit timeline ID    Print one action's timeline and check the chain
 
 migrate reads AUDIT_ADMIN_DATABASE_URL and AUDIT_GATEWAY_DB_PASSWORD, and
 AUDIT_READER_DB_PASSWORD if it is set, for the read-only role the dashboard uses. The
-other two read AUDIT_DATABASE_URL and need only read access. Each exits with 1 when it
-finds a problem, so CI and scripts can rely on the exit code.
+other three read AUDIT_DATABASE_URL and need only read access. Each exits with 1 when
+it finds a problem, so CI and scripts can rely on the exit code.
+
+timeline prints the action's timeline as JSON on standard output, the same timeline
+the dashboard serves (ADR-025), and reports the chain check on standard error, so the
+JSON can be saved on its own.
 """
 
 import argparse
@@ -21,6 +26,7 @@ from sentinel_audit.completeness import check_completeness
 from sentinel_audit.migrate import migrate
 from sentinel_audit.store import AuditStore
 from sentinel_audit.verify import verify_chain
+from sentinel_contracts import build_timeline
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -40,7 +46,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="ID",
         help="an action that must be present; repeat for several",
     )
-    for command in (verify, complete):
+    timeline = commands.add_parser(
+        "timeline", help="print one action's timeline and check the chain"
+    )
+    timeline.add_argument("correlation_id", metavar="CORRELATION_ID")
+    for command in (verify, complete, timeline):
         command.add_argument(
             "--database-url",
             default=os.environ.get("AUDIT_DATABASE_URL"),
@@ -58,6 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             if args.command == "verify-chain":
                 return _verify(store)
+            if args.command == "timeline":
+                return _timeline(store, args.correlation_id)
             return _completeness(store, args.correlation_id)
         finally:
             store.close()
@@ -110,3 +122,26 @@ def _completeness(store: AuditStore, expected: list[str]) -> int:
     for trail in report.incomplete:
         print(f"  {trail.correlation_id}: {'; '.join(trail.problems)}")
     return 0 if report.ok else 1
+
+
+def _timeline(store: AuditStore, correlation_id: str) -> int:
+    correlation_id = correlation_id.strip().lower()
+    found = build_timeline(correlation_id, store.events(correlation_id=correlation_id))
+    if found is None:
+        print(f"No audit events for {correlation_id}.", file=sys.stderr)
+        return 1
+    print(found.model_dump_json(indent=2))
+    # The trail only grows, so every event read above is in the chain read now.
+    report = verify_chain(store.events())
+    events = len({step.event_id for step in found.steps})
+    if report.intact:
+        print(
+            f"Checked {report.checked} events, the timeline's {events} among them:"
+            " the chain is intact.",
+            file=sys.stderr,
+        )
+        return 0
+    print(f"Checked {report.checked} events: the chain is broken.", file=sys.stderr)
+    for problem in report.problems:
+        print(f"  {problem}", file=sys.stderr)
+    return 1

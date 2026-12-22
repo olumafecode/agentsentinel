@@ -60,6 +60,19 @@ from sentinel_contracts.explanations import (
     FallbackReason,
     SectionId,
 )
+from sentinel_contracts.incidents import (
+    AgentQuarantined,
+    AgentReleased,
+    ContainmentChange,
+    ContainmentResult,
+    Incident,
+    IncidentClosed,
+    IncidentKind,
+    IncidentOpened,
+    IncidentSeverity,
+    IncidentStatus,
+    QuarantineCause,
+)
 from sentinel_contracts.ownership import OwnershipAnswer, OwnershipQuery
 from sentinel_contracts.risk import (
     PastAction,
@@ -74,6 +87,13 @@ from sentinel_contracts.session_token import (
     issue_session_token,
     verify_session_token,
 )
+from sentinel_contracts.timeline import (
+    Timeline,
+    TimelineOutcome,
+    TimelineStage,
+    TimelineStep,
+    build_timeline,
+)
 
 __all__ = [
     "SESSION_HEADER",
@@ -81,6 +101,8 @@ __all__ = [
     "ActionOutcome",
     "AdminAction",
     "AdminChange",
+    "AgentQuarantined",
+    "AgentReleased",
     "ApprovalClosure",
     "ApprovalDetail",
     "ApprovalKind",
@@ -93,6 +115,8 @@ __all__ = [
     "AuditRecord",
     "CheckerDecision",
     "CheckerReview",
+    "ContainmentChange",
+    "ContainmentResult",
     "Decision",
     "ExecutionError",
     "ExecutionResult",
@@ -105,6 +129,12 @@ __all__ = [
     "GovernanceDecision",
     "HeldAction",
     "HeldCall",
+    "Incident",
+    "IncidentClosed",
+    "IncidentKind",
+    "IncidentOpened",
+    "IncidentSeverity",
+    "IncidentStatus",
     "LapseSetting",
     "MakerDecision",
     "MakerReview",
@@ -114,6 +144,7 @@ __all__ = [
     "PastAction",
     "ProtectedActionRequest",
     "Provenance",
+    "QuarantineCause",
     "ReasonCode",
     "ReplayGuard",
     "RiskAssessment",
@@ -129,9 +160,14 @@ __all__ = [
     "StaffMember",
     "StaffRole",
     "TaskType",
+    "Timeline",
+    "TimelineOutcome",
+    "TimelineStage",
+    "TimelineStep",
     "TokenClaims",
     "TokenError",
     "arguments_digest",
+    "build_timeline",
     "issue_session_token",
     "issue_token",
     "load_key",

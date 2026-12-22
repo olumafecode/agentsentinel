@@ -191,6 +191,8 @@ The design assumes the agent may be mistaken, manipulated or compromised. Securi
 
 Staff cross a second boundary when they sign in to the dashboard. The dashboard holds no rules: it passes each member of staff's token to the approval service, which checks their roles on every call (ADR-020, ADR-022). The threats at this boundary are T-11 to T-16 in the [threat model](threat-model.md).
 
+On the public demo every service has its own public HTTPS address, because Render's free services cannot receive private network traffic, so the boundaries above are held by keys and tokens rather than by the network (ADR-009). The [threat model](threat-model.md#2-starting-assumption) lists what each address answers without one; the threats to the public site are T-18 to T-21.
+
 ## 8. Interface contracts
 
 These are the minimum fields from proposal Appendix E. The Pydantic versions are built in story US-18; the stored entities are in [`data/synthetic/README.md`](../../data/synthetic/README.md).
@@ -225,13 +227,14 @@ flowchart TB
     subgraph ci["GitHub Actions"]
         build["Lint, tests, scans,<br/>image build tagged with commit SHA"]
     end
-    subgraph public["Profile 1: public demo (Railway or Render)"]
-        pdash["Dashboard and public API"]
-        psvc["Gateway, risk, approval, audit, RAG<br/>(private networking)"]
-        pdb[("Managed PostgreSQL")]
+    subgraph public["Profile 1: public demo (Render free tier, ADR-009)"]
+        pdash["Dashboard and gateway:<br/>staff sign-in and Vera's key"]
+        psvc["OPA, risk engine, explanation service,<br/>approval service and demo bank:<br/>public HTTPS, refusing calls without their key or token"]
+        pdb[("Render Postgres,<br/>over the private network")]
         pdash --> psvc --> pdb
+        pdash --> pdb
     end
-    subgraph k8s["Profile 2: Kubernetes (kind or k3d)"]
+    subgraph k8s["Profile 2: Kubernetes (k3d, ADR-026)"]
         ing["Ingress"]
         dep["Deployments with readiness and liveness probes"]
         hpa["Horizontal Pod Autoscaler"]
@@ -246,7 +249,7 @@ flowchart TB
     build -->|"same images"| k8s
 ```
 
-The public demo maximizes reliability for the grader. The Kubernetes profile demonstrates orchestration. The project does not claim that Railway or Render is Kubernetes (ADR-006).
+The public demo maximizes reliability for the grader. The Kubernetes profile demonstrates orchestration. The project does not claim that Render is Kubernetes (ADR-006).
 
 | Kubernetes capability | Use in AgentSentinel |
 |---|---|

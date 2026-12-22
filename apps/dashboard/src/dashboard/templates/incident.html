@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ row.incident.incident_id }}{% endblock %}
+{% block content %}
+{% set incident = row.incident %}
+<h1>{{ incident.incident_id }}: {{ word(INCIDENT_KIND, row.kind) }}</h1>
+<p class="status">{{ word(SEVERITY, incident.severity) }} severity, {{ word(INCIDENT_STATUS, incident.status) | lower }}.</p>
+<p>{{ incident.summary }}</p>
+<dl class="facts">
+  <dt>Agent</dt><dd>{{ incident.agent_id }}</dd>
+  <dt>Opened</dt><dd>{{ when(incident.opened_at) }} by {{ row.opened_by }}</dd>
+  {% if incident.closed_at %}
+  <dt>Closed</dt><dd>{{ when(incident.closed_at) }} by {{ row.closed_by }}</dd>
+  <dt>Why it was closed</dt><dd>{{ row.closed_reason }}</dd>
+  {% endif %}
+</dl>
+<h2>Actions</h2>
+<p>The actions this incident is about, oldest first, by correlation ID.{% if visit.timelines %} Each opens the action's timeline{% if visit.records %}, and its events in the audit trail{% endif %}.{% endif %}</p>
+<ul>
+  {% for correlation_id in incident.correlation_ids %}
+  <li>{% if visit.timelines %}<a href="/timelines/{{ correlation_id }}">{{ correlation_id }}</a>{% else %}{{ correlation_id }}{% endif %}{% if visit.records %} (<a href="/admin/audit?correlation_id={{ correlation_id }}">audit trail<span class="visually-hidden"> of {{ correlation_id }}</span></a>){% endif %}</li>
+  {% endfor %}
+</ul>
+<p><a href="/incidents">Back to the incidents</a></p>
+{% endblock %}

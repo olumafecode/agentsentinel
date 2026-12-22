@@ -59,6 +59,33 @@ jobs:
           opa test policies/opa -v
           opa test policies/opa --coverage --threshold 100 > /dev/null
 
+      # The Kubernetes profile (US-23a.4, ADR-026): render each kustomization with the
+      # kustomize that kubectl 1.36 has built in, and check every resource against the
+      # schemas of the Kubernetes version k8s/cluster.py runs, rejecting unknown fields.
+      # The cluster itself runs locally with k3d.
+      - name: Kubernetes manifests
+        env:
+          KUSTOMIZE_VERSION: 5.8.1
+          KUSTOMIZE_SHA256: 029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d
+          KUBECONFORM_VERSION: 0.8.0
+          KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+          KUBERNETES_VERSION: 1.35.0
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/k8s-tools"
+          mkdir -p "$bin"
+          curl -sSfL -o "$bin/kustomize.tar.gz" "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          curl -sSfL -o "$bin/kubeconform.tar.gz" "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "$KUSTOMIZE_SHA256  $bin/kustomize.tar.gz" | sha256sum --check
+          echo "$KUBECONFORM_SHA256  $bin/kubeconform.tar.gz" | sha256sum --check
+          tar -xzf "$bin/kustomize.tar.gz" -C "$bin" kustomize
+          tar -xzf "$bin/kubeconform.tar.gz" -C "$bin" kubeconform
+          for folder in k8s/base k8s/scenarios k8s/bypass; do
+            echo "Checking $folder"
+            "$bin/kustomize" build "$folder" \
+              | "$bin/kubeconform" -strict -summary -kubernetes-version "$KUBERNETES_VERSION"
+          done
+
       - name: Unit tests
         run: |
           code=0
@@ -66,9 +93,17 @@ jobs:
           # Exit code 5 means no tests exist yet. Allowed only until the first test lands in Sprint 0.
           if [ "$code" -ne 0 ] && [ "$code" -ne 5 ]; then exit "$code"; fi
 
+      # Pillow comes in only through matplotlib in requirements-dev.txt, which draws the
+      # evaluation notebooks' figures (US-04.5); no service image installs it. Its
+      # advisory CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), a crash in ImageMath's integer
+      # divide and modulo on a crafted image, covers 13.0.0, the latest release, and
+      # 12.3.0 before it, and has no fixed release yet. Nothing here uses ImageMath or
+      # opens an image from outside. As the image scan does with findings that have no
+      # fix, it does not block work; the audit still reports it as ignored. Remove the
+      # ignore once Pillow ships a fixed release.
       - name: Dependency audit
         run: |
           for f in $(git ls-files '*requirements*.txt'); do
             echo "Auditing $f"
-            pip-audit -r "$f"
+            pip-audit -r "$f" --ignore-vuln CVE-2026-137940
           done

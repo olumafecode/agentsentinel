@@ -234,5 +234,6 @@ class TestThroughTheGateway:
 
         evaluate(action(), client=gateway)
 
-        # Read once, although both the bank policy and the risk check use it.
-        assert CountingSink.reads == 1
+        # Read once, although both the bank policy and the risk check use it, and
+        # once more for the agent's quarantine status.
+        assert CountingSink.reads == 2

@@ -155,22 +155,25 @@ def test_the_documentation_describes_the_request_and_the_answer(client):
     assert "history" in schemas["ScoreRequest"]["properties"]
 
 
-def test_the_service_does_not_start_with_a_changed_model(tmp_path):
+def test_the_service_does_not_start_with_a_changed_model(tmp_path, service_key):
     folder = tmp_path / "model"
     shutil.copytree(MODEL_DIR, folder)
     card = json.loads((folder / CARD_FILE).read_text(encoding="utf-8"))
     (folder / card["artifact"]).write_bytes(b"not the model")
 
     with pytest.raises(ModelError, match="SHA-256"):
-        create_app(Settings(model_dir=folder))
+        create_app(Settings(model_dir=folder, service_key=service_key))
 
 
-def test_the_model_folder_comes_from_the_environment(tmp_path):
+def test_the_model_folder_comes_from_the_environment(tmp_path, service_key):
     shutil.copytree(MODEL_DIR, tmp_path / "model")
 
-    settings = Settings.from_env({"RISK_MODEL_DIR": str(tmp_path / "model")})
+    settings = Settings.from_env(
+        {"RISK_MODEL_DIR": str(tmp_path / "model"), "RISK_ENGINE_KEY": service_key}
+    )
 
     assert settings.model_dir == tmp_path / "model"
+    assert settings.service_key == service_key
     assert Settings.from_env({}).model_dir == MODEL_DIR
     assert TestClient(create_app(settings)).get("/readyz").status_code == 200
 
@@ -178,3 +181,57 @@ def test_the_model_folder_comes_from_the_environment(tmp_path):
 def test_a_model_folder_that_does_not_exist_is_refused(tmp_path):
     with pytest.raises(ConfigError, match="RISK_MODEL_DIR"):
         Settings.from_env({"RISK_MODEL_DIR": str(tmp_path / "nowhere")})
+
+
+# The service key (US-11a, ADR-009)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "/v1/score"), ("GET", "/v1/model")]
+)
+def test_every_v1_endpoint_refuses_a_call_without_the_key(app, method, path):
+    response = TestClient(app).request(method, path, json={})
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "missing_service_key"
+
+
+def test_a_wrong_key_is_refused_and_logged(app, service_key, caplog):
+    wrong = TestClient(app, headers={"X-Service-Key": service_key + "x"})
+
+    response = wrong.get("/v1/model")
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_service_key"
+    assert "refused a call with a wrong service key" in caplog.text
+    assert service_key not in caplog.text
+
+
+def test_the_key_is_checked_before_the_body_is_read(app):
+    response = TestClient(app).post("/v1/score", content=b"not json")
+
+    assert response.status_code == 401
+
+
+def test_the_health_checks_need_no_key(app):
+    plain = TestClient(app)
+
+    assert plain.get("/healthz").status_code == 200
+    assert plain.get("/readyz").status_code == 200
+
+
+def test_with_the_key_the_model_card_is_returned(client):
+    assert client.get("/v1/model").status_code == 200
+
+
+@pytest.mark.parametrize("key", ["", "too-short"])
+def test_the_service_does_not_start_without_a_long_enough_key(model, key):
+    with pytest.raises(ConfigError, match="RISK_ENGINE_KEY must be at least 32"):
+        create_app(Settings(service_key=key), model=model)
+
+
+def test_the_key_comes_from_the_environment_and_is_never_shown(service_key):
+    settings = Settings.from_env({"RISK_ENGINE_KEY": service_key})
+
+    assert settings.service_key == service_key
+    assert service_key not in repr(settings)

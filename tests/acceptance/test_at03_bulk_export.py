@@ -43,6 +43,7 @@ def test_the_audit_trail_records_the_policy_version_and_the_rules_that_matched(s
         "action_received",
         "decision_made",
         "action_stopped",
+        "incident_opened",
         "explanation_generated",
     ]
     decided = trail[1]
@@ -57,6 +58,9 @@ def test_the_audit_trail_records_the_policy_version_and_the_rules_that_matched(s
         "tool_not_allowed_for_task",
     ]
     assert trail[2].payload["reason_codes"] == ["POLICY_DENY", "TOOL_NOT_ALLOWED"]
+    # IRS-2.1 and IRS-2.2: an attempted bulk export is a high incident.
+    assert trail[3].payload["kind"] == "bulk_export"
+    assert trail[3].payload["severity"] == "high"
 
 
 def test_an_allowed_action_is_audited_with_the_policy_version_too(stack):

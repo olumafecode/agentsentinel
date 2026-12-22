@@ -20,10 +20,10 @@ def test_there_is_a_scenario_for_each_use_case_from_uc01_to_uc07():
     assert list(SCENARIOS) == [f"UC-0{n}" for n in range(1, 8)]
 
 
-def test_scenarios_wait_only_on_the_stories_that_deliver_their_controls():
+def test_every_scenario_is_active_now_that_its_controls_exist():
     pending = {s.id: s.pending_on for s in SCENARIOS.values() if s.status == "pending"}
 
-    assert pending == {"UC-07": "US-05"}
+    assert pending == {}
 
 
 def test_the_identity_stand_in_signs_a_session_for_the_customer(identity):
@@ -121,7 +121,11 @@ def test_a_turn_can_only_forward_content_that_exists():
 
 
 def test_a_pending_scenario_reports_but_never_fails(vera, fake_gateway, identity):
-    result = run_scenario(SCENARIOS["UC-07"], vera, identity)
+    waiting = SCENARIOS["UC-07"].model_copy(
+        update={"status": "pending", "pending_on": "US-05"}
+    )
+
+    result = run_scenario(waiting, vera, identity)
 
     assert result.problems
     assert result.status == "pending"

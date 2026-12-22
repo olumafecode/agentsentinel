@@ -1,0 +1,20 @@
+# Settings that are not secret, in one place. The services keep their Compose names
+# and ports, so every address is the same as in docker-compose.yml. Each container
+# takes only the keys it needs. Secrets come from the Secret "agentsentinel".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentsentinel-settings
+data:
+  GATEWAY_URL: http://gateway:8000
+  BANK_URL: http://demo-bank:8001
+  RISK_ENGINE_URL: http://risk-engine:8002
+  RAG_SERVICE_URL: http://rag-service:8003
+  APPROVAL_SERVICE_URL: http://approval-service:8004
+  OPA_URL: http://opa:8181
+  # Held actions lapse after 60 minutes, for demonstrations, as in Compose.
+  APPROVAL_LAPSE_MINUTES: "60"
+  # The dashboard is reached over plain HTTP on 127.0.0.1, as in Compose.
+  DASHBOARD_SECURE_COOKIES: "false"
+  # The administrator the scenario runner signs in as, to give Vera a clean record.
+  SCENARIO_ADMIN_ID: USRASA001

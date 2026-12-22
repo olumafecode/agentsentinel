@@ -1,0 +1,9 @@
+# Everything runs in one namespace. Pods that ask for more than the baseline Pod
+# Security Standard (a privileged container, the host's network or files) are refused.
+# The application pods meet the restricted standard; PostgreSQL runs as in Compose.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentsentinel
+  labels:
+    pod-security.kubernetes.io/enforce: baseline

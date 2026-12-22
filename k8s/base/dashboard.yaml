@@ -1,0 +1,159 @@
+# Web screens for staff (US-03, US-22, ADR-022), the one entry point from outside the
+# cluster: http://localhost:8080 through the Ingress below. The other services' addresses
+# are for the service health panel (US-22.3).
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard
+spec:
+  selector:
+    app.kubernetes.io/name: dashboard
+  ports:
+    - name: http
+      port: 8005
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dashboard
+  labels:
+    app.kubernetes.io/name: dashboard
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dashboard
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dashboard
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dashboard
+          image: agentsentinel/dashboard:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8005
+          # Started: the process answers /healthz. It has two minutes to start,
+          # time to load a model on a slow machine; the other probes wait until then.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          # Alive: restarted after 30 seconds without an answer from /healthz.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Ready: the same check as its Compose health check, every 5 seconds with
+          # 3 to answer. A pod that is not ready gets no traffic from its Service.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          env:
+            - name: APPROVAL_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: APPROVAL_SERVICE_URL
+            - name: AUDIT_READER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: AUDIT_READER_DB_PASSWORD
+            - name: AUDIT_READER_DATABASE_URL
+              value: postgresql://audit_reader:$(AUDIT_READER_DB_PASSWORD)@postgres:5432/agentsentinel
+            - name: DASHBOARD_SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentsentinel
+                  key: DASHBOARD_SESSION_KEY
+            - name: DASHBOARD_SECURE_COOKIES
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: DASHBOARD_SECURE_COOKIES
+            - name: GATEWAY_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: GATEWAY_URL
+            - name: OPA_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: OPA_URL
+            - name: RISK_ENGINE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: RISK_ENGINE_URL
+            - name: RAG_SERVICE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: RAG_SERVICE_URL
+            - name: BANK_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: agentsentinel-settings
+                  key: BANK_URL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# k3s's Traefik serves the dashboard on the cluster's port 80, which k3d publishes on
+# 127.0.0.1:8080 only (k8s/cluster.py).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashboard
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard
+                port:
+                  name: http

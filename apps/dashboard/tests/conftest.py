@@ -15,6 +15,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+import httpx2
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -188,13 +189,61 @@ class Trail(MemoryAuditReader):
                 event_type=event_type,
                 actor=changes.get("actor", "sentinel-gateway"),
                 decision=changes.get("decision"),
-                policy_version=None,
-                model_version=None,
+                policy_version=changes.get("policy_version"),
+                model_version=changes.get("model_version"),
                 payload=payload or {},
                 created_at=changes.get(
                     "created_at", datetime(2027, 1, 15, 9, 0, tzinfo=UTC)
                 ),
+                previous_event_hash=changes.get("previous_event_hash"),
+                event_hash=changes.get("event_hash"),
             )
+        )
+
+    def open_incident(
+        self,
+        position,
+        *,
+        severity="critical",
+        kind="quarantine",
+        summary="Vera (AGT-001) quarantined by USRASA001 with the kill switch",
+        correlation_id=None,
+        agent_id="AGT-001",
+        actor="USRASA001",
+    ):
+        """Write an incident_opened event; returns the incident's ID."""
+        correlation_id = correlation_id or str(uuid.uuid4())
+        self.add(
+            position,
+            correlation_id,
+            "incident_opened",
+            {
+                "agent_id": agent_id,
+                "kind": kind,
+                "severity": severity,
+                "summary": summary,
+                "correlation_ids": [correlation_id],
+            },
+            actor=actor,
+        )
+        return f"INC-{position:06d}"
+
+    def close_incident(
+        self,
+        position,
+        incident_id,
+        *,
+        agent_id="AGT-001",
+        reason="Checked and safe",
+        actor="USRASA001",
+    ):
+        self.add(
+            position,
+            str(uuid.uuid4()),
+            "incident_closed",
+            {"incident_id": incident_id, "agent_id": agent_id, "reason": reason},
+            actor=actor,
+            created_at=datetime(2027, 1, 15, 9, 30, tzinfo=UTC),
         )
 
 
@@ -205,6 +254,18 @@ class FailingTrail(MemoryAuditReader):
         raise AuditUnavailable("down")
 
     def explanations(self, correlation_id):
+        raise AuditUnavailable("down")
+
+    def incidents(self, **_):
+        raise AuditUnavailable("down")
+
+    def incident(self, incident_id):
+        raise AuditUnavailable("down")
+
+    def decisions(self, **_):
+        raise AuditUnavailable("down")
+
+    def agents(self):
         raise AuditUnavailable("down")
 
     def ready(self):
@@ -234,15 +295,56 @@ def failing_audit():
 
 @pytest.fixture
 def settings():
-    return Settings(session_key=SESSION_KEY, secure_cookies=False)
+    return Settings(
+        session_key=SESSION_KEY,
+        secure_cookies=False,
+        service_urls={
+            "GATEWAY_URL": "http://gateway.test",
+            "OPA_URL": "http://opa.test",
+            "RISK_ENGINE_URL": "http://risk-engine.test",
+            "RAG_SERVICE_URL": "http://rag-service.test",
+            "BANK_URL": "http://bank.test",
+        },
+    )
+
+
+class Services:
+    """Stand-ins for the other services' readiness, for the health panel. Every
+    service is ready unless ``answers`` says otherwise for its host: a status and a
+    body, or an exception to raise."""
+
+    def __init__(self):
+        self.answers = {}
+        self.asked = []
+
+    def answer(self, request):
+        self.asked.append(str(request.url))
+        found = self.answers.get(request.url.host, (200, {"status": "ready"}))
+        if isinstance(found, Exception):
+            raise found
+        status, body = found
+        return httpx2.Response(status, json=body)
+
+    @property
+    def client(self):
+        return httpx2.Client(transport=httpx2.MockTransport(self.answer))
 
 
 @pytest.fixture
-def make_app(settings, desk, audit):
+def services():
+    return Services()
+
+
+@pytest.fixture
+def make_app(settings, desk, audit, services):
     """A dashboard on ``desk``; pass settings or create_app's options to change it."""
 
     def build(changed_settings=None, **changes):
-        options = {"api_client": desk.client, "audit": audit} | changes
+        options = {
+            "api_client": desk.client,
+            "audit": audit,
+            "health_client": services.client,
+        } | changes
         return create_app(changed_settings or settings, **options)
 
     return build

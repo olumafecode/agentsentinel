@@ -1,17 +1,20 @@
 """The gateway's registries agree with the demo bank's catalogue and the synthetic schema.
 
 A ToolDefinition in the schema also lists the tasks that may use the tool. Since
-US-02a that table is bank policy, so the tests take it from the policy data.
+US-02a that table is bank policy, so the tests take it from the policy data. The
+gateway's quarantine trigger (US-05) is bank policy too.
 """
 
 import json
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 from data.synthetic import models
 from demo_bank_api.tools import TOOLS
+from sentinel_gateway.containment import QUARANTINE_AFTER, QUARANTINE_WINDOW
 from sentinel_gateway.registry import (
     AgentRegistry,
     AgentStatus,
@@ -26,11 +29,12 @@ GATEWAY_AGENTS = AgentRegistry.load()
 EXAMPLES = json.loads(
     (ROOT / "data" / "synthetic" / "examples.json").read_text(encoding="utf-8")
 )
-TASK_TOOLS = json.loads(
+POLICY_DATA = json.loads(
     (ROOT / "policies" / "opa" / "agentsentinel" / "data.json").read_text(
         encoding="utf-8"
     )
-)["task_tools"]
+)
+TASK_TOOLS = POLICY_DATA["task_tools"]
 
 
 def tool_definition(tool_name):
@@ -103,3 +107,10 @@ def test_every_record_id_a_tool_takes_is_checked_for_customer_scope(tool_name):
         if re.match(r"^\^[A-Z]{3}-", spec.get("pattern", ""))
     }
     assert id_patterns <= {pattern.pattern for pattern in RECORD_PATTERNS.values()}
+
+
+def test_the_gateway_quarantines_on_the_bank_policy_s_trigger():
+    quarantine = POLICY_DATA["settings"]["quarantine"]
+
+    assert QUARANTINE_AFTER == quarantine["blocked_actions"]
+    assert QUARANTINE_WINDOW == timedelta(minutes=quarantine["window_minutes"])

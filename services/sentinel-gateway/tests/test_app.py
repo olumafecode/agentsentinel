@@ -44,6 +44,7 @@ def test_liveness_and_readiness(gateway):
     assert gateway.get("/readyz").json() == {
         "status": "ready",
         "audit": "ready",
+        "decisions": "ready",
         "policy": "ready",
         "risk": "ready",
         "explanations": "ready",
@@ -57,6 +58,7 @@ def test_liveness_and_readiness(gateway):
             "known_tool",
             "bank_policy",
             "customer_scope",
+            "repeated_violations",
             "risk_model",
         ],
     }
@@ -173,8 +175,10 @@ def test_a_held_action_is_blocked_while_there_is_no_approval_service(
     assert decision["reason_codes"] == ["DEPENDENCY_UNAVAILABLE", "REFUND_OVER_LIMIT"]
     assert "approval service is not available" in decision["summary"]
     assert bank.calls == []
-    stopped, explained = audit.for_correlation(body["correlation_id"])[-2:]
+    stopped, incident, explained = audit.for_correlation(body["correlation_id"])[-3:]
     assert stopped.event_type == "action_stopped"
+    assert incident.event_type == "incident_opened"
+    assert incident.payload["kind"] == "control_failure"
     assert explained.event_type == "explanation_generated"
     [asked] = explainer.requests
     assert asked.decision is Decision.BLOCK
@@ -264,6 +268,7 @@ def test_every_evaluated_action_leaves_a_complete_audit_trail(evaluate, action, 
         "known_tool",
         "bank_policy",
         "customer_scope",
+        "repeated_violations",
         "risk_model",
     ]
     assert decided.model_version == "1.1.0"

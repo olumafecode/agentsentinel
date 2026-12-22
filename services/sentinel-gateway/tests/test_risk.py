@@ -6,6 +6,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from risk_engine.config import Settings as RiskSettings
 from risk_engine.main import create_app as create_risk_engine
 from sentinel_contracts import (
     Decision,
@@ -137,15 +138,20 @@ class BlockingPolicy:
         return True
 
 
+RISK_KEY = "risk-engine-key-for-the-gateway-tests-0123"
+"""RISK_ENGINE_KEY for the real risk engine in these tests (US-11a)."""
+
+
 @pytest.fixture(scope="module")
 def engine():
-    """The real risk engine, in process, with the packaged model."""
-    return TestClient(create_risk_engine())
+    """The real risk engine, in process, with the packaged model. It sends no key
+    itself, so only a client that sends RISK_KEY is answered."""
+    return TestClient(create_risk_engine(RiskSettings(service_key=RISK_KEY)))
 
 
 @pytest.fixture
 def client(engine):
-    return RiskClient("http://risk-engine:8002", client=engine)
+    return RiskClient("http://risk-engine:8002", service_key=RISK_KEY, client=engine)
 
 
 class TestRiskClient:
@@ -175,7 +181,11 @@ class TestRiskClient:
 
     def test_a_score_for_another_action_is_refused(self, engine):
         def answer_for_another(incoming):
-            body = engine.post("/v1/score", content=incoming.content).json()
+            body = engine.post(
+                "/v1/score",
+                content=incoming.content,
+                headers={"X-Service-Key": RISK_KEY},
+            ).json()
             body["correlation_id"] = "00000000-0000-4000-8000-000000000999"
             return httpx2.Response(200, json=body)
 
@@ -204,6 +214,31 @@ class TestRiskClient:
         with pytest.raises(RiskUnavailable, match=message):
             client.score(ScoreRequest(action=lookup()))
         assert not client.ready()
+
+    def test_it_sends_the_service_key_with_each_score_request(self):
+        seen = []
+
+        def record(incoming):
+            seen.append(incoming)
+            return httpx2.Response(503)
+
+        stub = httpx2.Client(transport=httpx2.MockTransport(record))
+        client = RiskClient(
+            "http://risk-engine:8002", service_key=RISK_KEY, client=stub
+        )
+
+        with pytest.raises(RiskUnavailable):
+            client.score(ScoreRequest(action=lookup()))
+        assert seen[0].headers["X-Service-Key"] == RISK_KEY
+
+    def test_without_the_key_the_real_engine_refuses_and_the_score_is_unavailable(
+        self, engine
+    ):
+        client = RiskClient("http://risk-engine:8002", client=engine)
+
+        with pytest.raises(RiskUnavailable, match="HTTP 401"):
+            client.score(ScoreRequest(action=lookup()))
+        assert client.ready(), "the health check needs no key"
 
 
 class TestRiskCheck:

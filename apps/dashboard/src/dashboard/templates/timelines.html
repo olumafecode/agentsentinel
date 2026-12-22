@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Timelines{% endblock %}
+{% block content %}
+<h1>Timelines</h1>
+<p>An action's timeline tells it step by step, from what was asked to how it ended, with each step's time and who or what took it. Every event of the action shares its correlation ID, which the services also write in their logs.</p>
+<form method="get" action="/timelines" class="filters">
+  <label for="correlation_id">Correlation ID</label>
+  <input id="correlation_id" name="correlation_id" value="{{ correlation_id }}" maxlength="36" spellcheck="false" required>
+  <button type="submit">Open the timeline</button>
+</form>
+<p class="hint">You can also open a timeline from an incident{% if visit.records %}, from the audit trail{% endif %} or from a held action's page.</p>
+{% endblock %}

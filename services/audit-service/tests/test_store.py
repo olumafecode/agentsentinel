@@ -3,6 +3,7 @@
 These tests need AUDIT_TEST_DATABASE_URL and are skipped without it.
 """
 
+import json
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -10,16 +11,22 @@ from itertools import pairwise
 
 import psycopg
 import pytest
-from psycopg import errors
+from psycopg import errors, sql
 from psycopg.conninfo import make_conninfo
 
 from sentinel_audit.cli import main
 from sentinel_audit.events import GENESIS_HASH
-from sentinel_audit.migrate import READER_ROLE, migrate
+from sentinel_audit.migrate import (
+    GATEWAY_ROLE,
+    READER_ROLE,
+    migrate,
+    pending_migrations,
+)
 from sentinel_audit.store import AuditStore
 from sentinel_audit.verify import verify_chain
-from sentinel_contracts import AuditEventType
+from sentinel_contracts import AuditEventType, Decision
 
+GATEWAY_PASSWORD = "gateway-password-for-tests-only"
 READER_PASSWORD = "reader-password-for-tests-only"
 
 
@@ -44,6 +51,8 @@ class TestMigrations:
             "001_audit_trail",
             "002_history_indexes",
             "003_audit_reader",
+            "004_containment_and_incidents",
+            "005_gateway_decisions",
         ]
         assert migrate(database.admin_url, database.password) == []
 
@@ -60,7 +69,69 @@ class TestMigrations:
             "tool_calls_by_session",
             "tool_calls_by_customer",
             "events_by_type_and_time",
+            "events_by_agent_containment",
         } <= names
+
+    def test_an_agents_latest_quarantine_or_release_is_read_from_the_index(
+        self, migrated
+    ):
+        with migrated.admin() as conn:
+            conn.execute("SET enable_seqscan = off")
+            plan = "\n".join(
+                row[0]
+                for row in conn.execute(
+                    "EXPLAIN SELECT position FROM audit.events"
+                    " WHERE event_type IN ('agent_quarantined', 'agent_released')"
+                    " AND payload->>'agent_id' = 'AGT-001'"
+                    " ORDER BY position DESC LIMIT 1"
+                )
+            )
+
+        assert "events_by_agent_containment" in plan
+
+    def test_a_hosted_databases_own_administrator_can_migrate_again(
+        self, hosted_database
+    ):
+        """Render's default user can create roles but is not a superuser, and the
+        setup runs again on every deployment (ADR-027)."""
+        admin_url = hosted_database(roles=(GATEWAY_ROLE, READER_ROLE))
+        versions = [version for version, _ in pending_migrations()]
+
+        assert migrate(admin_url, GATEWAY_PASSWORD, READER_PASSWORD) == versions
+        assert migrate(admin_url, GATEWAY_PASSWORD, READER_PASSWORD) == []
+
+        with psycopg.connect(admin_url) as conn:
+            rights = conn.execute(
+                "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolcanlogin"
+                " FROM pg_roles WHERE rolname = ANY(%s) ORDER BY rolname",
+                ([GATEWAY_ROLE, READER_ROLE],),
+            ).fetchall()
+        assert rights == [
+            (READER_ROLE, False, False, False, True),
+            (GATEWAY_ROLE, False, False, False, True),
+        ]
+        for role, password in (
+            (GATEWAY_ROLE, GATEWAY_PASSWORD),
+            (READER_ROLE, READER_PASSWORD),
+        ):
+            url = make_conninfo(admin_url, user=role, password=password)
+            with psycopg.connect(url) as conn:
+                assert conn.execute("SELECT current_user").fetchone()[0] == role
+
+    def test_a_role_with_a_right_it_must_not_have_stops_the_migration(self, database):
+        migrate(database.admin_url, database.password)
+        granted = sql.SQL("ALTER ROLE {} CREATEDB").format(sql.Identifier(GATEWAY_ROLE))
+        removed = sql.SQL("ALTER ROLE {} NOCREATEDB").format(
+            sql.Identifier(GATEWAY_ROLE)
+        )
+        with database.admin() as conn:
+            conn.execute(granted)
+        try:
+            with pytest.raises(ValueError, match="sentinel_gateway has CREATEDB"):
+                migrate(database.admin_url, database.password)
+        finally:
+            with database.admin() as conn:
+                conn.execute(removed)
 
     def test_migrate_refuses_a_short_gateway_password(self, database):
         with pytest.raises(ValueError, match="at least 16"):
@@ -88,6 +159,7 @@ class TestMigrations:
                 "UPDATE audit.events SET actor = 'someone-else'",
                 "DELETE FROM audit.events",
                 "SELECT * FROM audit.schema_migrations",
+                "SELECT * FROM gateway.decisions",
             ):
                 with pytest.raises(errors.InsufficientPrivilege):
                     conn.execute(statement)
@@ -106,8 +178,9 @@ class TestMigrations:
         assert main(["migrate"]) == 0
         out = capsys.readouterr().out
         assert (
-            "Applied 3 migration(s): 001_audit_trail, 002_history_indexes, "
-            "003_audit_reader" in out
+            "Applied 5 migration(s): 001_audit_trail, 002_history_indexes, "
+            "003_audit_reader, 004_containment_and_incidents, 005_gateway_decisions"
+            in out
         )
         assert "already up to date" in out
 
@@ -183,6 +256,53 @@ class TestAppending:
             "decision_made",
             "action_executed",
         ]
+
+    @pytest.mark.parametrize(
+        ("event_type", "payload"),
+        [
+            (AuditEventType.AGENT_QUARANTINED, {"agent_id": "AGT-001"}),
+            (AuditEventType.AGENT_RELEASED, {"agent_id": "AGT-001"}),
+            (
+                AuditEventType.INCIDENT_OPENED,
+                {
+                    "agent_id": "AGT-001",
+                    "kind": "other_customer",
+                    "severity": "high",
+                    "summary": "get_transactions blocked",
+                    "correlation_ids": ["7a1c9e42-0b3d-4f6a-8e2c-5d7f9b1a3c5e"],
+                },
+            ),
+            (
+                AuditEventType.INCIDENT_CLOSED,
+                {
+                    "incident_id": "INC-000001",
+                    "agent_id": "AGT-001",
+                    "reason": "Released after review",
+                },
+            ),
+        ],
+    )
+    def test_containment_and_incident_events_are_accepted(
+        self, store, record, event_type, payload
+    ):
+        written = store.record(
+            record(event_type=event_type, decision=None, payload=payload)
+        )
+
+        [read] = list(store.events())
+        assert read == written
+        assert read.event_type == event_type.value
+        assert verify_chain([read]).intact
+
+    def test_an_unknown_event_type_is_refused(self, migrated):
+        with migrated.admin() as conn, pytest.raises(errors.CheckViolation):
+            conn.execute(
+                "INSERT INTO audit.events (position, event_id, correlation_id,"
+                " event_type, actor, payload, created_at, previous_event_hash,"
+                " event_hash) VALUES (1, 'EVT-000001', %s, 'incident_reopened',"
+                " 'sentinel-gateway', '{}', now(), %s, %s)",
+                (str(uuid.uuid4()), GENESIS_HASH, "a" * 64),
+            )
 
     def test_concurrent_writers_keep_one_unbroken_chain(self, store, record):
         def write():
@@ -342,6 +462,145 @@ class TestHistory:
         assert store.agent_actions(agent_id="AGT-009", since=NOW) == {}
 
 
+class TestContainment:
+    """What the gateway reads back to know whether an agent is quarantined and how
+    often its actions were blocked (US-05, ADR-024)."""
+
+    @pytest.fixture
+    def contain(self, store, record):
+        def write(event_type, agent_id="AGT-001"):
+            return store.record(
+                record(
+                    event_type=event_type,
+                    decision=None,
+                    payload={"agent_id": agent_id, "reason": "Recorded in a test"},
+                )
+            )
+
+        return write
+
+    @pytest.fixture
+    def decide(self, store, record):
+        """Write one action's action_received and decision_made, and return the
+        stored decision_made event."""
+
+        def write(*, agent="AGT-001", decision=Decision.BLOCK, at=NOW, checks=None):
+            cid = str(uuid.uuid4())
+            store.record(
+                record(
+                    correlation_id=cid,
+                    event_type=AuditEventType.ACTION_RECEIVED,
+                    decision=None,
+                    payload={
+                        **request_payload(cid, agent_id=agent),
+                        "authenticated_agent_id": agent,
+                    },
+                    created_at=at,
+                )
+            )
+            return store.record(
+                record(
+                    correlation_id=cid,
+                    decision=decision,
+                    payload={
+                        "reason_codes": ["OUTSIDE_CUSTOMER_SCOPE"],
+                        "checks": checks or [{"check": "customer_scope"}],
+                    },
+                    created_at=at,
+                )
+            )
+
+        return write
+
+    def test_an_agent_never_contained_has_no_containment_event(self, store, contain):
+        contain(AuditEventType.AGENT_QUARANTINED, agent_id="AGT-002")
+
+        assert store.latest_containment("AGT-001") is None
+
+    def test_the_latest_quarantine_or_release_is_found(self, store, contain):
+        contain(AuditEventType.AGENT_QUARANTINED)
+        released = contain(AuditEventType.AGENT_RELEASED)
+        contain(AuditEventType.INCIDENT_CLOSED)
+
+        assert store.latest_containment("AGT-001") == {
+            "position": released.position,
+            "event_type": "agent_released",
+            "created_at": released.created_at,
+        }
+
+    def test_blocked_decisions_come_oldest_first_with_their_checks(self, store, decide):
+        checks = [{"check": "bank_policy", "decision": "BLOCK"}]
+        first = decide(at=NOW - timedelta(minutes=10), checks=checks)
+        second = decide(decision=Decision.QUARANTINE)
+
+        rows = store.blocked_decisions(
+            agent_id="AGT-001", since=NOW - timedelta(minutes=10), after=0
+        )
+
+        assert rows == [
+            {
+                "position": first.position,
+                "correlation_id": first.correlation_id,
+                "checks": checks,
+            },
+            {
+                "position": second.position,
+                "correlation_id": second.correlation_id,
+                "checks": [{"check": "customer_scope"}],
+            },
+        ]
+
+    def test_only_the_agent_s_blocks_in_the_window_after_the_position_are_read(
+        self, store, decide
+    ):
+        decide(at=NOW - timedelta(minutes=10, seconds=1))
+        before = decide()
+        decide(agent="AGT-002")
+        decide(decision=Decision.ALLOW)
+        decide(decision=Decision.HUMAN_REVIEW)
+        after = decide()
+
+        rows = store.blocked_decisions(
+            agent_id="AGT-001",
+            since=NOW - timedelta(minutes=10),
+            after=before.position,
+        )
+
+        assert [row["correlation_id"] for row in rows] == [after.correlation_id]
+
+
+class TestOpenIncidents:
+    @pytest.fixture
+    def write(self, store, record):
+        def event(event_type, **payload):
+            return store.record(
+                record(event_type=event_type, decision=None, payload=payload)
+            )
+
+        return event
+
+    def test_an_agent_s_incidents_of_a_kind_that_nobody_closed(self, store, write):
+        first = write(
+            AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+        )
+        second = write(
+            AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="quarantine"
+        )
+        write(AuditEventType.INCIDENT_OPENED, agent_id="AGT-001", kind="bulk_export")
+        write(AuditEventType.INCIDENT_OPENED, agent_id="AGT-002", kind="quarantine")
+        write(
+            AuditEventType.INCIDENT_CLOSED,
+            agent_id="AGT-001",
+            incident_id=f"INC-{first.position:06d}",
+            reason="Released after review",
+        )
+
+        assert store.open_incidents(agent_id="AGT-001", kind="quarantine") == [
+            second.position
+        ]
+        assert store.open_incidents(agent_id="AGT-003", kind="quarantine") == []
+
+
 class TestPrivileges:
     @pytest.mark.parametrize(
         "statement",
@@ -382,6 +641,127 @@ class TestPrivileges:
             migrated.admin() as conn,
             pytest.raises(psycopg.Error, match="append-only"),
         ):
+            conn.execute(statement)
+
+
+CLAIMED_AT = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
+FINGERPRINT = "a" * 64
+STORED_OUTCOME = {"decision": {"decision": "BLOCK"}, "execution": None}
+
+
+class TestDecisionRecord:
+    """The gateway's record of decisions by correlation ID, beside the trail
+    (US-23b.1, ADR-028)."""
+
+    def claim(self, store, correlation_id, *, fingerprint=FINGERPRINT, at=CLAIMED_AT):
+        mine = str(uuid.uuid4())
+        row = store.claim_decision(
+            correlation_id=correlation_id,
+            fingerprint=fingerprint,
+            claim=mine,
+            at=at,
+            expired_before=at - timedelta(hours=1),
+        )
+        return mine, row
+
+    def test_the_first_request_claims_its_correlation_id(self, store):
+        cid = str(uuid.uuid4())
+
+        mine, row = self.claim(store, cid)
+
+        assert row == {
+            "fingerprint": FINGERPRINT,
+            "claim": mine,
+            "outcome": None,
+            "created_at": CLAIMED_AT,
+        }
+        assert store.decision(cid) == row
+        assert store.decision(str(uuid.uuid4())) is None
+
+    def test_a_later_request_finds_the_claim_that_came_first(self, store):
+        cid = str(uuid.uuid4())
+        first, _ = self.claim(store, cid)
+
+        second, row = self.claim(store, cid, fingerprint="b" * 64)
+
+        assert second != first
+        assert row["claim"] == first
+        assert row["fingerprint"] == FINGERPRINT
+
+    def test_only_the_claim_that_holds_the_id_keeps_its_outcome_once(self, store):
+        cid = str(uuid.uuid4())
+        mine, _ = self.claim(store, cid)
+        keep = {"correlation_id": cid, "outcome": STORED_OUTCOME, "at": CLAIMED_AT}
+
+        assert store.keep_decision(claim=str(uuid.uuid4()), **keep) is False
+        assert store.keep_decision(claim=mine, **keep) is True
+        assert store.keep_decision(claim=mine, **{**keep, "outcome": {}}) is False
+        assert store.decision(cid)["outcome"] == STORED_OUTCOME
+
+    def test_a_claim_given_up_frees_the_id_but_a_decided_one_stays(self, store):
+        cid = str(uuid.uuid4())
+        mine, _ = self.claim(store, cid)
+
+        store.release_decision(correlation_id=cid, claim=str(uuid.uuid4()))
+        assert store.decision(cid)["claim"] == mine
+        store.release_decision(correlation_id=cid, claim=mine)
+        assert store.decision(cid) is None
+
+        again, row = self.claim(store, cid)
+        assert row["claim"] == again
+        store.keep_decision(
+            correlation_id=cid, claim=again, outcome=STORED_OUTCOME, at=CLAIMED_AT
+        )
+        store.release_decision(correlation_id=cid, claim=again)
+        assert store.decision(cid)["outcome"] == STORED_OUTCOME
+
+    def test_a_claim_an_hour_old_no_longer_holds_its_id_and_is_removed(self, store):
+        old, other = str(uuid.uuid4()), str(uuid.uuid4())
+        self.claim(store, old)
+        self.claim(store, other)
+        later = CLAIMED_AT + timedelta(hours=1, seconds=1)
+
+        mine, row = self.claim(store, old, fingerprint="b" * 64, at=later)
+
+        assert row["claim"] == mine
+        assert row["fingerprint"] == "b" * 64
+        assert store.decision(other) is None
+
+    def test_requests_that_arrive_together_leave_one_claim(self, store):
+        cid = str(uuid.uuid4())
+        results = []
+        start = threading.Barrier(8)
+
+        def claim():
+            start.wait()
+            results.append(self.claim(store, cid))
+
+        threads = [threading.Thread(target=claim) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        holders = {row["claim"] for _, row in results}
+        assert len(holders) == 1
+        assert [mine for mine, row in results if row["claim"] == mine] == [
+            holders.pop()
+        ]
+
+    def test_the_record_is_ready_once_migrated(self, store):
+        assert store.decisions_ready() is True
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "TRUNCATE gateway.decisions",
+            "DROP TABLE gateway.decisions",
+            "CREATE TABLE gateway.shadow (id int)",
+            "ALTER TABLE gateway.decisions DROP CONSTRAINT decisions_pkey",
+        ],
+    )
+    def test_the_gateway_role_can_only_use_the_rows(self, migrated, statement):
+        with migrated.gateway() as conn, pytest.raises(errors.InsufficientPrivilege):
             conn.execute(statement)
 
 
@@ -464,11 +844,86 @@ class TestCompletenessCommand:
         assert f"{missing}: no audit events at all" in out
 
 
+class TestTimelineCommand:
+    """One action's timeline, with the whole chain checked (US-06b.2, ADR-025)."""
+
+    def test_it_prints_the_timeline_and_confirms_the_chain(
+        self, migrated, store, trail, capsys
+    ):
+        mine = trail("BLOCK")
+        for event in trail("ALLOW") + mine:
+            store.record(event)
+        correlation_id = mine[0].correlation_id
+
+        code = main(
+            ["timeline", correlation_id.upper(), "--database-url", migrated.gateway_url]
+        )
+
+        captured = capsys.readouterr()
+        assert code == 0
+        timeline = json.loads(captured.out)
+        assert timeline["correlation_id"] == correlation_id
+        assert timeline["outcome"] == "stopped"
+        assert [step["event_id"] for step in timeline["steps"]] == [
+            "EVT-000004",
+            "EVT-000004",
+            "EVT-000004",
+            "EVT-000005",
+            "EVT-000005",
+            "EVT-000006",
+        ]
+        assert all(len(step["event_hash"]) == 64 for step in timeline["steps"])
+        assert (
+            "Checked 6 events, the timeline's 3 among them: the chain is intact."
+            in captured.err
+        )
+
+    def test_a_broken_chain_fails_even_outside_the_action(
+        self, migrated, store, trail, capsys
+    ):
+        other, mine = trail("ALLOW"), trail("BLOCK")
+        for event in other + mine:
+            store.record(event)
+        TestTampering().tamper(
+            migrated,
+            "UPDATE audit.events SET actor = 'someone-else'"
+            " WHERE event_id = 'EVT-000001'",
+        )
+
+        code = main(
+            [
+                "timeline",
+                mine[0].correlation_id,
+                "--database-url",
+                migrated.gateway_url,
+            ]
+        )
+
+        captured = capsys.readouterr()
+        assert code == 1
+        assert json.loads(captured.out)["correlation_id"] == mine[0].correlation_id
+        assert "the chain is broken" in captured.err
+        assert "EVT-000001: event_hash does not match its content" in captured.err
+
+    def test_an_action_with_no_events_fails(self, migrated, store, trail, capsys):
+        for event in trail():
+            store.record(event)
+        missing = "9b0c4c55-0c9d-4a64-9e5d-4f2d4d8a7a11"
+
+        code = main(["timeline", missing, "--database-url", migrated.gateway_url])
+
+        captured = capsys.readouterr()
+        assert code == 1
+        assert captured.out == ""
+        assert f"No audit events for {missing}." in captured.err
+
+
 def test_commands_explain_a_missing_or_unreachable_database(monkeypatch, capsys):
     monkeypatch.delenv("AUDIT_DATABASE_URL", raising=False)
     monkeypatch.delenv("AUDIT_ADMIN_DATABASE_URL", raising=False)
 
     assert main(["verify-chain"]) == 2
+    assert main(["timeline", "9b0c4c55-0c9d-4a64-9e5d-4f2d4d8a7a11"]) == 2
     assert main(["migrate"]) == 2
     assert (
         main(["verify-chain", "--database-url", "postgresql://x:y@127.0.0.1:1/z"]) == 2

@@ -9,6 +9,10 @@ a request a person can see.
 Later the settlement worker (settlement.py) collects the requests staff have
 settled and reports what the gateway did with each. Every call carries
 APPROVAL_SERVICE_KEY in X-Service-Key.
+
+When an administrator uses the kill switch or releases an agent (control.py), the
+gateway asks the approval service who their staff token belongs to
+(``GET /v1/staff/me``), sending only that token (StaffClient, ADR-024).
 """
 
 import logging
@@ -28,12 +32,14 @@ from sentinel_contracts import (
     ProtectedActionRequest,
     RiskAssessment,
     SettledApproval,
+    StaffMember,
 )
 from sentinel_gateway.orchestrator import Verdict
 
 HELD_PATH = "/v1/held"
 SETTLED_PATH = "/v1/held/settled"
 CLOSURE_PATH = "/v1/held/{approval_id}/closure"
+STAFF_PATH = "/v1/staff/me"
 SERVICE_KEY_HEADER = "X-Service-Key"
 DEFAULT_TIMEOUT_SECONDS = 3.0
 """Vera waits while an action is held, so the approval service gets little time."""
@@ -161,6 +167,64 @@ class ApprovalClient:
             raise ApprovalsUnavailable(
                 "the approval service could not be reached"
             ) from exc
+
+
+class StaffUnknown(Exception):
+    """The token does not belong to a signed-in member of staff whose account is
+    still active."""
+
+
+class StaffDirectory(Protocol):
+    """Tells who a staff token belongs to. StaffClient in production."""
+
+    def member(self, token: str) -> StaffMember:
+        """The member of staff signed in with ``token``. Raises StaffUnknown when
+        nobody is, and ApprovalsUnavailable when the answer cannot be had."""
+        ...
+
+
+class StaffClient:
+    """Asks the approval service who a staff token belongs to. Pass ``client`` to
+    use a test client."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        client: httpx2.Client | None = None,
+    ) -> None:
+        self._url = base_url.rstrip("/") + STAFF_PATH
+        self._owns_client = client is None
+        self._client = client or httpx2.Client(
+            timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
+        )
+
+    def member(self, token: str) -> StaffMember:
+        try:
+            response = self._client.get(
+                self._url, headers={"Authorization": f"Bearer {token}"}
+            )
+        except httpx2.TimeoutException as exc:
+            raise ApprovalsUnavailable(
+                "the approval service did not answer in time"
+            ) from exc
+        except httpx2.HTTPError as exc:
+            raise ApprovalsUnavailable(
+                "the approval service could not be reached"
+            ) from exc
+        if response.status_code == 401:
+            raise StaffUnknown("the staff token is not valid")
+        if response.status_code != 200:
+            raise ApprovalsUnavailable(
+                f"the approval service answered with HTTP {response.status_code}"
+            )
+        return _parse(StaffMember.model_validate_json, response.content)
+
+    def close(self) -> None:
+        """Close the connection pool, unless the client was passed in."""
+        if self._owns_client:
+            self._client.close()
 
 
 def _assessment(verdict: Verdict) -> RiskAssessment | None:

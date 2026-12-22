@@ -6,6 +6,7 @@ import time
 import pytest
 
 from sentinel_contracts import ExecutionResult
+from sentinel_gateway.decisions import DecisionInProgress, DecisionRecordUnavailable
 
 
 def test_a_repeated_refund_returns_the_same_outcome_and_pays_once(
@@ -202,3 +203,42 @@ def test_nothing_runs_when_the_decision_cannot_be_audited(
     assert retry.json()["decision"]["decision"] == "ALLOW"
     assert "X-Idempotent-Replay" not in retry.headers
     assert len(bank.calls) == 1
+
+
+class Unsettled:
+    """A record of decisions that cannot give this request an outcome."""
+
+    def __init__(self, error):
+        self.error = error
+
+    def run_once(self, correlation_id, fingerprint, produce):
+        raise self.error
+
+    def ready(self):
+        return False
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (
+            DecisionInProgress("00000000-0000-4000-8000-000000000000"),
+            "decision_in_progress",
+        ),
+        (DecisionRecordUnavailable("database down"), "decision_record_unavailable"),
+    ],
+)
+def test_nothing_runs_when_the_record_of_decisions_cannot_settle_the_request(
+    make_gateway, evaluate, action, bank, audit, error, code
+):
+    gateway = make_gateway(decisions=Unsettled(error))
+    body = action()
+
+    response = evaluate(body, client=gateway)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == code
+    assert bank.calls == []
+    assert audit.for_correlation(body["correlation_id"]) == []
+    assert gateway.get("/readyz").status_code == 503
+    assert gateway.get("/readyz").json()["decisions"] == "unavailable"

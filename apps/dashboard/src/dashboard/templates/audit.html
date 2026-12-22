@@ -16,6 +16,9 @@
   <button type="submit">Show</button>
   {% if correlation_id or event_type %}<a href="/admin/audit">Show everything</a>{% endif %}
 </form>
+{% if events and correlation_id %}
+<p><a href="/timelines/{{ correlation_id }}">Read this action's timeline in plain English</a></p>
+{% endif %}
 {% if events %}
 <table>
   <caption>{{ events | length }} event{% if events | length != 1 %}s{% endif %}{% if correlation_id %} of {{ correlation_id }}{% endif %}</caption>

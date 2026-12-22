@@ -190,3 +190,63 @@ def test_only_a_held_action_has_an_approval_decision():
     report = check_completeness(events)
 
     assert "approval_decided follows a BLOCK decision" in report.incomplete[0].problems
+
+
+def test_an_incident_and_a_quarantine_may_follow_the_final_event():
+    events = trail("QUARANTINE")
+    cid = events[0].correlation_id
+    events += [
+        Event(cid, "agent_quarantined", None, {"agent_id": "AGT-001"}),
+        Event(cid, "incident_opened", None, {"agent_id": "AGT-001"}),
+        Event(cid, "explanation_generated"),
+    ]
+
+    assert check_completeness(events).ok
+
+
+def test_a_held_action_may_open_an_incident_before_it_is_settled():
+    events = settled("ALLOW")
+    cid = events[0].correlation_id
+    events.insert(3, Event(cid, "incident_opened", None, {"agent_id": "AGT-001"}))
+
+    assert check_completeness(events).ok
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        ["agent_quarantined", "incident_opened"],
+        ["agent_released", "incident_closed", "incident_closed"],
+    ],
+)
+def test_an_administrators_quarantine_or_release_is_complete_as_it_stands(kinds):
+    cid = str(uuid.uuid4())
+
+    report = check_completeness(Event(cid, kind) for kind in kinds)
+
+    assert report.ok
+    assert (report.actions, report.complete) == (1, 1)
+
+
+def test_an_incident_written_before_the_outcome_is_reported():
+    events = trail("BLOCK")
+    cid = events[0].correlation_id
+    events.insert(2, Event(cid, "incident_opened", None, {"agent_id": "AGT-001"}))
+
+    report = check_completeness(events)
+
+    assert report.incomplete[0].problems == (
+        "incident_opened comes before the action's final event",
+    )
+
+
+def test_an_incident_does_not_hide_a_missing_outcome():
+    events = trail("BLOCK")[:2]
+    cid = events[0].correlation_id
+    events.append(Event(cid, "incident_opened", None, {"agent_id": "AGT-001"}))
+
+    report = check_completeness(events)
+
+    assert report.incomplete[0].problems == (
+        "expected one action_stopped after the BLOCK decision",
+    )

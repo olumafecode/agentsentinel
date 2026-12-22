@@ -23,7 +23,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from sentinel_contracts import Decision, ProtectedActionRequest, ReasonCode
 from sentinel_contracts.actions import Summary
 from sentinel_contracts.identifiers import SemVer
-from sentinel_gateway.checks import ActionContext, Check, CheckRecord, Finding, Stage
+from sentinel_gateway.checks import (
+    BLOCKING_REASONS,
+    ActionContext,
+    Check,
+    CheckRecord,
+    Finding,
+    Stage,
+)
 from sentinel_gateway.history import Activity
 
 DECISION_PATH = "/v1/data/agentsentinel/gateway/decision"
@@ -108,16 +115,21 @@ class OpaClient:
     OPA must serve ``policies/opa`` as a bundle (``opa run --server --bundle``), so
     that it reports the bundle's revision, which becomes the decision's
     policy_version. Pass ``client`` to use a test client.
+
+    ``token`` is OPA_TOKEN, sent as a bearer token with every decision request; OPA's
+    image refuses them without it (US-11a, ADR-009). The health check needs none.
     """
 
     def __init__(
         self,
         base_url: str,
         *,
+        token: str | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         client: httpx2.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
+        self._headers = {"Authorization": f"Bearer {token}"} if token else {}
         self._owns_client = client is None
         self._client = client or httpx2.Client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
@@ -129,6 +141,7 @@ class OpaClient:
                 f"{self._base_url}{DECISION_PATH}",
                 params={"provenance": "true"},
                 json={"input": dict(document)},
+                headers=self._headers,
             )
         except httpx2.TimeoutException as exc:
             raise PolicyUnavailable("OPA did not answer in time") from exc
@@ -169,7 +182,13 @@ class OpaClient:
 
 
 class PolicyCheck(Check):
-    """The action keeps to the bank's policy in OPA (US-02a, FR-03, FR-04, FR-06)."""
+    """The action keeps to the bank's policy in OPA (US-02a, FR-03, FR-04, FR-06).
+
+    Its details name the rules the action breaks and, when it objects, the reasons
+    of the rules that ask for BLOCK. A refund above the hard cap breaks two rules
+    with the same reason, one asking for BLOCK and one for HUMAN_REVIEW, and only a
+    blocked one counts towards a quarantine (containment.py).
+    """
 
     name = "bank_policy"
     stage = Stage.HARD_RULE
@@ -186,6 +205,8 @@ class PolicyCheck(Check):
         if not ordered:
             return Finding(policy_version=answer.version, details=details)
         strongest = ordered[0]
+        blocking = [v.reason.value for v in ordered if v.decision is Decision.BLOCK]
+        details[BLOCKING_REASONS] = list(dict.fromkeys(blocking))
         return Finding(
             decision=strongest.decision,
             reasons=tuple(dict.fromkeys(violation.reason for violation in ordered)),

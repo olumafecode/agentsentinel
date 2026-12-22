@@ -60,12 +60,43 @@ def migrate(admin_url: str, service_password: str) -> list[str]:
 
 
 def _ensure_role(conn: psycopg.Connection, password: str) -> None:
+    """Create the service's role, or set its password.
+
+    A new role gets no rights beyond logging in. For a role that exists, only the
+    password changes, and the role is then checked for rights it must not have: a
+    hosted database's own administrator, such as Render's default user, is not a
+    superuser, and PostgreSQL lets only a superuser name the SUPERUSER attribute in
+    ALTER ROLE (ADR-027).
+    """
     exists = conn.execute(
         "SELECT 1 FROM pg_roles WHERE rolname = %s", (SERVICE_ROLE,)
     ).fetchone()
-    verb = "ALTER" if exists else "CREATE"
+    if exists:
+        conn.execute(
+            sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(
+                sql.Identifier(SERVICE_ROLE), sql.Literal(password)
+            )
+        )
+        _check_limited(conn)
+        return
     conn.execute(
         sql.SQL(
-            "{} ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {}"
-        ).format(sql.SQL(verb), sql.Identifier(SERVICE_ROLE), sql.Literal(password))
+            "CREATE ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {}"
+        ).format(sql.Identifier(SERVICE_ROLE), sql.Literal(password))
     )
+
+
+def _check_limited(conn: psycopg.Connection) -> None:
+    """Refuse to go on when the service's role has a right it must not have."""
+    row = conn.execute(
+        "SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls"
+        " FROM pg_roles WHERE rolname = %s",
+        (SERVICE_ROLE,),
+    ).fetchone()
+    names = ("SUPERUSER", "CREATEDB", "CREATEROLE", "REPLICATION", "BYPASSRLS")
+    extra = [name for name, held in zip(names, row, strict=True) if held]
+    if extra:
+        raise ValueError(
+            f"the role {SERVICE_ROLE} has {', '.join(extra)}, which it must not have; "
+            "a superuser must remove it"
+        )

@@ -143,7 +143,10 @@ def opa_answer(*violations, bundles=None):
     }
 
 
-def mock_opa(handler):
+OPA_TOKEN = "opa-token-for-the-gateway-tests-0123456789"
+
+
+def mock_opa(handler, token=None):
     seen = []
 
     def record(request):
@@ -151,7 +154,7 @@ def mock_opa(handler):
         return handler(request)
 
     client = httpx2.Client(transport=httpx2.MockTransport(record))
-    return OpaClient("http://opa.test", client=client), seen
+    return OpaClient("http://opa.test", token=token, client=client), seen
 
 
 class FixedPolicy:
@@ -185,6 +188,22 @@ class TestOpaClient:
         assert json.loads(request.content) == {
             "input": {"action": {"tool_name": "export_customers"}}
         }
+        assert "Authorization" not in request.headers
+
+    def test_it_sends_its_token_as_a_bearer_token_with_each_decision_request(self):
+        opa, seen = mock_opa(
+            lambda r: httpx2.Response(200, json=opa_answer()), token=OPA_TOKEN
+        )
+
+        opa.evaluate({})
+
+        assert seen[0].headers["Authorization"] == f"Bearer {OPA_TOKEN}"
+
+    def test_a_refusal_from_opa_is_unavailable(self):
+        opa, _ = mock_opa(lambda r: httpx2.Response(401, json={"code": "unauthorized"}))
+
+        with pytest.raises(PolicyUnavailable, match="HTTP 401"):
+            opa.evaluate({})
 
     def test_no_violations_is_an_answer_too(self):
         opa, _ = mock_opa(lambda r: httpx2.Response(200, json=opa_answer()))
@@ -317,7 +336,8 @@ class TestPolicyCheck:
                 "bulk_export",
                 "tool_not_allowed_for_task",
                 "refund_above_automatic_limit",
-            ]
+            ],
+            "blocking_reasons": ["POLICY_DENY", "TOOL_NOT_ALLOWED"],
         }
 
     def test_a_rule_that_needs_a_person_asks_for_review(self):
