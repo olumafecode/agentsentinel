@@ -899,3 +899,262 @@ def test_bypass_needs_the_cluster(root, capsys):
     assert run(["bypass"], FakeShell(), root) == 2
 
     assert "Run: py k8s/cluster.py up" in capsys.readouterr().err
+
+
+HPA = (*KUBECTL, "get", "horizontalpodautoscalers.v2.autoscaling", "gateway")
+LOAD_LOGS = (*KUBECTL, "logs", "job/gateway-load")
+LOADED = {
+    "correlation_id": "3bc69e66-7508-412c-b062-11daab463b23",
+    "decision": "ALLOW",
+    "seconds": 180,
+    "answers": {"answered from the record": 41250},
+}
+
+
+def sees(cpu, wanted):
+    """What the autoscaler answers: the copies' CPU, and the copies it wants."""
+    current = [] if cpu is None else [{"averageUtilization": cpu}]
+    return cluster.Result(
+        0,
+        json.dumps(
+            {
+                "spec": {
+                    "minReplicas": 2,
+                    "maxReplicas": 5,
+                    "metrics": [
+                        {
+                            "type": "Resource",
+                            "resource": {
+                                "name": "cpu",
+                                "target": {
+                                    "type": "Utilization",
+                                    "averageUtilization": 70,
+                                },
+                            },
+                        }
+                    ],
+                },
+                "status": {
+                    "desiredReplicas": wanted,
+                    "currentMetrics": [
+                        {"type": "Resource", "resource": {"name": "cpu", "current": c}}
+                        for c in current
+                    ],
+                },
+            }
+        ),
+    )
+
+
+def gateways(count, starting=0):
+    return pods(
+        *(pod(f"gateway-{n}") for n in range(count)),
+        *(pod(f"gateway-new-{n}", ready=False) for n in range(starting)),
+    )
+
+
+def scaling(
+    autoscaler=None, copies=None, load=("", "", "", "Complete"), logs=LOADED, **kwargs
+):
+    """A cluster whose gateway goes from two copies to five under load, and back."""
+    return FakeShell(
+        {
+            HPA: autoscaler
+            or [
+                sees(3, 2),
+                sees(3, 2),
+                sees(312, 5),
+                sees(312, 5),
+                sees(118, 5),
+                sees(4, 5),
+                sees(3, 2),
+            ],
+            selector("gateway"): copies
+            or [
+                gateways(2),
+                gateways(2),
+                gateways(2, starting=3),
+                gateways(5),
+                gateways(5),
+                gateways(5),
+                gateways(2),
+            ],
+            (*KUBECTL, "get", "jobs"): [
+                cluster.Result(0, jobs(job("gateway-load", state or None)))
+                for state in load
+            ],
+            LOAD_LOGS: [
+                cluster.Result(0, logs if isinstance(logs, str) else json.dumps(logs))
+            ],
+        },
+        clusters=[{"name": "agentsentinel"}],
+        **kwargs,
+    )
+
+
+def test_scale_passes_when_the_autoscaler_adds_copies_under_load_and_removes_them(
+    root, capsys
+):
+    shell = scaling()
+
+    assert run(["scale"], shell, root) == 0
+
+    changes = [
+        command
+        for command in shell.commands
+        if {"apply", "delete"} & set(command) and command[0] == "kubectl"
+    ]
+    assert changes == [
+        [*KUBECTL, "delete", "job", "gateway-load", "--ignore-not-found"],
+        [*KUBECTL, "apply", "-k", "k8s/load"],
+    ]
+    assert all(c[:5] == KUBECTL for c in shell.commands if c[0] == "kubectl")
+    out = capsys.readouterr().out
+    assert "Before the load: 2 copies, CPU at 3% of their request" in out
+    assert "0 s: CPU 3% of the request, the autoscaler wants 2 copies, 2 ready" in out
+    assert "5 s: CPU 312% of the request, the autoscaler wants 5 copies, 2 ready" in out
+    assert (
+        "10 s: CPU 312% of the request, the autoscaler wants 5 copies, 5 ready" in out
+    )
+    assert "decided the load's request once (ALLOW) and answered 41250 copies" in out
+    assert "Back to 2 copies 5 seconds after the load" in out
+    assert (
+        "Scaling test passed: under load CPU reached 312% of the request, the "
+        "autoscaler took the gateway from 2 to 5 copies, and back to 2 afterwards."
+    ) in out
+
+
+def test_scale_shows_the_same_figures_only_once(root, capsys):
+    shell = scaling(
+        autoscaler=[sees(3, 2), sees(200, 5), sees(200, 5), sees(200, 5), sees(3, 2)],
+        copies=[gateways(2), gateways(5), gateways(5), gateways(5), gateways(2)],
+        load=("", "", "Complete"),
+    )
+
+    assert run(["scale"], shell, root) == 0
+
+    assert capsys.readouterr().out.count("CPU 200% of the request") == 1
+
+
+def test_scale_waits_for_figures_and_for_the_fewest_copies_before_the_load(root):
+    shell = scaling(
+        autoscaler=[
+            sees(None, 2),
+            sees(90, 3),
+            sees(3, 2),
+            sees(3, 2),
+            sees(250, 5),
+            sees(3, 2),
+        ],
+        copies=[
+            gateways(2),
+            gateways(3),
+            gateways(3),
+            gateways(2),
+            gateways(5),
+            gateways(2),
+        ],
+        load=("Complete",),
+    )
+    # The third look finds two copies wanted but three still ready, so it waits once more.
+    clock = Clock()
+
+    assert run(["scale"], shell, root, clock) == 0
+
+    load = shell.commands.index([*KUBECTL, "apply", "-k", "k8s/load"])
+    looks = [c for c in shell.commands[:load] if tuple(c[: len(HPA)]) == HPA]
+    assert len(looks) == 4
+
+
+def test_scale_says_so_when_metrics_server_gives_no_figures(root, capsys):
+    shell = scaling(autoscaler=[sees(None, 2)], copies=[gateways(2)])
+    clock = Clock()
+
+    assert run(["scale"], shell, root, clock) == 1
+
+    error = capsys.readouterr().err
+    assert "After 600 seconds the autoscaler has no CPU figure" in error
+    assert "get pods -n kube-system" in error
+    assert [*KUBECTL, "apply", "-k", "k8s/load"] not in shell.commands
+
+
+def test_scale_fails_when_the_load_adds_no_copies(root, capsys):
+    shell = scaling(autoscaler=[sees(41, 2)], copies=[gateways(2)])
+
+    assert run(["scale"], shell, root) == 1
+
+    assert (
+        "The autoscaler added no copies. CPU reached 41% of the request, and it adds "
+        "copies above 70%."
+    ) in capsys.readouterr().err
+
+
+def test_scale_fails_when_the_added_copies_are_never_removed(root, capsys):
+    shell = scaling(
+        autoscaler=[sees(3, 2), sees(3, 2), sees(300, 5)],
+        copies=[gateways(2), gateways(2), gateways(5)],
+    )
+
+    assert run(["scale"], shell, root) == 1
+
+    assert (
+        "the gateway has 5 copies ready and the autoscaler wants 5, not 2. CPU is at 300%"
+    ) in capsys.readouterr().err
+
+
+def test_scale_fails_when_a_replica_decides_the_same_request_again(root, capsys):
+    twice = {
+        **LOADED,
+        "answers": {"answered from the record": 9000, "decided again": 2},
+    }
+
+    assert run(["scale"], scaling(logs=twice), root) == 1
+
+    assert (
+        "2 copies of one request were decided again. The replicas are not sharing"
+        in capsys.readouterr().err
+    )
+
+
+def test_scale_fails_when_the_gateway_answers_nothing(root, capsys):
+    refused = {**LOADED, "answers": {"HTTP 401": 700}}
+
+    assert run(["scale"], scaling(logs=refused), root) == 1
+
+    assert "answered none of the load's requests: {'HTTP 401': 700}" in (
+        capsys.readouterr().err
+    )
+
+
+def test_scale_shows_the_other_answers_the_load_got(root, capsys):
+    mixed = {
+        **LOADED,
+        "answers": {"answered from the record": 9000, "no answer": 3, "HTTP 503": 1},
+    }
+
+    assert run(["scale"], scaling(logs=mixed), root) == 0
+
+    assert "Other answers: 1 HTTP 503, 3 no answer" in capsys.readouterr().out
+
+
+def test_scale_reports_a_load_that_gave_no_result(root, capsys):
+    broken = scaling(logs="Traceback (most recent call last):", load=("Failed",))
+
+    assert run(["scale"], broken, root) == 1
+
+    assert "kubectl logs -n agentsentinel job/gateway-load" in capsys.readouterr().err
+
+
+def test_scale_fails_when_the_load_never_ends(root, capsys):
+    shell = scaling(load=("",))
+    clock = Clock()
+
+    assert run(["scale"], shell, root, clock) == 1
+
+    assert "The load did not end within 360 seconds." in capsys.readouterr().err
+
+
+def test_scale_needs_the_cluster(root, capsys):
+    assert run(["scale"], FakeShell(), root) == 2
+
+    assert "Run: py k8s/cluster.py up" in capsys.readouterr().err

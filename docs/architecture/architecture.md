@@ -259,7 +259,7 @@ The public demo maximizes reliability for the grader. The Kubernetes profile dem
 | Secrets | API keys and credentials, kept out of source control |
 | NetworkPolicy | Restrict unnecessary network paths; block the agent from reaching bank tools directly |
 | Readiness and liveness probes | Remove unhealthy instances from traffic and restart failed workloads |
-| Horizontal Pod Autoscaler | Scale a stateless service under load |
+| Horizontal Pod Autoscaler | Run two to five copies of the gateway, by their CPU (US-23b) |
 | Rolling updates | Deploy new versions gradually, with rollback |
 | Resource requests and limits | Prevent uncontrolled CPU and memory use |
 | Ingress | Expose only intended public entry points |

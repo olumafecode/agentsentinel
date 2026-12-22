@@ -52,13 +52,13 @@ SERVICES = {
     if document["kind"] == "Service"
 }
 (CONFIG,) = [document for document in BASE if document["kind"] == "ConfigMap"]
-BYPASS = load("bypass")
 CHECKS = {
     document["metadata"]["name"]: document
-    for document in BYPASS
+    for document in load("bypass") + load("load")
     if document["kind"] == "Job"
 }
-"""Workloads that only check the cluster (k8s/bypass), so are not in Compose."""
+"""Workloads that only check the cluster (k8s/bypass and k8s/load), so are not in
+Compose."""
 PODS = {**WORKLOADS, **CHECKS}
 POLICIES = [document for document in BASE if document["kind"] == "NetworkPolicy"]
 APPLICATION = {name for name in PODS if name != "postgres"}
@@ -123,7 +123,7 @@ def compose_environment(service: str) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize("folder", ["base", "scenarios", "bypass"])
+@pytest.mark.parametrize("folder", ["base", "scenarios", "bypass", "load"])
 def test_each_folder_lists_every_manifest_in_it(folder):
     listed = kustomization(folder)["resources"]
 
@@ -279,12 +279,66 @@ def test_only_the_dashboard_is_reachable_from_outside_the_cluster():
     } == {"ClusterIP"}
 
 
-def test_the_gateway_runs_two_copies_that_are_replaced_one_at_a_time():
-    """They share their record of decisions in PostgreSQL (US-23b.1, ADR-028)."""
+def autoscaler() -> dict:
+    (found,) = [doc for doc in BASE if doc["kind"] == "HorizontalPodAutoscaler"]
+    return found
+
+
+def millicores(cpu: str | int) -> int:
+    text = str(cpu)
+    return int(text[:-1]) if text.endswith("m") else int(text) * 1000
+
+
+def test_the_autoscaler_runs_two_to_five_copies_of_the_gateway_by_their_cpu():
+    """US-23b's second criterion (US-23b.2). The copies share their record of
+    decisions in PostgreSQL (US-23b.1, ADR-028)."""
+    spec = autoscaler()["spec"]
+
+    assert autoscaler()["apiVersion"] == "autoscaling/v2"
+    assert spec["scaleTargetRef"] == {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "gateway",
+    }
+    assert (spec["minReplicas"], spec["maxReplicas"]) == (2, 5)
+    (metric,) = spec["metrics"]
+    assert metric["resource"]["name"] == "cpu"
+    assert metric["resource"]["target"]["type"] == "Utilization"
+    window = spec["behavior"]["scaleDown"]["stabilizationWindowSeconds"]
+    assert window * 2 < cluster.SETTLE_SECONDS
+
+
+def test_only_the_autoscaler_says_how_many_gateways_run():
+    """A number in the Deployment would undo the autoscaler's on every apply. The
+    copies are replaced a few at a time, never all at once."""
     gateway = WORKLOADS["gateway"]["spec"]
 
-    assert gateway["replicas"] == 2
+    assert "replicas" not in gateway
     assert "strategy" not in gateway
+
+
+def test_a_gateway_that_is_removed_first_waits_for_its_service_to_drop_it():
+    gateway = main_container("gateway")
+
+    assert gateway["lifecycle"] == {"preStop": {"sleep": {"seconds": 5}}}
+
+
+def test_five_gateways_the_stack_and_the_load_fit_on_two_cpus():
+    """So a small Docker Desktop can start every copy the autoscaler asks for."""
+    k3s = 200  # CoreDNS and metrics-server ask for 100m each in k3s v1.35.5
+    stack = 0
+    for name, workload in WORKLOADS.items():
+        if workload["kind"] == "Job":
+            continue
+        copies = workload["spec"].get("replicas", 1)
+        if name == "gateway":
+            copies = autoscaler()["spec"]["maxReplicas"]
+        stack += copies * millicores(
+            main_container(name)["resources"]["requests"]["cpu"]
+        )
+    load = millicores(main_container("gateway-load")["resources"]["requests"]["cpu"])
+
+    assert k3s + stack + load <= 2000
 
 
 def test_the_bank_runs_one_copy_and_the_risk_engine_two():
@@ -331,7 +385,7 @@ def test_ci_checks_the_manifests_against_the_clusters_kubernetes_version():
     version = re.search(r":v(\d+\.\d+)\.\d+-k3s\d+$", cluster.K3S_IMAGE).group(1)
 
     assert f"KUBERNETES_VERSION: {version}.0" in CI
-    assert "for folder in k8s/base k8s/scenarios k8s/bypass; do" in CI
+    assert "for folder in k8s/base k8s/scenarios k8s/bypass k8s/load; do" in CI
 
 
 SERVERS = sorted(
@@ -551,7 +605,34 @@ def test_the_agent_may_connect_only_to_the_gateway_the_approval_service_and_dns(
     assert {name for name in PODS if egress_rules(name) is not None} == {
         "vera",
         "bypass-check",
+        "gateway-load",
     }
+
+
+def test_the_load_is_treated_as_vera_and_runs_the_script_beside_it():
+    """It holds Vera's key and the customer's sign-in, never the administrator's."""
+    job = CHECKS["gateway-load"]
+    container = main_container("gateway-load")
+    (generated,) = kustomization("load")["configMapGenerator"]
+    volumes = {volume["name"]: volume for volume in pod("gateway-load")["volumes"]}
+    mounts = {mount["mountPath"]: mount for mount in container["volumeMounts"]}
+
+    assert container["image"] == main_container("vera")["image"]
+    assert labels_of("gateway-load")["app.kubernetes.io/component"] == "agent"
+    assert set(as_compose_writes_it(container)) == {
+        "GATEWAY_URL",
+        "VERA_AGENT_KEY",
+        "SESSION_TOKEN_KEY",
+    }
+    assert targets("gateway-load") == {"gateway"}
+    assert can_connect("gateway-load", "gateway")
+    assert not can_connect("gateway-load", "demo-bank")
+    assert generated == {"name": "gateway-load", "files": ["load.py"]}
+    assert volumes[mounts["/load"]["name"]]["configMap"] == {"name": "gateway-load"}
+    assert container["command"] == ["python", "/load/load.py"]
+    assert job["metadata"]["name"] == cluster.LOAD_JOB
+    assert job["spec"]["backoffLimit"] == 0
+    assert job["spec"]["activeDeadlineSeconds"] + 60 == cluster.LOAD_SECONDS
 
 
 def test_the_bypass_check_is_treated_as_vera_but_tries_the_bank():

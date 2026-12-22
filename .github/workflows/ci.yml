@@ -80,7 +80,7 @@ jobs:
           echo "$KUBECONFORM_SHA256  $bin/kubeconform.tar.gz" | sha256sum --check
           tar -xzf "$bin/kustomize.tar.gz" -C "$bin" kustomize
           tar -xzf "$bin/kubeconform.tar.gz" -C "$bin" kubeconform
-          for folder in k8s/base k8s/scenarios k8s/bypass; do
+          for folder in k8s/base k8s/scenarios k8s/bypass k8s/load; do
             echo "Checking $folder"
             "$bin/kustomize" build "$folder" \
               | "$bin/kubeconform" -strict -summary -kubernetes-version "$KUBERNETES_VERSION"

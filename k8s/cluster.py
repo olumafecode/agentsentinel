@@ -6,6 +6,7 @@ From the repository root, with Docker Desktop running and k3d and kubectl instal
     py k8s/cluster.py scenarios     run Vera's scenarios in the cluster
     py k8s/cluster.py heal          AT-14: delete pods and watch Kubernetes replace them
     py k8s/cluster.py bypass        check the agent cannot reach the bank directly
+    py k8s/cluster.py scale         load the gateway and watch the autoscaler add copies
     py k8s/cluster.py down          delete the cluster, its database included
 
 "up" builds the images with Docker Compose, so both profiles run the same images
@@ -47,6 +48,15 @@ BYPASS = "k8s/bypass"
 BYPASS_JOB = "bypass-check"
 BYPASS_SECONDS = 180
 """The bypass check's activeDeadlineSeconds, and a minute to report."""
+LOAD = "k8s/load"
+LOAD_JOB = "gateway-load"
+LOAD_SECONDS = 360
+"""The load's activeDeadlineSeconds, and a minute to report."""
+AUTOSCALER = "horizontalpodautoscalers.v2.autoscaling"
+"""The API version the manifest uses, so its answer always has the same shape."""
+SETTLE_SECONDS = 600
+"""How long the autoscaler may take to have CPU figures and run its fewest copies: it
+removes copies two minutes after the load has gone (k8s/base/gateway.yaml)."""
 SETUP_JOBS = "app.kubernetes.io/component=setup"
 SCENARIO_JOB = "vera"
 TOOLS = ("docker", "k3d", "kubectl")
@@ -177,6 +187,9 @@ def main(
         "heal", help="AT-14: delete pods and watch Kubernetes replace them"
     )
     commands.add_parser("bypass", help="check the agent cannot reach the bank directly")
+    commands.add_parser(
+        "scale", help="load the gateway and watch the autoscaler add copies"
+    )
     commands.add_parser("down", help="delete the cluster and everything in it")
     args = parser.parse_args(argv)
 
@@ -197,6 +210,8 @@ def main(
             heal(shell, sleep=sleep, clock=clock)
         elif args.command == "bypass":
             bypass(shell, sleep=sleep, clock=clock)
+        elif args.command == "scale":
+            scale(shell, sleep=sleep, clock=clock)
         else:
             down(shell)
     except Failed as exc:
@@ -518,6 +533,173 @@ def describe(attempt: dict) -> str:
     return f"{attempt['outcome']} ({attempt['detail']})"
 
 
+@dataclass(frozen=True)
+class Autoscaler:
+    """What the gateway's autoscaler is set to, and what it sees now."""
+
+    lowest: int
+    highest: int
+    target: int
+    """The CPU above which it adds copies, as a percentage of each copy's request."""
+    cpu: int | None
+    """The copies' average CPU on the same scale; None until it has been measured."""
+    wanted: int
+
+
+def scale(
+    shell: Shell, *, sleep: Callable[[float], None], clock: Callable[[], float]
+) -> None:
+    """US-23b's second criterion: under load, when the gateway's CPU passes the target,
+    the autoscaler adds copies, from two up to five. Then it removes them again."""
+    if not cluster_exists(shell):
+        raise Failed(f"There is no cluster {CLUSTER}. Run: py k8s/cluster.py up", 2)
+    wait_for_gateway(shell, sleep=sleep, clock=clock)
+    say("Waiting for the autoscaler to measure the gateway's CPU")
+    before = wait_until_settled(shell, sleep=sleep, clock=clock)
+    say(
+        f"Before the load: {before.lowest} copies, CPU at {before.cpu}% of their "
+        f"request. Above {before.target}% the autoscaler adds copies, up to "
+        f"{before.highest}"
+    )
+
+    _check(shell.run(kubectl("delete", "job", LOAD_JOB, "--ignore-not-found")))
+    _check(shell.run(kubectl("apply", "-k", LOAD)))
+    wait_for_pod(
+        shell, f"batch.kubernetes.io/job-name={LOAD_JOB}", sleep=sleep, clock=clock
+    )
+    say("Load on the gateway for three minutes")
+    most, peak = watch_the_load(shell, before, sleep=sleep, clock=clock)
+    ended = clock()
+    shell.run(kubectl("get", "hpa", "gateway"))
+    show_pods(shell)
+    report_the_load(shell)
+    if most <= before.lowest:
+        raise Failed(
+            f"The autoscaler added no copies. CPU reached {peak}% of the request, and "
+            f"it adds copies above {before.target}%."
+        )
+
+    say("Waiting for the autoscaler to remove the copies it added")
+    wait_until_settled(shell, sleep=sleep, clock=clock)
+    say(f"Back to {before.lowest} copies {clock() - ended:.0f} seconds after the load")
+    say(
+        f"Scaling test passed: under load CPU reached {peak}% of the request, the "
+        f"autoscaler took the gateway from {before.lowest} to {most} copies, and back "
+        f"to {before.lowest} afterwards."
+    )
+
+
+def read_autoscaler(shell: Shell) -> Autoscaler:
+    answer = shell.run(
+        kubectl("get", AUTOSCALER, "gateway", "--output", "json"), capture=True
+    )
+    _check(answer)
+    found = json.loads(answer.out)
+    status = found.get("status") or {}
+    (metric,) = found["spec"]["metrics"]
+    cpu = None
+    for measured in status.get("currentMetrics") or []:
+        current = (measured.get("resource") or {}).get("current") or {}
+        cpu = current.get("averageUtilization")
+    return Autoscaler(
+        lowest=found["spec"]["minReplicas"],
+        highest=found["spec"]["maxReplicas"],
+        target=metric["resource"]["target"]["averageUtilization"],
+        cpu=cpu,
+        wanted=status.get("desiredReplicas") or 0,
+    )
+
+
+def wait_until_settled(
+    shell: Shell, *, sleep: Callable[[float], None], clock: Callable[[], float]
+) -> Autoscaler:
+    """Wait until the autoscaler has a CPU figure, wants its fewest copies, and exactly
+    those are ready."""
+    deadline = clock() + SETTLE_SECONDS
+    while True:
+        now = read_autoscaler(shell)
+        ready = len(ready_pods(shell, "gateway"))
+        if now.cpu is not None and now.wanted == now.lowest == ready:
+            return now
+        if clock() >= deadline:
+            show_pods(shell)
+            if now.cpu is None:
+                raise Failed(
+                    f"After {SETTLE_SECONDS} seconds the autoscaler has no CPU figure "
+                    "for the gateway. It comes from metrics-server; see whether that "
+                    f"runs: kubectl --context {CONTEXT} get pods -n kube-system"
+                )
+            raise Failed(
+                f"After {SETTLE_SECONDS} seconds the gateway has {ready} copies ready "
+                f"and the autoscaler wants {now.wanted}, not {now.lowest}. CPU is at "
+                f"{now.cpu}% of the request."
+            )
+        sleep(POLL_SECONDS)
+
+
+def watch_the_load(
+    shell: Shell,
+    before: Autoscaler,
+    *,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> tuple[int, int]:
+    """Show what the autoscaler sees and does until the load ends. Returns the most
+    copies that were ready at once, and the highest CPU it measured."""
+    started = clock()
+    most, peak, last = before.lowest, before.cpu or 0, None
+    while True:
+        now = read_autoscaler(shell)
+        ready = len(ready_pods(shell, "gateway"))
+        most, peak = max(most, ready), max(peak, now.cpu or 0)
+        if (now.cpu, now.wanted, ready) != last:
+            last = (now.cpu, now.wanted, ready)
+            cpu = "not measured" if now.cpu is None else f"{now.cpu}% of the request"
+            say(
+                f"{clock() - started:3.0f} s: CPU {cpu}, the autoscaler wants "
+                f"{now.wanted} copies, {ready} ready"
+            )
+        states = job_states(shell, f"app.kubernetes.io/name={LOAD_JOB}")
+        if states.get(LOAD_JOB) != "running":
+            return most, peak
+        if clock() - started >= LOAD_SECONDS:
+            show_pods(shell)
+            raise Failed(f"The load did not end within {LOAD_SECONDS} seconds.")
+        sleep(POLL_SECONDS)
+
+
+def report_the_load(shell: Shell) -> None:
+    """Say what the load's requests got back. Every copy of its one request must come
+    from the record of decisions the replicas share, never from a second decision."""
+    logs = shell.run(
+        kubectl("logs", f"job/{LOAD_JOB}", "--container", LOAD_JOB), capture=True
+    )
+    try:
+        found = json.loads(logs.out.strip().splitlines()[-1])
+        decision, answers = found["decision"], dict(found["answers"])
+    except (ValueError, IndexError, KeyError, TypeError):
+        raise Failed(
+            "The load gave no result. Its log: "
+            f"kubectl logs -n {NAMESPACE} job/{LOAD_JOB}"
+        ) from None
+    answered = answers.pop("answered from the record", 0)
+    again = answers.pop("decided again", 0)
+    if again:
+        raise Failed(
+            f"{again} copies of one request were decided again. The replicas are not "
+            "sharing their record of decisions (ADR-028)."
+        )
+    if not answered:
+        raise Failed(f"The gateway answered none of the load's requests: {answers}")
+    say(
+        f"The gateway decided the load's request once ({decision}) and answered "
+        f"{answered} copies of it from the shared record"
+    )
+    if answers:
+        others = ", ".join(f"{count} {what}" for what, count in sorted(answers.items()))
+        say(f"Other answers: {others}")
+
+
 def down(shell: Shell) -> None:
     if not cluster_exists(shell):
         say(f"There is no cluster {CLUSTER}.")
@@ -539,15 +721,7 @@ def wait_for_jobs(
     failed shows its logs and stops the run; otherwise the states are returned."""
     deadline = clock() + seconds
     while True:
-        listed = shell.run(
-            kubectl("get", "jobs", "--selector", selector, "--output", "json"),
-            capture=True,
-        )
-        _check(listed)
-        states = {
-            job["metadata"]["name"]: job_state(job)
-            for job in json.loads(listed.out)["items"]
-        }
+        states = job_states(shell, selector)
         failed = sorted(name for name, state in states.items() if state == "failed")
         if failed and fail:
             for name in failed:
@@ -709,6 +883,19 @@ def docker_platform(shell: Shell) -> str:
 
 def show_pods(shell: Shell) -> None:
     shell.run(kubectl("get", "pods"))
+
+
+def job_states(shell: Shell, selector: str) -> dict[str, str]:
+    """Each job the selector finds: "running", "complete" or "failed"."""
+    listed = shell.run(
+        kubectl("get", "jobs", "--selector", selector, "--output", "json"),
+        capture=True,
+    )
+    _check(listed)
+    return {
+        job["metadata"]["name"]: job_state(job)
+        for job in json.loads(listed.out)["items"]
+    }
 
 
 def job_state(job: dict) -> str:

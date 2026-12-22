@@ -1,13 +1,13 @@
 # Kubernetes profile
 
-AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits, probes, self-healing and NetworkPolicy that stops Vera reaching the bank directly now, then scaling and rolling updates. The public demo runs on Render, which is not Kubernetes.
+AgentSentinel on a local k3d cluster: the same images, service names, ports and settings as Docker Compose, run by Kubernetes. It is where the project shows orchestration (ADR-006): resource limits, probes, self-healing, NetworkPolicy that stops Vera reaching the bank directly, and a gateway that scales with its load now, then rolling updates. The public demo runs on Render, which is not Kubernetes.
 
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI, #220 probes and self-healing, #221 NetworkPolicy and the bypass test); later US-23b (scaling and rolling updates), US-09 (metrics) |
+| Stories | US-23a (#219 the manifests, #222 the cluster script and kubeconform in CI, #220 probes and self-healing, #221 NetworkPolicy and the bypass test), US-23b (#223 the shared record of decisions, #224 the autoscaler; later #225 rolling updates); later US-09 (metrics) |
 | Requirements | FR-09, FR-19; NFR-01, NFR-04, NFR-05, NFR-10, NFR-14 |
-| Decision record | [ADR-026](../docs/adr/ADR-026-kubernetes-profile.md); both profiles in [ADR-006](../docs/adr/ADR-006-dual-deployment-profile.md) |
+| Decision records | [ADR-026](../docs/adr/ADR-026-kubernetes-profile.md), [ADR-028](../docs/adr/ADR-028-shared-decision-record.md) (more than one gateway); both profiles in [ADR-006](../docs/adr/ADR-006-dual-deployment-profile.md) |
 
 ## What runs
 
@@ -22,10 +22,11 @@ Everything is in the namespace `agentsentinel`.
 | Deployment `risk-engine` | `risk-engine` | 2 | No state, so one keeps answering while the other is replaced |
 | Deployment `rag-service` | `rag-service` | 1 | |
 | Deployment `approval-service` | `approval-service` | 1 | |
-| Deployment `gateway` | `gateway` | 2 | The two share their record of decisions in PostgreSQL, so a request that reaches both is decided once (ADR-028), and one keeps answering while the other is replaced |
+| Deployment and HorizontalPodAutoscaler `gateway` | `gateway` | 2 to 5 | The autoscaler sets how many. They share their record of decisions in PostgreSQL, so a request that reaches two is decided once (ADR-028), and the others keep answering while one is replaced |
 | Deployment `dashboard` and Ingress `dashboard` | `dashboard` | 1 | The only way in from outside: http://localhost:8080 |
 | Job `vera` (in `scenarios/`) | `vera` | | Vera's scenarios, run on demand |
 | Job `bypass-check` (in `bypass/`) | | | The bypass test, run on demand |
+| Job `gateway-load` (in `load/`) | | | The load for the scaling test, run on demand |
 
 Each service has a Service of the same name and port as in Compose, so every address is the same: the gateway calls `http://demo-bank:8001` in both profiles. Every container has CPU and memory requests and limits; each service is limited to 512 MiB, the size of a Render free instance (ADR-009). The application containers are hardened as in Compose: they run as a user other than root, on a read-only filesystem with a writable `/tmp`, with no privilege escalation and every capability dropped. No pod gets a service account token.
 
@@ -41,6 +42,23 @@ Every service has three probes, so Kubernetes knows when to send it traffic and 
 
 What "ready" means is each service's own rule, as in Compose. The gateway is ready when the audit trail can be written and the bank policy answers; the risk engine, the explanation service and the approval service are reported but do not decide it (ADR-018, ADR-019, ADR-020). PostgreSQL is checked with `pg_isready` over TCP on 127.0.0.1, and has five minutes for its first start. The setup jobs and Vera's job finish, so they have no probes.
 
+## Scaling
+
+The gateway is the one service every action passes through, so it is the one that scales (US-23b, NFR-05). Its HorizontalPodAutoscaler, in `base/gateway.yaml`, looks at the copies' average CPU every 15 seconds:
+
+| Setting | Value | Why |
+|---|---|---|
+| Copies | 2 to 5 | US-23b's second criterion |
+| Target | 70% of the CPU request, 140m of 200m for each copy | It adds copies long before one is busy. Measured on a development machine, a copy uses about 5m when idle, and a whole CPU at about 340 repeated requests a second |
+| Adding copies | At once | Kubernetes' default. It ignores a difference of up to a tenth, so the first copy is added at about 77% |
+| Removing copies | Two minutes after the load has gone | Kubernetes' default is five; two is still long enough that a short pause removes nothing |
+
+The CPU figures come from metrics-server, which k3s runs already, so nothing more is installed. With all five copies and the load, the pods and k3s's own ask for less than two CPUs, so a small Docker Desktop can start them.
+
+The gateway's Deployment gives no `replicas`, because a number there would undo the autoscaler's every time `up` applies the manifests. On a cluster made before the autoscaler, the first `up` therefore drops the gateway to one copy for a moment, until the autoscaler brings back the second.
+
+A copy that is being removed keeps answering for five seconds while its Service stops sending it new connections, then finishes the requests it has.
+
 ## NetworkPolicy
 
 No pod accepts a connection unless a policy in `base/network-policies.yaml` names who may make it. Each service accepts only the pods that hold its address in their settings:
@@ -54,7 +72,7 @@ No pod accepts a connection unless a policy in `base/network-policies.yaml` name
 | `postgres` | The gateway, the approval service, the explanation service, the dashboard and the three setup jobs |
 | `dashboard` | k3s's Traefik only, which serves the Ingress |
 
-The agent's pods (label `app.kubernetes.io/component: agent`) may connect only to the gateway, the approval service and the cluster's DNS. So two policies keep the agent from the bank: the bank's, and the agent's own. The kubelet's probes come from the pod's own node, which a policy never blocks. Outgoing connections from the other services are not limited, because the explanation service calls Groq on the internet when `GROQ_API_KEY` is set.
+The agent's pods (label `app.kubernetes.io/component: agent`: Vera, the bypass check and the load) may connect only to the gateway, the approval service and the cluster's DNS. So two policies keep the agent from the bank: the bank's, and the agent's own. The kubelet's probes come from the pod's own node, which a policy never blocks. Outgoing connections from the other services are not limited, because the explanation service calls Groq on the internet when `GROQ_API_KEY` is set.
 
 ## Settings and secrets
 
@@ -82,6 +100,7 @@ py k8s/cluster.py up            # build the images, create the cluster, deploy, 
 py k8s/cluster.py scenarios     # run Vera's scenarios in the cluster
 py k8s/cluster.py heal          # AT-14: delete pods and watch Kubernetes replace them
 py k8s/cluster.py bypass        # check the agent cannot reach the bank directly
+py k8s/cluster.py scale         # load the gateway and watch the autoscaler add copies
 py k8s/cluster.py down          # delete the cluster, its database included
 ```
 
@@ -102,6 +121,10 @@ Staff sign in to the dashboard on http://localhost:8080 with the same staff IDs 
 
 `bypass` checks US-23a's second criterion. First, from the gateway's pod, it checks that the bank answers, so a failure later shows the policy at work, not a bank that is down. Then it runs the Job `bypass-check` (`bypass/`), which the policies treat exactly as Vera: her image and her agent label. Unlike Vera, it is given the bank's address. From there, a direct call to the bank must fail at the connection, after the bank's name resolved, while the gateway answers. `bypass` changes no data. `scenarios`, run on a fresh stack, then shows Vera's calls through the gateway working with the policies in place.
 
+`scale` checks US-23b's second criterion. It waits until the autoscaler has a CPU figure and runs two copies, then runs the Job `gateway-load` (`load/`) for three minutes and shows, at each change, the CPU, how many copies the autoscaler wants and how many are ready. It passes when copies were added, and removed again after the load. It takes about seven minutes.
+
+The load is one lookup, sent again and again from Vera's image under her agent label. The first is decided and run; the gateways answer every copy of it from the record they share. So the load costs CPU at every gateway, but it adds one action to the audit trail and cannot use up Vera's velocity limits or get her quarantined. `scale` fails if any copy was decided again, which tests US-23b's first criterion on the cluster too. It is not a measure of decision speed: US-27 does that with Locust. Run `scenarios` first if you need both, since they expect a fresh stack.
+
 `cluster.py` only ever acts on the context `k3d-agentsentinel` and the namespace `agentsentinel`. k3d makes `k3d-agentsentinel` your current kubectl context, so you can look around:
 
 ```
@@ -114,12 +137,13 @@ After a change to `.env`, run `down` and then `up`: the database keeps the passw
 
 ## Checks
 
-- CI renders `base/`, `scenarios/` and `bypass/` with kustomize 5.8.1 (the one built into kubectl 1.36) and checks every resource against the Kubernetes 1.35 schemas with kubeconform, rejecting unknown fields.
+- CI renders `base/`, `scenarios/`, `bypass/` and `load/` with kustomize 5.8.1 (the one built into kubectl 1.36) and checks every resource against the Kubernetes 1.35 schemas with kubeconform, rejecting unknown fields.
 - `tests/test_kubernetes_manifests.py` checks that every Compose service has its workload with the same image, command and settings, and that the rules above hold.
 - `tests/test_kubernetes_cluster.py` checks the commands `cluster.py` runs, and that no secret appears in them.
 - `tests/test_kubernetes_manifests.py` also checks that each service's readiness probe asks what its Compose health check asks, and that no liveness probe asks another service.
 - It compares the NetworkPolicy with every pod's settings: each pod can connect to every service it has an address for, and to no other. It also checks that the bank's policy and the agent's policy each keep the agent from the bank on their own.
-- The cluster itself runs on your machine: `heal` (AT-14) and `bypass` are recorded for the sprint review.
+- `tests/acceptance/test_gateway_load.py` runs the load's script against the real gateway and checks that only its first request is decided.
+- The cluster itself runs on your machine: `heal` (AT-14), `bypass` and `scale` are recorded for the sprint review.
 
 ## Rules for this folder
 
