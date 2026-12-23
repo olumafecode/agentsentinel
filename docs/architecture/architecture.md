@@ -74,7 +74,7 @@ Service boundaries exist only where security, scaling, testing or ownership diff
 | Audit and incident service | Stores hash-linked events, correlation IDs, policy and model versions, incident timelines | PostgreSQL | `services/audit-service` |
 | Dashboard | Shows actions, approvals, incidents, agent state and health | FastAPI, server-rendered Jinja2 pages without scripts (ADR-022) | `apps/dashboard` |
 | Demo bank API | Synthetic customers, accounts, transactions, refunds and admin tools; accepts only gateway-signed requests | FastAPI | `apps/demo-bank-api` |
-| Observability | Traces of every action, with metrics and logs to follow in US-09 (ADR-029) | OpenTelemetry in every service; Tempo, Prometheus, Loki and Grafana on Docker Compose only | `libs/sentinel-telemetry`, `docker-compose.observability.yml` |
+| Observability | Traces of every action, and metrics of requests, decisions, latency, saturation and security events, with logs to follow in US-09 (ADR-029) | OpenTelemetry in every service; Tempo, Prometheus, Loki and Grafana on Docker Compose only | `libs/sentinel-telemetry`, `observability`, `docker-compose.observability.yml` |
 
 ## 5. The seven-step decision pipeline
 

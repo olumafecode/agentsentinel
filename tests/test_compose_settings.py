@@ -134,7 +134,7 @@ def test_every_service_image_is_built_from_this_repository_except_postgres():
     assert [image.split(":")[0] for image in pulled] == ["pgvector/pgvector"]
 
 
-def test_grafana_gets_a_trace_from_every_service_that_records_them():
+def test_grafana_gets_traces_and_metrics_from_every_service_that_records_them():
     """docker-compose.observability.yml (US-09.1, ADR-029) names each service by the
     name the service gives itself in its traces."""
     traced = {
@@ -152,7 +152,10 @@ def test_grafana_gets_a_trace_from_every_service_that_records_them():
     assert traced <= set(yaml.safe_load(COMPOSE)["services"])
     for name in traced:
         assert added[name] == {
-            "environment": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://observability:4318"}
+            "environment": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "http://observability:4318",
+                "OTEL_METRIC_EXPORT_INTERVAL": "10000",
+            }
         }
 
 
@@ -163,7 +166,26 @@ def test_grafana_has_a_fixed_version_and_is_reachable_only_from_this_machine():
     assert grafana["ports"] == ["127.0.0.1:3000:3000"]
 
 
-def test_nothing_is_traced_unless_the_observability_file_is_used():
+def test_grafana_loads_the_dashboard_and_opens_on_it():
+    grafana = OBSERVABILITY["services"]["observability"]
+    mounted = {
+        target: ROOT / source
+        for source, target, mode in (volume.split(":") for volume in grafana["volumes"])
+        if mode == "ro"
+    }
+    home = grafana["environment"]["GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH"]
+    provisioning = "/otel-lgtm/grafana/conf/provisioning/dashboards/agentsentinel.yaml"
+    (provider,) = yaml.safe_load(mounted[provisioning].read_text(encoding="utf-8"))[
+        "providers"
+    ]
+
+    assert len(mounted) == len(grafana["volumes"]) == 2
+    assert mounted[home].name == "agentsentinel-operations.json"
+    assert mounted[home].is_file()
+    assert home.startswith(provider["options"]["path"] + "/")
+
+
+def test_nothing_is_recorded_unless_the_observability_file_is_used():
     deployments = [
         ROOT / "docker-compose.yml",
         *(ROOT / "k8s").rglob("*.yaml"),

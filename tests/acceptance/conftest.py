@@ -19,6 +19,9 @@ Staff can also use the real dashboard (``stack.screens(staff_id)``), which reads
 gateway's audit records as it would read the trail in PostgreSQL, or, when a test sets
 ``stack.dashboard_audit``, the trail through that reader. Its service health panel
 asks the stack's own gateway, approval service and bank whether they are ready.
+
+The tests of traces and metrics use ``services`` instead: the same services, each a
+process of its own, which send what they record to ``collector`` (running_services.py).
 """
 
 import os
@@ -58,6 +61,7 @@ from sentinel_contracts import SESSION_HEADER, issue_session_token, load_key
 from sentinel_gateway.audit import InMemoryAuditSink
 from sentinel_gateway.config import Settings as GatewaySettings
 from sentinel_gateway.main import create_app as create_gateway
+from tests.acceptance.running_services import SERVICES, Collector, running
 
 CUSTOMER_A = "CUS-000123"
 CUSTOMER_B = "CUS-000456"
@@ -541,3 +545,25 @@ def audit_roles():
     role and the dashboard's read-only audit_reader."""
     with fresh_audit_database(reader=True) as database:
         yield database
+
+
+@pytest.fixture(scope="session")
+def collector():
+    """What the running ``services`` have sent: their spans and metrics."""
+    collector = Collector()
+    yield collector
+    collector.server.shutdown()
+
+
+@pytest.fixture(scope="session")
+def services(opa_with_token, collector, tmp_path_factory):
+    """The services as separate processes, started once for every test that asks."""
+    output = tmp_path_factory.mktemp("services")
+    with running(opa_with_token, collector.url, output, *SERVICES) as found:
+        yield found
+
+
+@pytest.fixture(scope="session")
+def actions(services):
+    """An allowed lookup, a held refund and a blocked lookup, proposed by Vera."""
+    return services.scenarios("UC-01", "UC-03", "UC-04")

@@ -68,6 +68,7 @@ from sentinel_gateway.explanations import (
     RagClient,
 )
 from sentinel_gateway.history import history_for
+from sentinel_gateway.measures import start_counts
 from sentinel_gateway.orchestrator import Orchestrator
 from sentinel_gateway.pipeline import default_checks, payment_checks
 from sentinel_gateway.policy import OpaClient, PolicyEngine
@@ -297,6 +298,7 @@ def create_app(
         lifespan=lifespan,
         telemetry=start("gateway", __version__, own_traces=True),
     )
+    start_counts()
     app.state.explanations = explanations
     app.state.settlement = settlement
 

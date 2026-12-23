@@ -34,6 +34,7 @@ from sentinel_gateway.checks import (
     Stage,
     objection,
 )
+from sentinel_gateway.measures import check_timed
 from sentinel_telemetry import note, span
 
 ALLOW_SUMMARY = "The action passed every check and is allowed."
@@ -127,7 +128,10 @@ class Orchestrator:
             hard_stop = _after_hard_stop(check.stage, records)
             if hard_stop and not check.records_after_hard_stop:
                 continue
-            with span(f"check {check.name}", stage=check.stage.name.lower()):
+            with (
+                span(f"check {check.name}", stage=check.stage.name.lower()),
+                check_timed(check.name),
+            ):
                 finding = _run(check, context, records, record_only=hard_stop)
                 if finding.objects:
                     note(

@@ -1,0 +1,10 @@
+# Tells Grafana to load the dashboards in this folder (US-09.3, ADR-029).
+apiVersion: 1
+
+providers:
+  - name: AgentSentinel
+    type: file
+    # Changes made in the browser are not saved; the JSON file here is the dashboard.
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/agentsentinel

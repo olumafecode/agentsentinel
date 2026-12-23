@@ -4,320 +4,34 @@ US-09, criterion 2: given a request, when it is traced, then the trace ID and th
 correlation ID link logs, traces and audit events. These tests cover the traces and the
 audit events; the logs follow in US-09.4.
 
-The services run the way their images run them, each in a process of its own with only
-environment settings, and Vera's scenarios run as ``docker compose run --rm vera`` runs
-them. The services send their traces to a stand-in for the OpenTelemetry collector that
-docker-compose.observability.yml starts. The gateway has no database here, so it prints
-its audit events, which the tests read.
+The services run as separate processes and send their traces to a stand-in for the
+OpenTelemetry collector (running_services.py).
 """
 
 import json
-import os
-import re
-import secrets
-import subprocess
-import sys
-import threading
 import time
 import uuid
-from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socket import socket
 
 import httpx2
 import pytest
 
-MAKER, CHECKER, ADMIN = "USRRAPP001", "USRRAPP002", "USRASA001"
-SERVICES = {
-    "demo-bank": "demo_bank_api.main:create_app",
-    "risk-engine": "risk_engine.main:create_app",
-    "rag-service": "rag_service.main:create_app",
-    "approval-service": "approval_service.main:create_app",
-    "gateway": "sentinel_gateway.main:create_app",
-}
-WAIT_SECONDS = 60
+from tests.acceptance.running_services import (
+    CHECKER,
+    CUSTOMER_DETAILS,
+    MAKER,
+    SERVICES,
+    running,
+    unattached,
+    until,
+)
+
 SETTLED = ["approval_decided", "action_executed"]
-CUSTOMER_DETAILS = re.compile(r"CUS-\d|ACC-\d|TXN-\d|ORD-\d")
-PROPOSAL = re.compile(r"^    (\w+): (\w+) \(.*\) \[([0-9a-f-]{36})\]$", re.MULTILINE)
-
-
-@dataclass(frozen=True)
-class Recorded:
-    """One span the collector received."""
-
-    service: str
-    name: str
-    trace_id: str
-    span_id: str
-    parent_id: str
-    facts: dict
-
-
-class Collector:
-    """Stands in for the OpenTelemetry collector: keeps every span it is sent."""
-
-    def __init__(self):
-        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
-            ExportTraceServiceRequest,
-        )
-
-        self._spans = []
-        self._lock = threading.Lock()
-        collector = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                sent = ExportTraceServiceRequest.FromString(
-                    self.rfile.read(int(self.headers["Content-Length"]))
-                )
-                if self.path == "/v1/traces":
-                    collector.keep(sent)
-                self.send_response(200)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-
-            def log_message(self, *args):
-                pass
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def keep(self, sent):
-        with self._lock:
-            for group in sent.resource_spans:
-                service = values(group.resource.attributes)["service.name"]
-                for scope in group.scope_spans:
-                    self._spans += [
-                        Recorded(
-                            service=service,
-                            name=found.name,
-                            trace_id=found.trace_id.hex(),
-                            span_id=found.span_id.hex(),
-                            parent_id=found.parent_span_id.hex(),
-                            facts=values(found.attributes),
-                        )
-                        for found in scope.spans
-                    ]
-
-    @property
-    def spans(self):
-        with self._lock:
-            return list(self._spans)
-
-    def trace(self, trace_id, **last):
-        """The trace's spans, once these have arrived, a span's name for each service,
-        and every span between them and the start. Each service sends its own spans in
-        its own time, so a step can arrive before the one it belongs to."""
-        expected = {(name.replace("_", "-"), span) for name, span in last.items()}
-        return until(
-            lambda: [s for s in self.spans if s.trace_id == trace_id],
-            lambda found: (
-                expected <= {(s.service, s.name) for s in found}
-                and len(unattached(found)) == 1
-            ),
-        )
-
-
-def values(attributes):
-    """OTLP attributes as a dictionary."""
-
-    def value(item):
-        kind = item.WhichOneof("value")
-        if kind == "array_value":
-            return [value(entry) for entry in item.array_value.values]
-        return getattr(item, kind)
-
-    return {entry.key: value(entry.value) for entry in attributes}
-
-
-def until(read, enough):
-    """What ``read`` returns once it is ``enough``."""
-    deadline = time.monotonic() + WAIT_SECONDS
-    while not enough(found := read()):
-        assert time.monotonic() < deadline, f"still waiting after {found}"
-        time.sleep(0.05)
-    return found
-
-
-def free_port():
-    with socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-class Services:
-    """The running services, each a process with its image's command."""
-
-    def __init__(self, opa_url, opa_token, collector_url, output):
-        self.ports = {name: free_port() for name in SERVICES}
-        self.keys = {
-            name: secrets.token_urlsafe(48)
-            for name in (
-                "EXECUTION_TOKEN_KEY",
-                "SESSION_TOKEN_KEY",
-                "VERA_AGENT_KEY",
-                "RISK_ENGINE_KEY",
-                "RAG_SERVICE_KEY",
-                "APPROVAL_SERVICE_KEY",
-                "STAFF_TOKEN_KEY",
-                "STAFF_PASSWORD_" + MAKER,
-                "STAFF_PASSWORD_" + CHECKER,
-                "STAFF_PASSWORD_" + ADMIN,
-            )
-        }
-        self.environment = {
-            **os.environ,
-            **self.keys,
-            "PYTHONPATH": os.pathsep.join(sys.path),
-            "PYTHONUNBUFFERED": "1",
-            "AGENT_KEYS": f"AGT-001:{self.keys['VERA_AGENT_KEY']}",
-            "GATEWAY_URL": self.url("gateway"),
-            "BANK_URL": self.url("demo-bank"),
-            "RISK_ENGINE_URL": self.url("risk-engine"),
-            "RAG_SERVICE_URL": self.url("rag-service"),
-            "APPROVAL_SERVICE_URL": self.url("approval-service"),
-            "OPA_URL": opa_url,
-            "OPA_TOKEN": opa_token,
-            "RAG_EMBEDDING_MODEL": "hash",
-            "RAG_LLM_PROVIDER": "mock",
-            "SETTLEMENT_INTERVAL_SECONDS": "0.5",
-            "SCENARIO_ADMIN_ID": ADMIN,
-            "SCENARIO_ADMIN_PASSWORD": self.keys["STAFF_PASSWORD_" + ADMIN],
-            # The two OpenTelemetry settings: where to send, and how soon.
-            "OTEL_EXPORTER_OTLP_ENDPOINT": collector_url,
-            "OTEL_BSP_SCHEDULE_DELAY": "100",
-        }
-        for unset in ("AUDIT_DATABASE_URL", "RAG_DATABASE_URL"):
-            self.environment.pop(unset, None)
-        self.environment.pop("APPROVAL_DATABASE_URL", None)
-        self.output = output
-        self.processes = {}
-
-    def url(self, name):
-        return f"http://127.0.0.1:{self.ports[name]}"
-
-    def start(self, *names):
-        for name in names:
-            self.processes[name] = subprocess.Popen(
-                [
-                    *(sys.executable, "-m", "uvicorn", SERVICES[name], "--factory"),
-                    *("--host", "127.0.0.1", "--port", str(self.ports[name])),
-                    "--no-access-log",
-                ],
-                env=self.environment,
-                stdout=(self.output / f"{name}.txt").open("w", encoding="utf-8"),
-                stderr=subprocess.STDOUT,
-            )
-        for name in names:
-            until(lambda name=name: self.ready(name), bool)
-
-    def ready(self, name):
-        written = (self.output / f"{name}.txt").read_text(encoding="utf-8")
-        assert self.processes[name].poll() is None, f"{name} stopped: {written}"
-        try:
-            return httpx2.get(f"{self.url(name)}/healthz", timeout=1).is_success
-        except httpx2.HTTPError:
-            return False
-
-    def stop(self):
-        for process in self.processes.values():
-            process.terminate()
-        for process in self.processes.values():
-            try:
-                process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-
-    def events(self, correlation_id):
-        """The action's audit events, as the gateway printed them."""
-        written = (self.output / "gateway.txt").read_text(encoding="utf-8")
-        found = [
-            json.loads(line)
-            for line in written.splitlines()
-            if line.startswith('{"correlation_id"') and line.endswith("}")
-        ]
-        return [e for e in found if e["correlation_id"] == correlation_id]
-
-    def events_until(self, correlation_id, last):
-        return until(
-            lambda: self.events(correlation_id),
-            lambda found: last in {event["event_type"] for event in found},
-        )
-
-    def scenarios(self, *ids):
-        """Run Vera's scenarios as Compose does; the correlation IDs of the actions
-        she proposed, by tool and decision."""
-        run = subprocess.run(
-            [sys.executable, "-m", "banking_agent", "run", *ids],
-            env=self.environment,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=120,
-            check=False,
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        return {
-            (tool, decision): correlation_id
-            for tool, decision, correlation_id in PROPOSAL.findall(run.stdout)
-        }
-
-    def staff(self, staff_id):
-        """The approval service's API, signed in as a member of staff."""
-        api = httpx2.Client(base_url=self.url("approval-service"), timeout=10)
-        answer = api.post(
-            "/v1/staff/sign-in",
-            json={
-                "staff_id": staff_id,
-                "password": self.keys["STAFF_PASSWORD_" + staff_id],
-            },
-        )
-        api.headers["Authorization"] = f"Bearer {answer.json()['token']}"
-        return api
-
-
-@contextmanager
-def running(opa, collector_url, output, *names):
-    services = Services(*opa, collector_url, output)
-    try:
-        services.start(*names)
-        yield services
-    finally:
-        services.stop()
-
-
-@pytest.fixture(scope="module")
-def collector():
-    collector = Collector()
-    yield collector
-    collector.server.shutdown()
-
-
-@pytest.fixture(scope="module")
-def services(opa_with_token, collector, tmp_path_factory):
-    output = tmp_path_factory.mktemp("services")
-    with running(opa_with_token, collector.url, output, *SERVICES) as found:
-        yield found
-
-
-@pytest.fixture(scope="module")
-def actions(services):
-    """An allowed lookup, a held refund and a blocked lookup, proposed by Vera."""
-    return services.scenarios("UC-01", "UC-03", "UC-04")
 
 
 def trace_ids(events):
     return {event["payload"].get("trace_id") for event in events}
-
-
-def unattached(spans):
-    """The spans whose parent is not among them: only the first, in a whole trace."""
-    known = {span.span_id for span in spans}
-    return [span for span in spans if span.parent_id not in known]
 
 
 def start_of(spans):

@@ -27,6 +27,7 @@ from typing import Any, Protocol, TextIO
 
 from sentinel_contracts import AuditRecord
 from sentinel_contracts.audit import TRACE_ID
+from sentinel_gateway.measures import event_written
 from sentinel_telemetry import span, trace_id
 
 
@@ -49,6 +50,7 @@ def record_event(sink: AuditSink, event: AuditRecord) -> None:
             payload = {**event.payload, TRACE_ID: found}
             event = event.model_copy(update={"payload": payload})
         sink.record(event)
+    event_written(event)
 
 
 class JsonLinesAuditSink:
