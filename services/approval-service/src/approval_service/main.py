@@ -98,6 +98,8 @@ def create_app(
     """Build the approval service. Without ``store``, it connects to PostgreSQL when
     APPROVAL_DATABASE_URL is set, and otherwise keeps everything in memory, with the
     seeded staff who have a STAFF_PASSWORD_ setting."""
+    # Before anything else, so every line the service logs is JSON.
+    telemetry = start("approval-service", __version__, quiet=[SETTLED_PATH])
     settings = settings or Settings.from_env()
     owns_store = store is None
     if store is None:
@@ -158,7 +160,7 @@ def create_app(
             "A held refund is decided in two steps by two people."
         ),
         lifespan=lifespan,
-        telemetry=start("approval-service", __version__, quiet=[SETTLED_PATH]),
+        telemetry=telemetry,
     )
     app.add_middleware(BodyLimit, limit=MAX_BODY_BYTES)
     _add_error_handlers(app)

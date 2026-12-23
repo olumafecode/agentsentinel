@@ -43,8 +43,8 @@ PANELS = [
 QUERIES = [
     pytest.param(target["expr"], id=f"{panel['title']} {target['refId']}")
     for panel in PANELS
+    if panel["datasource"]["type"] == "prometheus"
     for target in panel["targets"]
-    if "expr" in target
 ]
 METRIC = re.compile(r"\b(?:agentsentinel|http|process)_\w+")
 GROUPED = re.compile(r"\bby \(([^)]*)\)")

@@ -33,7 +33,7 @@ from sentinel_contracts import (
     verify_token,
 )
 from sentinel_contracts.ownership import OWNERSHIP_PATH, OWNERSHIP_TOOL
-from sentinel_telemetry import start
+from sentinel_telemetry import about, start
 
 MAX_BODY_BYTES = 64 * 1024
 
@@ -62,6 +62,8 @@ def create_app(
     clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     """Build the bank. Reads settings from the environment when none are given."""
+    # Before anything else, so every line the service logs is JSON.
+    telemetry = start("demo-bank", __version__)
     settings = settings or Settings.from_env()
     store = store or BankStore(seed=settings.seed)
     replay_guard = ReplayGuard(clock=clock)
@@ -70,7 +72,7 @@ def create_app(
         title="AgentSentinel demo bank API",
         version=__version__,
         description="Synthetic bank tools. Every tool call needs a gateway execution token.",
-        telemetry=start("demo-bank", __version__),
+        telemetry=telemetry,
     )
 
     @app.exception_handler(BankError)
@@ -110,6 +112,7 @@ def create_app(
         except TokenError as exc:
             log.warning("refused %s: %s", tool_name, exc.code)
             raise RequestError(403, exc.code, str(exc)) from exc
+        about(claims.correlation_id)
         return claims
 
     @app.post("/v1/tools/{tool_name}", tags=["tools"])

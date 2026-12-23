@@ -107,7 +107,7 @@ docker compose up --build --wait
 docker compose run --rm --build vera
 ```
 
-That is for PowerShell; on macOS or Linux the first line is `export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml`. Grafana is then at http://localhost:3000, with no sign-in, and opens on the AgentSentinel operations dashboard. See `observability/README.md` for what it shows and `libs/sentinel-telemetry/README.md` for how to find an action's trace. To go back to the stack without Grafana, run `docker compose down`, then open a new terminal.
+That is for PowerShell; on macOS or Linux the first line is `export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml`. Grafana is then at http://localhost:3000, with no sign-in, and opens on the AgentSentinel operations dashboard. See `observability/README.md` for what it shows and `libs/sentinel-telemetry/README.md` for the services' log lines and how to find an action's trace. To go back to the stack without Grafana, run `docker compose down`, then open a new terminal.
 
 The same stack also runs on a local Kubernetes cluster with k3d, from the same images and `.env` (US-23a): `py k8s/cluster.py up`, then `py k8s/cluster.py scenarios`. See `k8s/README.md`.
 

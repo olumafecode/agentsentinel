@@ -64,11 +64,26 @@ class Point:
     """A counter's or a gauge's value, or how many times something was timed."""
 
 
+@dataclass(frozen=True)
+class Line:
+    """One log line the collector received."""
+
+    namespace: str
+    service: str
+    level: str
+    message: str
+    trace_id: str
+    facts: dict
+
+
 class Collector:
-    """Stands in for the OpenTelemetry collector: keeps every span it is sent, and the
-    latest value of every metric."""
+    """Stands in for the OpenTelemetry collector: keeps every span and log line it is
+    sent, and the latest value of every metric."""
 
     def __init__(self):
+        from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
+            ExportLogsServiceRequest,
+        )
         from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
             ExportMetricsServiceRequest,
         )
@@ -77,6 +92,7 @@ class Collector:
         )
 
         self._spans = []
+        self._lines = []
         self._points = {}
         self._lock = threading.Lock()
         collector = self
@@ -86,6 +102,8 @@ class Collector:
                 sent = self.rfile.read(int(self.headers["Content-Length"]))
                 if self.path == "/v1/traces":
                     collector.keep(ExportTraceServiceRequest.FromString(sent))
+                if self.path == "/v1/logs":
+                    collector.read(ExportLogsServiceRequest.FromString(sent))
                 if self.path == "/v1/metrics":
                     collector.measure(ExportMetricsServiceRequest.FromString(sent))
                 self.send_response(200)
@@ -116,6 +134,23 @@ class Collector:
                         for found in scope.spans
                     ]
 
+    def read(self, sent):
+        with self._lock:
+            for group in sent.resource_logs:
+                sender = values(group.resource.attributes)
+                for scope in group.scope_logs:
+                    self._lines += [
+                        Line(
+                            namespace=sender["service.namespace"],
+                            service=sender["service.name"],
+                            level=found.severity_text,
+                            message=found.body.string_value,
+                            trace_id=found.trace_id.hex(),
+                            facts=values(found.attributes),
+                        )
+                        for found in scope.log_records
+                    ]
+
     def measure(self, sent):
         with self._lock:
             for group in sent.resource_metrics:
@@ -125,6 +160,11 @@ class Collector:
                         for point in points(service, metric):
                             facts = tuple(sorted(point.facts.items()))
                             self._points[service, metric.name, facts] = point
+
+    @property
+    def lines(self):
+        with self._lock:
+            return list(self._lines)
 
     @property
     def points(self):
@@ -251,6 +291,7 @@ class Services:
             # OpenTelemetry's settings: where to send, and how soon.
             "OTEL_EXPORTER_OTLP_ENDPOINT": collector_url,
             "OTEL_BSP_SCHEDULE_DELAY": "100",
+            "OTEL_BLRP_SCHEDULE_DELAY": "100",
             "OTEL_METRIC_EXPORT_INTERVAL": "200",
         }
         for unset in ("AUDIT_DATABASE_URL", "RAG_DATABASE_URL"):
@@ -268,7 +309,6 @@ class Services:
                 [
                     *(sys.executable, "-m", "uvicorn", SERVICES[name], "--factory"),
                     *("--host", "127.0.0.1", "--port", str(self.ports[name])),
-                    "--no-access-log",
                 ],
                 env=self.environment,
                 stdout=(self.output / f"{name}.txt").open("w", encoding="utf-8"),
@@ -304,6 +344,21 @@ class Services:
             if line.startswith('{"correlation_id"') and line.endswith("}")
         ]
         return [e for e in found if e["correlation_id"] == correlation_id]
+
+    def logged(self, correlation_id=None):
+        """The lines the services logged, or those about one action, by service."""
+        found = {}
+        for name in self.processes:
+            written = (self.output / f"{name}.txt").read_text(encoding="utf-8")
+            found[name] = [
+                line
+                # What follows the last newline is a line still being written.
+                for text in written.split("\n")[:-1]
+                if not text.startswith('{"correlation_id"')
+                and (line := json.loads(text))
+                and correlation_id in (None, line.get("correlation_id"))
+            ]
+        return found
 
     def events_until(self, correlation_id, last):
         return until(

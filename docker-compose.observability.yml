@@ -1,6 +1,6 @@
-# Traces and metrics of the local stack in Grafana (US-09, ADR-029). Optional: it goes on top of
-# docker-compose.yml, which works the same without it. In the terminal you use, name
-# both files once, and every docker compose command after that uses both:
+# Traces, metrics and logs of the local stack in Grafana (US-09, ADR-029). Optional: it
+# goes on top of docker-compose.yml, which works the same without it. In the terminal you
+# use, name both files once, and every docker compose command after that uses both:
 #
 #   $env:COMPOSE_FILE = "docker-compose.yml;docker-compose.observability.yml"    PowerShell
 #   export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml      macOS, Linux
@@ -11,12 +11,13 @@
 #   docker compose down                       stop everything; nothing Grafana has is kept
 #
 # Grafana opens on the AgentSentinel operations dashboard at http://localhost:3000. It
-# asks for no sign-in, so it is published only on 127.0.0.1. For this machine only: it is not part of the public demo or of the
-# Kubernetes profile.
+# asks for no sign-in, so it is published only on 127.0.0.1. For this machine only: it is
+# not part of the public demo or of the Kubernetes profile.
 
 x-traced: &traced
   environment:
-    # Where the services send their traces and metrics. Without it they record none.
+    # Where the services send their traces and metrics, and a copy of their log lines.
+    # Without it they record no traces or metrics.
     OTEL_EXPORTER_OTLP_ENDPOINT: http://observability:4318
     # Metrics are sent every 10 seconds, so the dashboard follows a demonstration.
     OTEL_METRIC_EXPORT_INTERVAL: "10000"
@@ -24,7 +25,8 @@ x-traced: &traced
 services:
   # An OpenTelemetry collector with Tempo, Prometheus, Loki and Grafana in one image,
   # which Grafana Labs makes for development and demonstrations. No service waits for
-  # it: while it is down, traces and metrics are lost and nothing else changes.
+  # it: while it is down, traces and metrics are lost and nothing else changes. The log
+  # lines are also on each service's standard output.
   observability:
     image: grafana/otel-lgtm:0.43.0
     environment:

@@ -4,8 +4,8 @@
 
 Start the stack with docker-compose.observability.yml and run Vera's scenarios first
 (libs/sentinel-telemetry/README.md). This reads the dashboard's own queries from
-grafana/agentsentinel-operations.json and asks Grafana's Prometheus and Tempo for each,
-so it finds a metric that was renamed or is no longer sent. It waits up to a minute for
+grafana/agentsentinel-operations.json and asks Grafana's Prometheus, Tempo and Loki for
+each, so it finds a metric that was renamed or is no longer sent. It waits up to a minute for
 new data to arrive, prints what each panel shows, and exits with 1 if one that should
 have data has none. For a chart it prints each line's highest value. It needs only
 Python.
@@ -29,12 +29,14 @@ GRAFANA = "http://localhost:3000"
 RANGE_SECONDS = 1800
 """The dashboard opens on the last 30 minutes."""
 STEP_SECONDS = 10
+BAR_SECONDS = 60
 SENT_EVERY_SECONDS = 10
 """OTEL_METRIC_EXPORT_INTERVAL in docker-compose.observability.yml."""
 WAIT_SECONDS = 60
+MOST_LINES = 1000
 EMPTY_IS_FINE = {
-    "Errors per minute, by service": "no errors",
-    "Refused requests per minute": "none refused",
+    "Errors over time, by service": "no errors",
+    "Refused requests over time": "none refused",
 }
 """Panels that have data only when something went wrong."""
 
@@ -69,8 +71,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{title:<{width}}  {found or EMPTY_IS_FINE.get(title, 'NO DATA')}")
     empty = missing(shown)
     if empty:
-        print(f"\n{len(empty)} of {len(shown)} panels have no data. Run Vera's")
-        print("scenarios, then this again.")
+        print(
+            f"\n{len(empty)} of {len(shown)} panels have no data for the last 30 minutes."
+        )
+        print("Run Vera's scenarios, then this again.")
         return 1
     print(f"\nAll {len(shown)} panels have their data.")
     return 0
@@ -84,6 +88,8 @@ def ask(grafana: str, panel: dict[str, Any]) -> str:
     """What a panel shows, in short, or nothing if it has no data."""
     if panel["datasource"]["type"] == "tempo":
         return _traces(grafana, panel["targets"][0]["query"])
+    if panel["datasource"]["type"] == "loki":
+        return _lines(grafana, panel["targets"][0]["expr"])
     highest = panel["type"] == "timeseries"
     lines = (_series(grafana, target, highest=highest) for target in panel["targets"])
     return "; ".join(filter(None, lines))
@@ -92,6 +98,7 @@ def ask(grafana: str, panel: dict[str, Any]) -> str:
 def _series(grafana: str, target: dict[str, Any], *, highest: bool) -> str:
     """Each line's latest value, or its highest over the time shown."""
     query = target["expr"].replace("$__range", f"{RANGE_SECONDS}s")
+    query = query.replace("$__interval", f"{BAR_SECONDS}s")
     if target["instant"]:
         answer = _get(grafana, "prometheus", "api/v1/query", query=query)
     else:
@@ -128,6 +135,22 @@ def _traces(grafana: str, query: str) -> str:
     )
     count = len(answer.get("traces") or [])
     return f"{count} actions" if count else ""
+
+
+def _lines(grafana: str, query: str) -> str:
+    """How many lines there are when the correlation ID box is empty."""
+    now = time.time_ns()
+    answer = _get(
+        grafana,
+        "loki",
+        "loki/api/v1/query_range",
+        query=query.replace("$correlation_id", ""),
+        start=now - RANGE_SECONDS * 10**9,
+        end=now,
+        limit=MOST_LINES,
+    )
+    count = sum(len(stream["values"]) for stream in answer["data"]["result"])
+    return f"{count}{' or more' if count == MOST_LINES else ''} lines" if count else ""
 
 
 def _get(grafana: str, source: str, path: str, **parameters: Any) -> dict[str, Any]:

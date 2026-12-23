@@ -74,9 +74,9 @@ from sentinel_gateway.pipeline import default_checks, payment_checks
 from sentinel_gateway.policy import OpaClient, PolicyEngine
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
 from sentinel_gateway.risk import RiskClient, RiskEngine
-from sentinel_gateway.service import ApprovalRequester, Gateway
+from sentinel_gateway.service import ApprovalRequester, Gateway, sent_correlation_id
 from sentinel_gateway.settlement import Settlement, SettlementWorker, trail_for
-from sentinel_telemetry import start
+from sentinel_telemetry import about, start
 
 MAX_BODY_BYTES = 64 * 1024
 CORRELATION_HEADER = "X-Correlation-ID"
@@ -147,6 +147,8 @@ def create_app(
     PostgreSQL beside the audit trail when the audit sink is the PostgreSQL store,
     and in memory otherwise (decisions.py).
     """
+    # Before anything else, so every line the service logs is JSON.
+    telemetry = start("gateway", __version__, own_traces=True)
     settings = settings or Settings.from_env()
     agents = AgentRegistry.load() if agents is None else agents
     tools = ToolRegistry.load() if tools is None else tools
@@ -296,7 +298,7 @@ def create_app(
         version=__version__,
         description="Every protected action an agent proposes is decided here first.",
         lifespan=lifespan,
-        telemetry=start("gateway", __version__, own_traces=True),
+        telemetry=telemetry,
     )
     start_counts()
     app.state.explanations = explanations
@@ -420,12 +422,16 @@ def create_app(
         )
         _check_length(request.headers.get("Content-Length"))
         body = _read_body(await request.body())
+        if sent := sent_correlation_id(body):
+            # Here too, for the lines written when the action cannot be decided.
+            about(sent)
         evaluation = await run_in_threadpool(
             gateway.evaluate,
             body,
             agent_id=agent_id,
             session_token=request.headers.get(SESSION_HEADER),
         )
+        about(evaluation.correlation_id)
         headers = {CORRELATION_HEADER: evaluation.correlation_id}
         if evaluation.replayed:
             headers[REPLAY_HEADER] = "true"

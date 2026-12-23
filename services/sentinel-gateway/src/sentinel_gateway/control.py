@@ -50,7 +50,7 @@ from sentinel_gateway.containment import ContainmentTrail
 from sentinel_gateway.incidents import kill_switch_incident
 from sentinel_gateway.registry import AgentProfile, AgentRegistry
 from sentinel_gateway.settlement import AuditTrail
-from sentinel_telemetry import note
+from sentinel_telemetry import about, note
 
 log = logging.getLogger("sentinel_gateway.control")
 
@@ -127,7 +127,8 @@ class AgentControl:
                     409, "already_quarantined", f"{agent_id} is already quarantined"
                 )
             correlation_id = str(uuid.uuid4())
-            note(correlation_id=correlation_id, agent_id=agent_id)
+            about(correlation_id)
+            note(agent_id=agent_id)
             quarantined = AgentQuarantined(
                 agent_id=agent_id, cause=QuarantineCause.KILL_SWITCH, reason=reason
             )
@@ -153,7 +154,7 @@ class AgentControl:
             except AuditUnavailable:
                 # The agent is quarantined already; the gap is logged.
                 log.exception("incident record lost for %s", correlation_id)
-        log.warning("%s quarantined %s: %s", by.staff_id, agent_id, reason)
+        log.warning("%s quarantined %s", by.staff_id, agent_id)
         return ContainmentResult(
             agent_id=agent_id, quarantined=True, correlation_id=correlation_id
         )
@@ -171,7 +172,8 @@ class AgentControl:
                     409, "not_quarantined", f"{agent_id} is not quarantined"
                 )
             correlation_id = str(uuid.uuid4())
-            note(correlation_id=correlation_id, agent_id=agent_id)
+            about(correlation_id)
+            note(agent_id=agent_id)
             released = AgentReleased(agent_id=agent_id, reason=reason)
             self._write(
                 AuditEventType.AGENT_RELEASED,
@@ -196,7 +198,7 @@ class AgentControl:
                     log.exception("could not close %s", incident_id)
                     break
                 closed.append(incident_id)
-        log.warning("%s released %s: %s", by.staff_id, agent_id, reason)
+        log.warning("%s released %s", by.staff_id, agent_id)
         return ContainmentResult(
             agent_id=agent_id,
             quarantined=False,

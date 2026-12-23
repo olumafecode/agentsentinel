@@ -70,7 +70,7 @@ from sentinel_gateway.measures import decision_made
 from sentinel_gateway.orchestrator import Orchestrator, Verdict, invalid_request_verdict
 from sentinel_gateway.provenance import sensitive_origins
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
-from sentinel_telemetry import note, span
+from sentinel_telemetry import about, note, span
 
 ACTOR = "sentinel-gateway"
 NO_APPROVALS_SUMMARY = (
@@ -155,15 +155,17 @@ class Gateway:
         ID is given a new one and blocked, so it is still decided and audited.
         """
         started = time.perf_counter()
-        correlation_id = _correlation_id(body.get("correlation_id"))
+        correlation_id = sent_correlation_id(body)
         if correlation_id is None:
             fresh_id = str(uuid.uuid4())
-            note(correlation_id=fresh_id, agent_id=agent_id)
+            about(fresh_id)
+            note(agent_id=agent_id)
             outcome = self._process(fresh_id, body, agent_id, session_token, started)
             note(decision=outcome.decision.decision.value, replayed=False)
             return Evaluation(outcome, replayed=False)
 
-        note(correlation_id=correlation_id, agent_id=agent_id)
+        about(correlation_id)
+        note(agent_id=agent_id)
         outcome, replayed = self._decisions.run_once(
             correlation_id,
             _fingerprint(agent_id, session_token, body),
@@ -488,9 +490,10 @@ class Gateway:
         return datetime.fromtimestamp(self._clock(), tz=UTC)
 
 
-def _correlation_id(value: Any) -> str | None:
+def sent_correlation_id(body: Mapping[str, Any]) -> str | None:
+    """The correlation ID an agent sent, or None if there is none or it is not one."""
     try:
-        return _CORRELATION_ID.validate_python(value)
+        return _CORRELATION_ID.validate_python(body.get("correlation_id"))
     except ValidationError:
         return None
 

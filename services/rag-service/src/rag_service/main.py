@@ -38,7 +38,7 @@ from rag_service.index import MemoryIndex, PgVectorIndex, VectorIndex
 from rag_service.llm import GROQ_BASE_URL, ChatModel, MockChat, OpenAICompatibleChat
 from rag_service.retrieval import Retriever
 from sentinel_contracts import ExplainRequest, Explanation
-from sentinel_telemetry import start
+from sentinel_telemetry import about, start
 
 NOT_CONFIGURED = "not_configured"
 MAX_BODY_BYTES = 64 * 1024
@@ -79,6 +79,8 @@ def create_app(
     the policy documents first, so a missing or short RAG_SERVICE_KEY or a document
     out of format stops the service from starting at all. Without ``chat``, the
     language model comes from the settings."""
+    # Before anything else, so every line the service logs is JSON.
+    telemetry = start("rag-service", __version__)
     settings = settings or Settings.from_env()
     key_digest = _digest(settings.require_service_key())
     policies = corpus.load(settings.policy_dir)
@@ -130,7 +132,7 @@ def create_app(
             "retrieved. An explanation never changes the decision."
         ),
         lifespan=lifespan,
-        telemetry=start("rag-service", __version__),
+        telemetry=telemetry,
     )
 
     @app.get("/healthz", tags=["health"])
@@ -176,6 +178,7 @@ def create_app(
     async def explain(request: Request) -> JSONResponse:
         """Explain one decision. Allowed actions within policy are not explained."""
         explain_request = _parse(await _read_body(request))
+        about(explain_request.correlation_id)
         explanation = await run_in_threadpool(explainer.explain, explain_request)
         return JSONResponse(explanation.model_dump(mode="json"))
 

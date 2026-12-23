@@ -53,6 +53,7 @@ from sentinel_contracts import (
     StaffMember,
     StaffRole,
 )
+from sentinel_telemetry import about
 
 MAX_LISTED = 500
 MAX_REPORT_ROWS = 10_000
@@ -74,6 +75,7 @@ class ApprovalDesk:
     def hold(self, action: HeldAction) -> tuple[ApprovalTicket, bool]:
         """Open a request for a held action, or return the one already open for the
         same correlation ID. The flag is True for a new request."""
+        about(action.request.correlation_id)
         now = self._now_after_expiry()
         lapse = timedelta(minutes=self.settings().lapse_minutes)
         try:
@@ -295,6 +297,7 @@ class ApprovalDesk:
         held = self._store.get_request(approval_id)
         if held is None:
             raise ServiceError(404, "not_found", f"there is no request {approval_id}")
+        about(held.approval.correlation_id)
         return held
 
     def _now_after_expiry(self) -> datetime:
