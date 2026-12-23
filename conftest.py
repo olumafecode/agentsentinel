@@ -13,8 +13,8 @@ database's own, such as Render's default user (ADR-027): it can create roles but
 not a superuser, so the setup commands are tested the way the public demo runs them.
 It needs AUDIT_TEST_DATABASE_URL, as the other PostgreSQL tests do.
 
-``spans`` records traces for one test (US-09.1, ADR-029). Without it nothing is traced,
-as in a service with no collector set.
+``spans`` records traces for one test and ``measured`` its metrics (US-09.1, US-09.2,
+ADR-029). Without them nothing is recorded, as in a service with no collector set.
 """
 
 import json
@@ -91,6 +91,35 @@ def spans(monkeypatch):
     # that goes away again.
     monkeypatch.setattr(trace, "_TRACER_PROVIDER", provider)
     yield exporter.get_finished_spans
+    provider.shutdown()
+
+
+@pytest.fixture
+def measured(monkeypatch):
+    """Measure while the test runs. ``measured(name)`` returns the metric's series: each
+    set of facts with its value, or with how many times it was timed."""
+    from opentelemetry.metrics import _internal
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader], shutdown_on_exit=False)
+    monkeypatch.setattr(_internal, "_METER_PROVIDER", provider)
+
+    def series(name):
+        data = reader.get_metrics_data()
+        return {
+            frozenset(point.attributes.items()): (
+                point.count if hasattr(point, "count") else point.value
+            )
+            for group in (data.resource_metrics if data else ())
+            for scope in group.scope_metrics
+            for metric in scope.metrics
+            if metric.name == name
+            for point in metric.data.data_points
+        }
+
+    yield series
     provider.shutdown()
 
 

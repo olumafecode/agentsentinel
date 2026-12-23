@@ -43,6 +43,7 @@ from sentinel_contracts import (
 from sentinel_contracts.explanations import MAX_FINDINGS
 from sentinel_gateway.audit import AuditSink, record_event
 from sentinel_gateway.checks import CheckRecord
+from sentinel_gateway.measures import explained
 from sentinel_telemetry import span
 from sentinel_telemetry.outgoing import traced_client
 
@@ -279,17 +280,18 @@ class ExplanationRecorder:
 
     def _record(self, request: ExplainRequest) -> None:
         with span("explain decision", correlation_id=request.correlation_id):
-            self._explain_and_record(request)
+            explained(self._explain_and_record(request))
 
-    def _explain_and_record(self, request: ExplainRequest) -> None:
+    def _explain_and_record(self, request: ExplainRequest) -> str:
+        """Explain and record one decision, and say how that went (measures.py)."""
         try:
             explanation = self._service.explain(request)
         except ExplanationUnavailable as exc:
             log.warning("no explanation for %s: %s", request.correlation_id, exc)
-            return
+            return "none"
         except Exception:
             log.exception("no explanation for %s", request.correlation_id)
-            return
+            return "none"
         try:
             record_event(
                 self._audit,
@@ -306,7 +308,7 @@ class ExplanationRecorder:
             log.exception(
                 "could not record the explanation for %s", request.correlation_id
             )
-            return
+            return "none"
         log.info(
             "explained %s (%s%s), citing %s",
             request.correlation_id,
@@ -316,3 +318,4 @@ class ExplanationRecorder:
             else "",
             ", ".join(explanation.evidence.evidence_ids),
         )
+        return (explanation.fallback_reason or explanation.source).value

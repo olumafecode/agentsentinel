@@ -66,6 +66,7 @@ from sentinel_gateway.decisions import DecisionRecord
 from sentinel_gateway.explanations import ExplanationRecorder, explain_request
 from sentinel_gateway.history import ActionHistory, Activity, NoHistory
 from sentinel_gateway.incidents import incident_for
+from sentinel_gateway.measures import decision_made
 from sentinel_gateway.orchestrator import Orchestrator, Verdict, invalid_request_verdict
 from sentinel_gateway.provenance import sensitive_origins
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
@@ -153,11 +154,12 @@ class Gateway:
         ``agent_id`` is the authenticated caller. A request without a valid correlation
         ID is given a new one and blocked, so it is still decided and audited.
         """
+        started = time.perf_counter()
         correlation_id = _correlation_id(body.get("correlation_id"))
         if correlation_id is None:
             fresh_id = str(uuid.uuid4())
             note(correlation_id=fresh_id, agent_id=agent_id)
-            outcome = self._process(fresh_id, body, agent_id, session_token)
+            outcome = self._process(fresh_id, body, agent_id, session_token, started)
             note(decision=outcome.decision.decision.value, replayed=False)
             return Evaluation(outcome, replayed=False)
 
@@ -165,7 +167,9 @@ class Gateway:
         outcome, replayed = self._decisions.run_once(
             correlation_id,
             _fingerprint(agent_id, session_token, body),
-            lambda: self._process(correlation_id, body, agent_id, session_token),
+            lambda: self._process(
+                correlation_id, body, agent_id, session_token, started
+            ),
         )
         note(decision=outcome.decision.decision.value, replayed=replayed)
         if replayed:
@@ -178,6 +182,7 @@ class Gateway:
         body: Mapping[str, Any],
         agent_id: str,
         session_token: str | None,
+        started: float,
     ) -> ActionOutcome:
         received_at = self._now()
         session, session_error = self._verify_session(session_token)
@@ -203,6 +208,7 @@ class Gateway:
         )
 
         origins: dict[str, str] = {}
+        tool = None
         if request is not None:
             tool = self._tools.get(request.tool_name)
             origins = sensitive_origins(request, tool)
@@ -240,6 +246,12 @@ class Gateway:
                 else None,
                 "checks": verdict.trace(),
             },
+        )
+        # Before the bank is called, so this is the time the gateway itself takes.
+        decision_made(
+            decision,
+            tool=tool.tool_name if tool is not None else None,
+            seconds=time.perf_counter() - started,
         )
 
         execution = None

@@ -59,6 +59,7 @@ policies/opa/      bank rules as code, with tests
 data/              synthetic data, the labelled dataset for the risk model, policy documents
 ml/                training and evaluation
 k8s/               Kubernetes profile
+observability/     Grafana dashboard for the local stack, and its check
 render/            public demo on Render's free tier: Blueprints and the deploy script
 tests/             cross-service, end-to-end and scenario tests
 docs/              requirements, architecture, ADRs, agile records, results
@@ -98,7 +99,7 @@ Staff sign in to the dashboard with a staff ID and the matching `STAFF_PASSWORD_
 
 The risk engine and the explanation service publish no port; only services inside the stack can reach them. See `services/risk-engine/README.md` and `services/rag-service/README.md`.
 
-To follow one action through every service, start the stack with Grafana as well (US-09, ADR-029). Name both Compose files once in your terminal, and every `docker compose` command after that uses both:
+To watch the services and follow one action through all of them, start the stack with Grafana as well (US-09, ADR-029). Name both Compose files once in your terminal, and every `docker compose` command after that uses both:
 
 ```
 $env:COMPOSE_FILE = "docker-compose.yml;docker-compose.observability.yml"
@@ -106,7 +107,7 @@ docker compose up --build --wait
 docker compose run --rm --build vera
 ```
 
-That is for PowerShell; on macOS or Linux the first line is `export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml`. Grafana is then at http://localhost:3000, with no sign-in. See `libs/sentinel-telemetry/README.md` for how to find an action's trace. To go back to the stack without Grafana, run `docker compose down`, then open a new terminal.
+That is for PowerShell; on macOS or Linux the first line is `export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml`. Grafana is then at http://localhost:3000, with no sign-in, and opens on the AgentSentinel operations dashboard. See `observability/README.md` for what it shows and `libs/sentinel-telemetry/README.md` for how to find an action's trace. To go back to the stack without Grafana, run `docker compose down`, then open a new terminal.
 
 The same stack also runs on a local Kubernetes cluster with k3d, from the same images and `.env` (US-23a): `py k8s/cluster.py up`, then `py k8s/cluster.py scenarios`. See `k8s/README.md`.
 

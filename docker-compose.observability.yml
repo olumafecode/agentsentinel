@@ -1,4 +1,4 @@
-# Traces of the local stack in Grafana (US-09, ADR-029). Optional: it goes on top of
+# Traces and metrics of the local stack in Grafana (US-09, ADR-029). Optional: it goes on top of
 # docker-compose.yml, which works the same without it. In the terminal you use, name
 # both files once, and every docker compose command after that uses both:
 #
@@ -6,22 +6,25 @@
 #   export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml      macOS, Linux
 #
 #   docker compose up --build --wait          start everything, with Grafana
-#   docker compose run --rm --build vera      run Vera's scenarios, to have traces to see
-#   docker compose down                       stop everything; the traces are not kept
+#   docker compose run --rm --build vera      run Vera's scenarios, to have data to see
+#   py observability/check.py                 check that every panel has its data
+#   docker compose down                       stop everything; nothing Grafana has is kept
 #
-# Grafana is on http://localhost:3000 and asks for no sign-in, so it is published only
-# on 127.0.0.1. For this machine only: it is not part of the public demo or of the
+# Grafana opens on the AgentSentinel operations dashboard at http://localhost:3000. It
+# asks for no sign-in, so it is published only on 127.0.0.1. For this machine only: it is not part of the public demo or of the
 # Kubernetes profile.
 
 x-traced: &traced
   environment:
-    # Where the services send their traces. Without it they record none.
+    # Where the services send their traces and metrics. Without it they record none.
     OTEL_EXPORTER_OTLP_ENDPOINT: http://observability:4318
+    # Metrics are sent every 10 seconds, so the dashboard follows a demonstration.
+    OTEL_METRIC_EXPORT_INTERVAL: "10000"
 
 services:
   # An OpenTelemetry collector with Tempo, Prometheus, Loki and Grafana in one image,
   # which Grafana Labs makes for development and demonstrations. No service waits for
-  # it: while it is down, traces are lost and nothing else changes.
+  # it: while it is down, traces and metrics are lost and nothing else changes.
   observability:
     image: grafana/otel-lgtm:0.43.0
     environment:
@@ -29,6 +32,10 @@ services:
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /otel-lgtm/agentsentinel/agentsentinel-operations.json
+    volumes:
+      - ./observability/grafana/agentsentinel-operations.json:/otel-lgtm/agentsentinel/agentsentinel-operations.json:ro
+      - ./observability/grafana/provisioning.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/agentsentinel.yaml:ro
     ports:
       - "127.0.0.1:3000:3000"
     healthcheck:
