@@ -152,9 +152,11 @@ def test_the_script_s_packages_are_pinned_as_everywhere_else():
     )
     lines = [line for line in pinned.splitlines() if line and not line.startswith("#")]
 
-    assert lines == ["psycopg[binary]==3.3.9", "pyyaml==6.0.4"]
-    assert "psycopg[binary]==3.3.9" in audit
-    assert "pyyaml==6.0.4" in development
+    psycopg, pyyaml = lines
+    assert psycopg.startswith("psycopg[binary]==")
+    assert pyyaml.startswith("pyyaml==")
+    assert psycopg in audit.splitlines()
+    assert pyyaml in development.splitlines()
     assert (
         STEPS["Install the deploy script's packages"]["run"]
         == "pip install -r render/requirements.txt"
