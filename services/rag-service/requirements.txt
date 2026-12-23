@@ -5,7 +5,7 @@
 # FastAPI, up to 0.165.1, fails on every request with opentelemetry-api 1.46.0, so it
 # stays on 1.45 until FastAPI does not. The SDK and the exporter send traces (ADR-029)
 # and must have the same version as the API.
-fastapi==0.163.2
+fastapi==0.168.3
 fastembed==0.9.1
 numpy==2.5.5
 openai==3.74.1
