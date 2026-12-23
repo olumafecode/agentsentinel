@@ -29,12 +29,13 @@ GRAFANA = "http://localhost:3000"
 RANGE_SECONDS = 1800
 """The dashboard opens on the last 30 minutes."""
 STEP_SECONDS = 10
+BAR_SECONDS = 60
 SENT_EVERY_SECONDS = 10
 """OTEL_METRIC_EXPORT_INTERVAL in docker-compose.observability.yml."""
 WAIT_SECONDS = 60
 EMPTY_IS_FINE = {
-    "Errors per minute, by service": "no errors",
-    "Refused requests per minute": "none refused",
+    "Errors over time, by service": "no errors",
+    "Refused requests over time": "none refused",
 }
 """Panels that have data only when something went wrong."""
 
@@ -69,8 +70,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{title:<{width}}  {found or EMPTY_IS_FINE.get(title, 'NO DATA')}")
     empty = missing(shown)
     if empty:
-        print(f"\n{len(empty)} of {len(shown)} panels have no data. Run Vera's")
-        print("scenarios, then this again.")
+        print(
+            f"\n{len(empty)} of {len(shown)} panels have no data for the last 30 minutes."
+        )
+        print("Run Vera's scenarios, then this again.")
         return 1
     print(f"\nAll {len(shown)} panels have their data.")
     return 0
@@ -92,6 +95,7 @@ def ask(grafana: str, panel: dict[str, Any]) -> str:
 def _series(grafana: str, target: dict[str, Any], *, highest: bool) -> str:
     """Each line's latest value, or its highest over the time shown."""
     query = target["expr"].replace("$__range", f"{RANGE_SECONDS}s")
+    query = query.replace("$__interval", f"{BAR_SECONDS}s")
     if target["instant"]:
         answer = _get(grafana, "prometheus", "api/v1/query", query=query)
     else:

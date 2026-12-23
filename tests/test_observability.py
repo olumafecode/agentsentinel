@@ -81,7 +81,7 @@ def test_it_passes_when_every_panel_has_data(capsys):
 
     assert code == 0
     assert "All 23 panels have their data." in printed
-    assert rows["Decisions per minute, by outcome"] == "ALLOW 7", "a chart's highest"
+    assert rows["Decisions over time, by outcome"] == "ALLOW 7", "a chart's highest"
     assert rows["Decision time, p95"] == "ALLOW gateway 2", "a number's latest"
     assert rows["Recent actions"] == "2 actions"
     assert asked == {
@@ -116,8 +116,8 @@ def test_a_panel_that_shows_only_trouble_may_be_empty(capsys):
         code, rows, _ = run(url, capsys)
 
     assert code == 0
-    assert rows["Errors per minute, by service"] == "no errors"
-    assert rows["Refused requests per minute"] == "none refused"
+    assert rows["Errors over time, by service"] == "no errors"
+    assert rows["Refused requests over time"] == "none refused"
 
 
 def test_it_says_so_when_grafana_cannot_answer(capsys):

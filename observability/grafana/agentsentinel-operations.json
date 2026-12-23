@@ -98,7 +98,7 @@
       "id": 2,
       "type": "stat",
       "title": "Error rate",
-      "description": "Requests a service failed (HTTP 5xx) out of all requests in the last 5 minutes. A blocked action is not an error: it is answered with HTTP 200.",
+      "description": "Requests a service failed (HTTP 5xx) out of all requests in the time range shown. A blocked action is not an error: it is answered with HTTP 200.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -121,6 +121,7 @@
                 "match": "nan",
                 "result": {
                   "text": "No traffic",
+                  "color": "text",
                   "index": 0
                 }
               }
@@ -131,6 +132,7 @@
                 "match": "null",
                 "result": {
                   "text": "No traffic",
+                  "color": "text",
                   "index": 1
                 }
               }
@@ -161,7 +163,7 @@
       },
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "textMode": "value",
         "reduceOptions": {
@@ -179,7 +181,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum(clamp_min(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} offset 5m or http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} * 0), 0)) or vector(0)) / sum(clamp_min(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\"} - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\"} offset 5m or http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\"} * 0), 0))",
+          "expr": "(sum(clamp_min(max_over_time(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"}[$__range]) - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} offset $__range or max_over_time(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"}[$__range]) * 0), 0)) or vector(0)) / sum(clamp_min(max_over_time(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\"}[$__range]) - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\"} offset $__range or max_over_time(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\"}[$__range]) * 0), 0))",
           "legendFormat": "",
           "instant": false,
           "range": true,
@@ -191,7 +193,7 @@
       "id": 3,
       "type": "stat",
       "title": "Decision time, p95",
-      "description": "95 of 100 decisions in the last 5 minutes took this long or less, from receiving the action to recording the decision. The target is 300 ms (NFR-02).",
+      "description": "95 of 100 decisions in the time range shown took this long or less, from receiving the action to recording the decision. The target is 300 ms (NFR-02).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -213,6 +215,7 @@
                 "match": "nan",
                 "result": {
                   "text": "No traffic",
+                  "color": "text",
                   "index": 0
                 }
               }
@@ -223,6 +226,7 @@
                 "match": "null",
                 "result": {
                   "text": "No traffic",
+                  "color": "text",
                   "index": 1
                 }
               }
@@ -249,7 +253,7 @@
       },
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "textMode": "value",
         "reduceOptions": {
@@ -267,7 +271,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (clamp_min(agentsentinel_decision_duration_seconds_bucket - (agentsentinel_decision_duration_seconds_bucket offset 5m or agentsentinel_decision_duration_seconds_bucket * 0), 0)))",
+          "expr": "histogram_quantile(0.95, sum by (le) (clamp_min(agentsentinel_decision_duration_seconds_bucket - (agentsentinel_decision_duration_seconds_bucket offset $__range or agentsentinel_decision_duration_seconds_bucket * 0), 0)))",
           "legendFormat": "",
           "instant": false,
           "range": true,
@@ -492,8 +496,8 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Decisions per minute, by outcome",
-      "description": "Each bar is one minute.",
+      "title": "Decisions over time, by outcome",
+      "description": "Each bar is one minute, or longer when the time range is long.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -614,7 +618,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (decision) (clamp_min(agentsentinel_decisions_total - (agentsentinel_decisions_total offset 1m or agentsentinel_decisions_total * 0), 0))",
+          "expr": "sum by (decision) (clamp_min(agentsentinel_decisions_total - (agentsentinel_decisions_total offset $__interval or agentsentinel_decisions_total * 0), 0))",
           "legendFormat": "{{decision}}",
           "instant": false,
           "range": true,
@@ -771,6 +775,7 @@
       },
       "fieldConfig": {
         "defaults": {
+          "noValue": "Nothing held or stopped",
           "color": {
             "mode": "fixed",
             "fixedColor": "#9aa1ad"
@@ -841,7 +846,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (decision, reason, tool) (clamp_min(max_over_time(agentsentinel_decision_reasons_total{decision!=\"ALLOW\"}[$__range]) - (agentsentinel_decision_reasons_total{decision!=\"ALLOW\"} offset $__range or max_over_time(agentsentinel_decision_reasons_total{decision!=\"ALLOW\"}[$__range]) * 0), 0))",
+          "expr": "sum by (decision, reason, tool) (clamp_min(max_over_time(agentsentinel_decision_reasons_total{decision!=\"ALLOW\"}[$__range]) - (agentsentinel_decision_reasons_total{decision!=\"ALLOW\"} offset $__range or max_over_time(agentsentinel_decision_reasons_total{decision!=\"ALLOW\"}[$__range]) * 0), 0)) > 0",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -1117,7 +1122,7 @@
     {
       "id": 14,
       "type": "timeseries",
-      "title": "Errors per minute, by service",
+      "title": "Errors over time, by service",
       "description": "Requests a service failed (HTTP 5xx). Empty when there are none.",
       "datasource": {
         "type": "prometheus",
@@ -1270,7 +1275,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "label_replace(sum by (job) (clamp_min(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} offset 1m or http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} * 0), 0)) > 0, \"service\", \"$1\", \"job\", \"agentsentinel/(.*)\")",
+          "expr": "label_replace(sum by (job) (clamp_min(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} offset $__interval or http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"5..\"} * 0), 0)) > 0, \"service\", \"$1\", \"job\", \"agentsentinel/(.*)\")",
           "legendFormat": "{{service}}",
           "instant": false,
           "range": true,
@@ -2320,7 +2325,7 @@
     {
       "id": 25,
       "type": "timeseries",
-      "title": "Incidents per minute, by severity",
+      "title": "Incidents over time, by severity",
       "description": "From the audit trail.",
       "datasource": {
         "type": "prometheus",
@@ -2442,7 +2447,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (severity) (clamp_min(agentsentinel_audit_events_total{event_type=\"incident_opened\"} - (agentsentinel_audit_events_total{event_type=\"incident_opened\"} offset 1m or agentsentinel_audit_events_total{event_type=\"incident_opened\"} * 0), 0))",
+          "expr": "sum by (severity) (clamp_min(agentsentinel_audit_events_total{event_type=\"incident_opened\"} - (agentsentinel_audit_events_total{event_type=\"incident_opened\"} offset $__interval or agentsentinel_audit_events_total{event_type=\"incident_opened\"} * 0), 0))",
           "legendFormat": "{{severity}}",
           "instant": false,
           "range": true,
@@ -2454,7 +2459,7 @@
     {
       "id": 26,
       "type": "timeseries",
-      "title": "Quarantines and releases per minute",
+      "title": "Quarantines and releases over time",
       "description": "From the audit trail. Vera's scenario runner releases her between scenarios.",
       "datasource": {
         "type": "prometheus",
@@ -2546,7 +2551,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (event_type) (clamp_min(agentsentinel_audit_events_total{event_type=~\"agent_quarantined|agent_released\"} - (agentsentinel_audit_events_total{event_type=~\"agent_quarantined|agent_released\"} offset 1m or agentsentinel_audit_events_total{event_type=~\"agent_quarantined|agent_released\"} * 0), 0))",
+          "expr": "sum by (event_type) (clamp_min(agentsentinel_audit_events_total{event_type=~\"agent_quarantined|agent_released\"} - (agentsentinel_audit_events_total{event_type=~\"agent_quarantined|agent_released\"} offset $__interval or agentsentinel_audit_events_total{event_type=~\"agent_quarantined|agent_released\"} * 0), 0))",
           "legendFormat": "{{event_type}}",
           "instant": false,
           "range": true,
@@ -2558,7 +2563,7 @@
     {
       "id": 27,
       "type": "timeseries",
-      "title": "Refused requests per minute",
+      "title": "Refused requests over time",
       "description": "Requests refused before any work: a wrong key, password or role (401, 403), a correlation ID used for another request (409) or a body too large (413). Empty when there are none.",
       "datasource": {
         "type": "prometheus",
@@ -2620,7 +2625,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "label_replace(sum by (job, http_response_status_code) (clamp_min(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"401|403|409|413|423|429\"} - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"401|403|409|413|423|429\"} offset 1m or http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"401|403|409|413|423|429\"} * 0), 0)) > 0, \"service\", \"$1\", \"job\", \"agentsentinel/(.*)\")",
+          "expr": "label_replace(sum by (job, http_response_status_code) (clamp_min(http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"401|403|409|413|423|429\"} - (http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"401|403|409|413|423|429\"} offset $__interval or http_server_request_duration_seconds_count{job=~\"agentsentinel/.*\", http_response_status_code=~\"401|403|409|413|423|429\"} * 0), 0)) > 0, \"service\", \"$1\", \"job\", \"agentsentinel/(.*)\")",
           "legendFormat": "{{service}} {{http_response_status_code}}",
           "instant": false,
           "range": true,

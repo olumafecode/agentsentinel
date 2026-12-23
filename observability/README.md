@@ -33,12 +33,14 @@ Then open http://localhost:3000. Grafana opens on the dashboard and asks for no 
 
 `check.py` reads the dashboard's own queries, asks Grafana for each, and prints what each panel shows. It exits with 1 if a panel that should have data has none.
 
+The dashboard shows the last 30 minutes. When no agent has asked for anything in that time, the counts are 0 and the times say "No traffic", while CPU and memory still move. Run Vera again, or choose a longer time range at the top right. The bars and totals are exact for any range; the line charts can miss a short burst when the range is longer than a few hours.
+
 ## What it shows
 
 | Row | Panels |
 |---|---|
 | At the top | Requests per second, error rate, decision time at p95 against the 300 ms target (NFR-02), decisions, the busiest service's CPU, incidents |
-| Decisions | By outcome per minute and in total, why actions were held or stopped, and where each explanation's words came from |
+| Decisions | By outcome over time and in total, why actions were held or stopped, and where each explanation's words came from |
 | Traffic, errors and latency | Requests, errors (HTTP 5xx) and request time at p95 for each service |
 | Where a decision's time goes | Decision time at p50 and p95, and the time of each check and each call to another service |
 | Saturation | CPU, memory and requests in progress for each service |
@@ -47,7 +49,7 @@ Then open http://localhost:3000. Grafana opens on the dashboard and asks for no 
 
 A blocked action is not an error. It is answered with HTTP 200 and counted as a decision.
 
-Counts are exact: each query subtracts a counter's value a minute, or the time range, ago. Prometheus's own `rate` and `increase` would miss the first event of a new counter and round between measurements, which shows when a demonstration has only a few actions.
+Counts are exact: each query subtracts a counter's earlier value: at the start of the bar, or of the time range. Prometheus's own `rate` and `increase` would miss the first event of a new counter and round between measurements, which shows when a demonstration has only a few actions.
 
 ## Change the dashboard
 
