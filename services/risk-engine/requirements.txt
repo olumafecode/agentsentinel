@@ -16,4 +16,4 @@ pydantic==2.14.4
 scikit-learn==1.9.1
 scipy==1.18.1
 threadpoolctl==3.8.0
-uvicorn==0.54.0
+uvicorn==0.58.0
