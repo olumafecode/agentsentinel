@@ -11,6 +11,7 @@ tests/acceptance. Explanations are recorded before the gateway answers
 test_explanations.py checks that in service the gateway does not wait for them.
 """
 
+import logging
 import uuid
 from datetime import UTC, datetime
 
@@ -44,6 +45,7 @@ from sentinel_gateway.config import Settings
 from sentinel_gateway.main import create_app
 from sentinel_gateway.policy import PolicyAnswer
 from sentinel_gateway.registry import AgentProfile, AgentRegistry, AgentStatus
+from sentinel_telemetry.logs import facts, message
 
 EXECUTION_KEY = load_key("execution-key-for-gateway-tests-0123456789")
 SESSION_KEY = load_key("session-key-for-gateway-tests-0123456789ab")
@@ -428,3 +430,22 @@ def refund(action):
 def refund_session(session_token):
     """A session token for a refund_request session."""
     return session_token(task_type="refund_request")
+
+
+@pytest.fixture
+def logged():
+    """What the gateway logs from here on: each line's message, with the correlation
+    ID it is written with."""
+    lines = []
+
+    class Lines(logging.Handler):
+        def emit(self, record):
+            lines.append((message(record), facts(record).get("correlation_id")))
+
+    logger, handler = logging.getLogger("sentinel_gateway"), Lines()
+    level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    yield lines
+    logger.setLevel(level)
+    logger.removeHandler(handler)

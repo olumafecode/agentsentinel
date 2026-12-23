@@ -39,6 +39,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -84,7 +85,7 @@ from sentinel_gateway.history import NO_ACTIVITY
 from sentinel_gateway.incidents import incident_for
 from sentinel_gateway.orchestrator import Orchestrator, Verdict
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
-from sentinel_telemetry import note, span
+from sentinel_telemetry import about, note, span
 
 ACTOR = "sentinel-gateway"
 APPROVAL_SERVICE_ACTOR = "approval-service"
@@ -243,16 +244,15 @@ class Settlement:
         for item in settled:
             # A trace of its own: staff may decide long after the request that was
             # held. The correlation ID joins the two traces.
-            with span(
-                "settle held action",
-                correlation_id=item.approval.correlation_id,
-                approval_id=item.approval.approval_id,
-            ):
-                closed += self._settle_and_close(item)
+            with span("settle held action", approval_id=item.approval.approval_id):
+                # In a context of its own, so what is logged after it is not said to
+                # be about this action.
+                closed += copy_context().run(self._settle_and_close, item)
         return closed
 
     def _settle_and_close(self, item: SettledApproval) -> bool:
         """Settle one action and tell the approval service; whether both were done."""
+        about(item.approval.correlation_id)
         approval_id = item.approval.approval_id
         try:
             closure = self.settle(item)

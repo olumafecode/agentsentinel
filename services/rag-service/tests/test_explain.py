@@ -72,7 +72,11 @@ def test_a_written_explanation_with_a_bad_citation_is_replaced_by_the_fallback(
     assert explanation.fallback_reason is reason
     assert reply not in explanation.evidence.plain_english_reason
     assert explanation.evidence.provider_model_version == FALLBACK_MODEL
-    assert reply in caplog.text
+    assert (
+        f"rejected the explanation from {chat(reply).name} ({reason.value})"
+        in caplog.text
+    )
+    assert reply not in caplog.text
 
 
 def test_an_explanation_citing_with_a_non_breaking_hyphen_is_kept(

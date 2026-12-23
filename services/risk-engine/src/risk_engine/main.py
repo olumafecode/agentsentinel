@@ -31,7 +31,7 @@ from risk_engine.card import ModelCard
 from risk_engine.config import Settings
 from risk_engine.model import RiskModel
 from sentinel_contracts import RiskAssessment, ScoreRequest
-from sentinel_telemetry import start
+from sentinel_telemetry import about, start
 
 MAX_BODY_BYTES = 1024 * 1024
 """Enough for a full history of 500 actions."""
@@ -71,6 +71,8 @@ def create_app(
     changed or incompatible model, or a missing or short RISK_ENGINE_KEY, stops the
     service from starting at all.
     """
+    # Before anything else, so every line the service logs is JSON.
+    telemetry = start("risk-engine", __version__)
     settings = settings or Settings.from_env()
     key_digest = _digest(settings.require_service_key())
     if model is None:
@@ -94,7 +96,7 @@ def create_app(
         title="AgentSentinel risk engine",
         version=__version__,
         description="Scores an action and its recent sequence. The score is advisory.",
-        telemetry=start("risk-engine", __version__),
+        telemetry=telemetry,
     )
 
     @app.exception_handler(RequestError)
@@ -147,6 +149,7 @@ def create_app(
         """Score one action. The thresholds in the request set the band, and the
         model's tuned thresholds do when the request has none."""
         score_request = _parse(await _read_body(request))
+        about(score_request.action.correlation_id)
         assessed_at = datetime.fromtimestamp(clock(), UTC)
         assessment = await run_in_threadpool(
             model.assess, score_request, assessed_at=assessed_at

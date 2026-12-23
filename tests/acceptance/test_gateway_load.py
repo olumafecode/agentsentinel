@@ -32,7 +32,9 @@ spec.loader.exec_module(load)
 @contextmanager
 def served(app):
     """The app on a free port of this machine, as uvicorn serves it in its image."""
-    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="error"))
+    server = uvicorn.Server(
+        uvicorn.Config(app, port=0, access_log=False, log_config=None)
+    )
     thread = threading.Thread(target=server.run)
     thread.start()
     try:

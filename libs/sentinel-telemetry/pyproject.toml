@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sentinel-telemetry"
 version = "0.1.0"
-description = "Traces shared by AgentSentinel services"
+description = "Logs, traces and metrics shared by AgentSentinel services"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168,<1",

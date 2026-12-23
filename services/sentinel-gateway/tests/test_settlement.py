@@ -444,6 +444,30 @@ def test_one_action_that_cannot_be_settled_does_not_hold_up_the_others(
     assert list(desk.closures) == ["APR-000002"]
 
 
+def test_an_actions_id_is_on_its_own_lines_only(
+    held, desk, evaluate, refund, refund_session, logged
+):
+    second = large_refund(refund, amount="300.00")
+    evaluate(second, session=refund_session, client=held)
+    desk.decide("APR-000001", "approved")
+    desk.decide("APR-000002", "approved")
+    logged.clear()
+
+    def fails(item):
+        raise RuntimeError(f"the refund for {item.request.customer_scope} failed")
+
+    held.settlement._settle = fails
+    held.settlement.run_once()
+    desk.unavailable = True
+    held.settlement.run_once()
+
+    assert logged == [
+        ("could not settle APR-000001; trying again later", held.correlation_id),
+        ("could not settle APR-000002; trying again later", second["correlation_id"]),
+        ("could not collect settled approvals: ApprovalsUnavailable", None),
+    ]
+
+
 def test_the_lock_of_a_local_trail_is_held_once_at_a_time():
     trail = RecordedTrail(list)
 

@@ -224,6 +224,8 @@ def create_app(
     service, such as a test client; ``audit`` replaces the audit trail reader that
     AUDIT_READER_DATABASE_URL would give; ``health_client`` is the HTTP client the
     service health panel asks the services with."""
+    # Before anything else, so every line the service logs is JSON.
+    telemetry = start("dashboard", __version__, quiet=["/static/style.css"])
     settings = settings or Settings.from_env()
     owns_api = api is None
     api = api or StaffApi(
@@ -260,7 +262,7 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
         lifespan=lifespan,
-        telemetry=start("dashboard", __version__, quiet=["/static/style.css"]),
+        telemetry=telemetry,
     )
     app.add_middleware(SecurityHeaders)
     app.mount(

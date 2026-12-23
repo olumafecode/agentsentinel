@@ -82,6 +82,25 @@ def test_the_gateway_is_not_ready_while_the_audit_trail_is_down(make_gateway):
     assert gateway.get("/healthz").status_code == 200
 
 
+def test_an_action_that_cannot_be_audited_is_named_in_the_log(
+    make_gateway, evaluate, action, logged
+):
+    class DownAudit:
+        def record(self, event):
+            raise ConnectionError("no route to 10.0.0.7")
+
+    body = action()
+    response = evaluate(body, client=make_gateway(audit=DownAudit()))
+
+    assert response.status_code == 503
+    ((line, correlation_id),) = logged
+    assert correlation_id == body["correlation_id"]
+    assert line == (
+        "action refused because the audit trail is unavailable: "
+        "AuditUnavailable from ConnectionError"
+    )
+
+
 def test_a_sink_the_gateway_opened_is_closed_on_shutdown(
     settings, agents, bank, monkeypatch
 ):

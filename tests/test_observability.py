@@ -36,6 +36,8 @@ def grafana(answers, *, status=200):
             asked.add(source)
             if source == "tempo/api/search":
                 answer = {"traces": [{}, {}]}
+            elif source.startswith("loki/"):
+                answer = {"data": {"result": [{"values": [["1", "a"], ["2", "b"]]}]}}
             else:
                 values = answers(parse_qs(address.query)["query"][0])
                 line = {"metric": {"decision": "ALLOW", "job": "gateway"}}
@@ -80,14 +82,16 @@ def test_it_passes_when_every_panel_has_data(capsys):
         code, rows, printed = run(url, capsys)
 
     assert code == 0
-    assert "All 23 panels have their data." in printed
-    assert rows["Decisions per minute, by outcome"] == "ALLOW 7", "a chart's highest"
+    assert "All 24 panels have their data." in printed
+    assert rows["Decisions over time, by outcome"] == "ALLOW 7", "a chart's highest"
     assert rows["Decision time, p95"] == "ALLOW gateway 2", "a number's latest"
     assert rows["Recent actions"] == "2 actions"
+    assert rows["What the services logged"] == "2 lines"
     assert asked == {
         "prometheus/api/v1/query",
         "prometheus/api/v1/query_range",
         "tempo/api/search",
+        "loki/loki/api/v1/query_range",
     }
 
 
@@ -101,7 +105,7 @@ def test_it_fails_and_names_the_panel_without_data(capsys, nothing):
 
     assert code == 1
     assert rows["Check time, p95, by check"] == "NO DATA"
-    assert "1 of 23 panels have no data" in printed
+    assert "1 of 24 panels have no data" in printed
 
 
 def test_a_panel_that_shows_only_trouble_may_be_empty(capsys):
@@ -116,8 +120,8 @@ def test_a_panel_that_shows_only_trouble_may_be_empty(capsys):
         code, rows, _ = run(url, capsys)
 
     assert code == 0
-    assert rows["Errors per minute, by service"] == "no errors"
-    assert rows["Refused requests per minute"] == "none refused"
+    assert rows["Errors over time, by service"] == "no errors"
+    assert rows["Refused requests over time"] == "none refused"
 
 
 def test_it_says_so_when_grafana_cannot_answer(capsys):

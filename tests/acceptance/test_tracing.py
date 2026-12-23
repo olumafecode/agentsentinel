@@ -2,7 +2,7 @@
 
 US-09, criterion 2: given a request, when it is traced, then the trace ID and the
 correlation ID link logs, traces and audit events. These tests cover the traces and the
-audit events; the logs follow in US-09.4.
+audit events; test_logs.py covers the logs.
 
 The services run as separate processes and send their traces to a stand-in for the
 OpenTelemetry collector (running_services.py).
@@ -179,6 +179,12 @@ def test_a_held_refund_has_a_second_trace_once_staff_have_decided(
         approval_service="POST /v1/held",
     )
     assert start_of(held_spans).facts["agentsentinel.decision"] == "HUMAN_REVIEW"
+    # The correlation ID joins the two traces in the logs, which do not hold what staff
+    # wrote.
+    logged = services.logged(correlation_id)
+    for name in ("gateway", "approval-service", "demo-bank"):
+        assert {held, settled} <= {line["trace_id"] for line in logged[name]}, name
+    assert comment not in json.dumps(services.logged())
 
 
 def test_an_agent_cannot_choose_or_switch_off_its_trace(services, collector):
@@ -263,3 +269,4 @@ def test_a_failed_collector_changes_no_decision_and_delays_no_shutdown(
     assert {decision for _, decision in actions} == {"ALLOW"}
     assert answered < 10
     assert stopped < 10, "docker compose down gives a service 10 seconds"
+    assert all(services.logged().values()), "and every line is still JSON"

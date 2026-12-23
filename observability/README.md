@@ -1,11 +1,11 @@
 # Observability
 
-Grafana for the local stack: a dashboard of what AgentSentinel is doing, and the trace of every action.
+Grafana for the local stack: a dashboard of what AgentSentinel is doing, with the trace of every action and what the services logged.
 
 | | |
 |---|---|
 | First built in | Sprint 3 |
-| Story | US-09 (US-09.3, the Grafana dashboard) |
+| Story | US-09 (US-09.3, the Grafana dashboard; US-09.4, the logs on it) |
 | Requirements | FR-15, FR-19; NFR-02, NFR-11 |
 | Decision record | [ADR-029](../docs/adr/ADR-029-observability.md) |
 
@@ -15,7 +15,7 @@ Grafana for the local stack: a dashboard of what AgentSentinel is doing, and the
 | `grafana/provisioning.yaml` | Tells Grafana to load it |
 | `check.py` | Checks that every panel has its data |
 
-The services measure themselves with `libs/sentinel-telemetry` and send it to the `observability` service in `docker-compose.observability.yml`. The public demo and the Kubernetes profile measure nothing.
+The services measure themselves with `libs/sentinel-telemetry` and send it to the `observability` service in `docker-compose.observability.yml`. The public demo and the Kubernetes profile measure nothing; their services write the same log lines to standard output.
 
 ## Open the dashboard
 
@@ -33,21 +33,32 @@ Then open http://localhost:3000. Grafana opens on the dashboard and asks for no 
 
 `check.py` reads the dashboard's own queries, asks Grafana for each, and prints what each panel shows. It exits with 1 if a panel that should have data has none.
 
+The dashboard shows the last 30 minutes. When no agent has asked for anything in that time, the counts are 0 and the times say "No traffic", while CPU and memory still move. Run Vera again, or choose a longer time range at the top right. The bars and totals are exact for any range; the line charts can miss a short burst when the range is longer than a few hours.
+
 ## What it shows
 
 | Row | Panels |
 |---|---|
 | At the top | Requests per second, error rate, decision time at p95 against the 300 ms target (NFR-02), decisions, the busiest service's CPU, incidents |
-| Decisions | By outcome per minute and in total, why actions were held or stopped, and where each explanation's words came from |
+| Decisions | By outcome over time and in total, why actions were held or stopped, and where each explanation's words came from |
 | Traffic, errors and latency | Requests, errors (HTTP 5xx) and request time at p95 for each service |
 | Where a decision's time goes | Decision time at p50 and p95, and the time of each check and each call to another service |
 | Saturation | CPU, memory and requests in progress for each service |
 | Security events | Incidents by severity, quarantines and releases, and refused requests |
 | Recent actions | The newest actions. Open a trace ID to see every step |
+| Logs | Every line the services logged, newest first |
 
 A blocked action is not an error. It is answered with HTTP 200 and counted as a decision.
 
-Counts are exact: each query subtracts a counter's value a minute, or the time range, ago. Prometheus's own `rate` and `increase` would miss the first event of a new counter and round between measurements, which shows when a demonstration has only a few actions.
+Counts are exact: each query subtracts a counter's earlier value: at the start of the bar, or of the time range. Prometheus's own `rate` and `increase` would miss the first event of a new counter and round between measurements, which shows when a demonstration has only a few actions.
+
+## Follow one action
+
+1. Copy the action's correlation ID: Vera prints it in square brackets, and the security dashboard shows it on the action's timeline.
+2. Paste it into **Correlation ID** at the top of the page and press Enter. The last panel then shows only what the services logged about that action.
+3. Open a line to see its facts, and choose its **Trace** link to see the trace it was written in.
+
+Empty the box to see every line again. The trace ID is also on each step of the timeline on the security dashboard, so the logs, the traces and the audit trail lead to one another.
 
 ## Change the dashboard
 

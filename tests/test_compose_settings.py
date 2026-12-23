@@ -134,7 +134,7 @@ def test_every_service_image_is_built_from_this_repository_except_postgres():
     assert [image.split(":")[0] for image in pulled] == ["pgvector/pgvector"]
 
 
-def test_grafana_gets_traces_and_metrics_from_every_service_that_records_them():
+def test_grafana_hears_from_every_service_that_measures_itself():
     """docker-compose.observability.yml (US-09.1, ADR-029) names each service by the
     name the service gives itself in its traces."""
     traced = {
@@ -142,7 +142,7 @@ def test_grafana_gets_traces_and_metrics_from_every_service_that_records_them():
         for folder in ("apps", "services")
         for path in (ROOT / folder).glob("*/src/*/main.py")
         for name in re.findall(
-            r'telemetry=start\(\s*"([a-z-]+)"', path.read_text(encoding="utf-8")
+            r'telemetry = start\(\s*"([a-z-]+)"', path.read_text(encoding="utf-8")
         )
     }
     added = OBSERVABILITY["services"]
