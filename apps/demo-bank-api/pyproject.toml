@@ -7,8 +7,8 @@ name = "demo-bank-api"
 version = "0.1.0"
 description = "Synthetic demo bank whose tools Vera asks to use; accepts only gateway-signed calls"
 requires-python = ">=3.12"
-# Exact versions are pinned in requirements.txt. sentinel-contracts comes from
-# libs/sentinel-contracts in this repository and is installed alongside, never from PyPI.
+# Exact versions are pinned in requirements.txt. sentinel-contracts and sentinel-telemetry
+# (libs) come from this repository and are installed alongside, never from PyPI.
 dependencies = ["fastapi>=0.115", "pydantic>=2.10,<3", "uvicorn>=0.30"]
 
 [project.scripts]

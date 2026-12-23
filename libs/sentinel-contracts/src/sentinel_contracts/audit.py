@@ -5,8 +5,9 @@ stores it: the audit service (US-19) adds the event ID and the hash chain. The e
 types are the same as AuditEventType in the schema.
 """
 
+from collections.abc import Mapping
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AwareDatetime, Field, JsonValue, StringConstraints
 
@@ -28,6 +29,20 @@ class AuditEventType(StrEnum):
     AGENT_RELEASED = "agent_released"
     INCIDENT_OPENED = "incident_opened"
     INCIDENT_CLOSED = "incident_closed"
+
+
+TRACE_ID = "trace_id"
+"""The payload field that names the trace an event was written in, when the gateway
+records traces (ADR-029). It is part of the payload, so the event's hash covers it."""
+
+
+def split_trace_id(
+    payload: Mapping[str, Any],
+) -> tuple[dict[str, Any], str | None]:
+    """An event's payload without the ID of its trace, and that ID, if it has one."""
+    rest = {name: value for name, value in payload.items() if name != TRACE_ID}
+    found = payload.get(TRACE_ID)
+    return rest, found if isinstance(found, str) and found else None
 
 
 class AuditRecord(Contract):

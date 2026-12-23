@@ -60,7 +60,7 @@ An action's timeline tells its audit events in order, from what was asked to how
 - **The JSON**, `GET /timelines/<correlation-id>.json`, holds the same steps as data; open it in the browser you signed in with.
 
 - **Steps.** Each event gives one or more steps, in the order of the trail: the request, the tool call and where each detail came from; the result of every check, the risk score when the action was scored, and the decision; the approval, the outcome and the explanation; and any quarantine, release or incident under the same correlation ID.
-- **Every step can be checked.** It carries its event ID, time (UTC), actor, correlation ID, and the event's hash with the hash before it, the same values `verify-chain` checks. The screen shows the correlation ID under every step and the hashes under "Link in the hash chain". The gateway logs each decision, and the bank's API each tool call, under the same correlation ID.
+- **Every step can be checked.** It carries its event ID, time (UTC), actor, correlation ID, and the event's hash with the hash before it, the same values `verify-chain` checks. The screen shows the correlation ID under every step and the hashes under "Link in the hash chain". When the gateway recorded a trace of the action, the step also shows its trace ID, which opens the trace in Grafana (US-09.1, ADR-029). The gateway logs each decision, and the bank's API each tool call, under the same correlation ID.
 - **Masking.** Analysts get account, transaction and dispute numbers with only their last four digits, as on every page.
 - **Errors** from the JSON come back as JSON, `{"error": {"code": ..., "message": ...}}`, as the gateway's do: 401 `sign_in_needed`, 403 `not_for_your_role`, 404 `not_found`, 503 `audit_unavailable` or `approvals_unavailable`.
 
@@ -124,7 +124,7 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8000/v1/agents/AGT-001/quar
 From the repository root, after `py -m pip install -r requirements-dev.txt`, with the approval service running on port 8004 (`services/approval-service/README.md`):
 
 ```
-py -m pip install --no-deps -e libs/sentinel-contracts -e apps/dashboard
+py -m pip install --no-deps -e libs/sentinel-contracts -e libs/sentinel-telemetry -e apps/dashboard
 py -m uvicorn dashboard.main:create_app --factory --port 8005
 ```
 

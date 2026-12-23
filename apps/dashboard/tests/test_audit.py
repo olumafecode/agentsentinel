@@ -369,10 +369,14 @@ def test_an_incident_that_cannot_be_read_is_left_out(caplog):
             payload=payload,
             created_at=START,
         )
-        for position, payload in ((1, good), (2, {"severity": "critical"}))
+        for position, payload in (
+            (1, good),
+            (2, {"severity": "critical"}),
+            (3, {**good, "trace_id": "0af7651916cd43dd8448eb211c80319c"}),
+        )
     ]
 
     found = MemoryAuditReader(rows).incidents()
 
-    assert [row.incident.incident_id for row in found] == ["INC-000001"]
+    assert {row.incident.incident_id for row in found} == {"INC-000001", "INC-000003"}
     assert "incident at position 2 could not be read" in caplog.text

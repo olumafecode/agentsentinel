@@ -34,6 +34,7 @@ from sentinel_contracts import (
     IncidentOpened,
     IncidentStatus,
 )
+from sentinel_contracts.audit import split_trace_id
 from sentinel_contracts.incidents import MAX_POSITION, incident_id
 
 EXPLANATION = AuditEventType.EXPLANATION_GENERATED.value
@@ -591,13 +592,18 @@ def _record(opened: AuditRow, closing: AuditRow | None) -> dict[str, Any]:
     }
 
 
+def _untraced(payload: Any) -> dict[str, Any]:
+    """The payload without its trace ID, which the incident contracts do not have."""
+    return split_trace_id(_mapping(payload))[0]
+
+
 def _incident_rows(records: Iterable[dict[str, Any]]) -> list[IncidentRow]:
     found = []
     for record in records:
         try:
-            opened = IncidentOpened.model_validate(record["payload"])
+            opened = IncidentOpened.model_validate(_untraced(record["payload"]))
             closed = (
-                IncidentClosed.model_validate(record["closed_payload"])
+                IncidentClosed.model_validate(_untraced(record["closed_payload"]))
                 if record["closed_payload"] is not None
                 else None
             )

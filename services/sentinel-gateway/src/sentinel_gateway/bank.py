@@ -31,6 +31,7 @@ from sentinel_contracts import (
 )
 from sentinel_contracts.ownership import OWNERSHIP_PATH, OWNERSHIP_TOOL
 from sentinel_contracts.signing import canonical_json
+from sentinel_telemetry.outgoing import traced_client
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 
@@ -52,7 +53,7 @@ class BankClient:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or traced_client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
         )
         self._clock = clock

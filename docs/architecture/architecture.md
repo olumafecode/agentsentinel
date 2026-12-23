@@ -74,7 +74,7 @@ Service boundaries exist only where security, scaling, testing or ownership diff
 | Audit and incident service | Stores hash-linked events, correlation IDs, policy and model versions, incident timelines | PostgreSQL | `services/audit-service` |
 | Dashboard | Shows actions, approvals, incidents, agent state and health | FastAPI, server-rendered Jinja2 pages without scripts (ADR-022) | `apps/dashboard` |
 | Demo bank API | Synthetic customers, accounts, transactions, refunds and admin tools; accepts only gateway-signed requests | FastAPI | `apps/demo-bank-api` |
-| Observability | Metrics, logs and traces | OpenTelemetry; Prometheus and Grafana in the Kubernetes profile | `k8s/` |
+| Observability | Traces of every action, with metrics and logs to follow in US-09 (ADR-029) | OpenTelemetry in every service; Tempo, Prometheus, Loki and Grafana on Docker Compose only | `libs/sentinel-telemetry`, `docker-compose.observability.yml` |
 
 ## 5. The seven-step decision pipeline
 
@@ -203,7 +203,7 @@ These are the minimum fields from proposal Appendix E. The Pydantic versions are
 | PolicyDecision | policy_version, matched_rules, hard_decision, reasons |
 | RiskAssessment | model_version, feature_schema_version, risk_score, risk_band, the thresholds that set the band, top contributing features where supported |
 | GovernanceDecision | decision (ALLOW, HUMAN_REVIEW, BLOCK or QUARANTINE), reason_codes, approval_id if required, signed_execution_token if allowed |
-| AuditEvent | correlation_id, event_type, actor, immutable timestamp, policy and model versions, decision or outcome, previous_event_hash, event_hash |
+| AuditEvent | correlation_id, event_type, actor, immutable timestamp, policy and model versions, decision or outcome, the trace ID in the payload when a trace is recorded, previous_event_hash, event_hash |
 | ExplanationResponse | correlation_id, plain_english_reason, evidence_ids, policy sections, generated_at, model and provider version |
 
 ## 9. Architecture patterns

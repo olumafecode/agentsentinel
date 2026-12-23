@@ -42,6 +42,7 @@ from sentinel_gateway.checks import (
     objection,
 )
 from sentinel_gateway.registry import ToolCategory
+from sentinel_telemetry.outgoing import traced_client
 
 SCORE_PATH = "/v1/score"
 SERVICE_KEY_HEADER = "X-Service-Key"
@@ -99,7 +100,7 @@ class RiskClient:
         self._base_url = base_url.rstrip("/")
         self._headers = {SERVICE_KEY_HEADER: service_key} if service_key else {}
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or traced_client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
         )
 

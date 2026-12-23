@@ -83,7 +83,7 @@ From the repository root, once:
 
 ```
 py -m pip install -r requirements-dev.txt
-py -m pip install --no-deps -e libs/sentinel-contracts -e apps/demo-bank-api
+py -m pip install --no-deps -e libs/sentinel-contracts -e libs/sentinel-telemetry -e apps/demo-bank-api
 ```
 
 Then, in PowerShell:

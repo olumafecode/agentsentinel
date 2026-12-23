@@ -18,8 +18,9 @@ COPY services/risk-engine/requirements.txt ./requirements.txt
 RUN pip install -r requirements.txt
 
 COPY libs/sentinel-contracts ./libs/sentinel-contracts
+COPY libs/sentinel-telemetry ./libs/sentinel-telemetry
 COPY services/risk-engine ./services/risk-engine
-RUN pip install --no-deps ./libs/sentinel-contracts ./services/risk-engine \
+RUN pip install --no-deps ./libs/sentinel-contracts ./libs/sentinel-telemetry ./services/risk-engine \
     && rm -rf ./libs ./services \
     && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin risk
 

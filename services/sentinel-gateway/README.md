@@ -5,7 +5,7 @@ The Policy Enforcement Point. Every protected action Vera proposes comes here fi
 | | |
 |---|---|
 | First built in | Sprint 1, extended in Sprints 2 and 3 |
-| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions), US-06b (US-06b.1, incidents), US-05 (US-05.1 to US-05.3, quarantine, kill switch and release), US-23b (US-23b.1, the record of decisions shared by every replica) |
+| Stories | US-18 (tasks US-18.2 to US-18.6), US-01 (US-01.1 to US-01.4), US-19 and US-20 (audit trail and readiness), US-02a (bank policy in OPA), US-02b (data origin), US-04 (US-04.4, risk score and velocity limits), US-06a (US-06a.5, explanations), US-03 (#181 and #182, holding and settling actions), US-06b (US-06b.1, incidents), US-05 (US-05.1 to US-05.3, quarantine, kill switch and release), US-23b (US-23b.1, the record of decisions shared by every replica), US-09 (US-09.1, traces) |
 | Requirements | FR-01, FR-02, FR-03, FR-04, FR-05, FR-06, FR-07, FR-08, FR-09, FR-10, FR-11, FR-12, FR-13, FR-17, FR-18; NFR-01, NFR-02, NFR-03, NFR-06 |
 | Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-002](../../docs/adr/ADR-002-opa-rego-policy.md), [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-010](../../docs/adr/ADR-010-shared-contracts-and-execution-tokens.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-013](../../docs/adr/ADR-013-ownership-lookup.md), [ADR-014](../../docs/adr/ADR-014-hash-linked-audit-trail.md), [ADR-015](../../docs/adr/ADR-015-bank-policy-in-opa.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-019](../../docs/adr/ADR-019-explanation-service.md), [ADR-020](../../docs/adr/ADR-020-approval-service.md), [ADR-021](../../docs/adr/ADR-021-settling-held-actions.md), [ADR-024](../../docs/adr/ADR-024-incidents-and-quarantine.md), [ADR-028](../../docs/adr/ADR-028-shared-decision-record.md) |
 
@@ -241,6 +241,10 @@ class CustomerScopeCheck(Check):
 
 Nothing else changes: the orchestrator places the check by stage, applies the precedence order and records its result in the audit trail.
 
+## Traces
+
+With `OTEL_EXPORTER_OTLP_ENDPOINT` set, the gateway records a trace of every action (US-09.1, ADR-029): one step for each check, each audit event, reading the history and each call to another service. It starts the trace itself and ignores a `traceparent` header from the agent. Every audit event then has the trace's ID in its payload as `trace_id`, and the request's first step has the correlation ID, so each leads to the other. Settling a held action is a second trace with the same correlation ID. A step never holds arguments, customer or account numbers, or the message of an exception. See `libs/sentinel-telemetry/README.md`.
+
 ## Agents and tools
 
 `src/sentinel_gateway/data/agents.json` lists the agents, with the tools each may use, and `data/tools.json` the bank tools, in the shape of the Agent and ToolDefinition entities in `data/synthetic/models.py`. Which tasks may use each tool is bank policy, in `policies/opa/agentsentinel/data.json`. `tests/test_gateway_matches_bank.py` at the repository root fails if the tool list drifts from the demo bank's catalogue.
@@ -267,6 +271,7 @@ Nothing else changes: the orchestrator places the check by stage, applies the pr
 | `APPROVAL_SERVICE_KEY` | No | Shared with the approval service, at least 32 characters. Without it no action can be held: HUMAN_REVIEW becomes BLOCK with `DEPENDENCY_UNAVAILABLE` |
 | `APPROVAL_TIMEOUT_SECONDS` | No | Default 3, at most 10. A slower answer when holding an action blocks it |
 | `SETTLEMENT_INTERVAL_SECONDS` | No | Default 2, from 0.5 to 60. How often the gateway collects the actions staff have settled |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | No | The OpenTelemetry collector to send traces to, for example `http://observability:4318`. Without it nothing is traced |
 | `AUDIT_DATABASE_URL` | No | `postgresql://sentinel_gateway:<password>@<host>:5432/<db>`. The hash-linked audit trail (US-19). Without it, audit records go to standard output, which is for local runs only |
 
 Create any key with `py -m sentinel_gateway new-key`. Keep real values in a `.env` file, which git ignores. Never commit them, and never give `SESSION_TOKEN_KEY` or `EXECUTION_TOKEN_KEY` to Vera.
@@ -277,7 +282,7 @@ From the repository root, once:
 
 ```
 py -m pip install -r requirements-dev.txt
-py -m pip install --no-deps -e libs/sentinel-contracts -e apps/demo-bank-api -e services/audit-service -e services/risk-engine -e services/sentinel-gateway
+py -m pip install --no-deps -e libs/sentinel-contracts -e libs/sentinel-telemetry -e apps/demo-bank-api -e services/audit-service -e services/risk-engine -e services/sentinel-gateway
 ```
 
 The simplest way to run everything is Docker Compose; see the repository README. To run the gateway on its own instead:

@@ -17,8 +17,9 @@ COPY services/approval-service/requirements.txt ./requirements.txt
 RUN pip install -r requirements.txt
 
 COPY libs/sentinel-contracts ./libs/sentinel-contracts
+COPY libs/sentinel-telemetry ./libs/sentinel-telemetry
 COPY services/approval-service ./services/approval-service
-RUN pip install --no-deps ./libs/sentinel-contracts ./services/approval-service \
+RUN pip install --no-deps ./libs/sentinel-contracts ./libs/sentinel-telemetry ./services/approval-service \
     && rm -rf ./libs ./services \
     && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin approvals
 

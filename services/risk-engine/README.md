@@ -107,7 +107,7 @@ after raising `MODEL_VERSION` in `ml/training/risk/train.py`.
 From the repository root, after `py -m pip install -r requirements-dev.txt`:
 
 ```
-py -m pip install --no-deps -e libs/sentinel-contracts -e services/risk-engine
+py -m pip install --no-deps -e libs/sentinel-contracts -e libs/sentinel-telemetry -e services/risk-engine
 $env:RISK_ENGINE_KEY = "<a key of at least 32 characters>"
 py -m uvicorn risk_engine.main:create_app --factory --port 8002
 ```

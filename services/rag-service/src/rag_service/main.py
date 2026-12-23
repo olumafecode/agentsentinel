@@ -38,6 +38,7 @@ from rag_service.index import MemoryIndex, PgVectorIndex, VectorIndex
 from rag_service.llm import GROQ_BASE_URL, ChatModel, MockChat, OpenAICompatibleChat
 from rag_service.retrieval import Retriever
 from sentinel_contracts import ExplainRequest, Explanation
+from sentinel_telemetry import start
 
 NOT_CONFIGURED = "not_configured"
 MAX_BODY_BYTES = 64 * 1024
@@ -129,6 +130,7 @@ def create_app(
             "retrieved. An explanation never changes the decision."
         ),
         lifespan=lifespan,
+        telemetry=start("rag-service", __version__),
     )
 
     @app.get("/healthz", tags=["health"])

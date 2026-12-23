@@ -45,11 +45,12 @@ from sentinel_gateway.approvals import (
     StaffDirectory,
     StaffUnknown,
 )
-from sentinel_gateway.audit import AuditSink, AuditUnavailable
+from sentinel_gateway.audit import AuditSink, AuditUnavailable, record_event
 from sentinel_gateway.containment import ContainmentTrail
 from sentinel_gateway.incidents import kill_switch_incident
 from sentinel_gateway.registry import AgentProfile, AgentRegistry
 from sentinel_gateway.settlement import AuditTrail
+from sentinel_telemetry import note
 
 log = logging.getLogger("sentinel_gateway.control")
 
@@ -126,6 +127,7 @@ class AgentControl:
                     409, "already_quarantined", f"{agent_id} is already quarantined"
                 )
             correlation_id = str(uuid.uuid4())
+            note(correlation_id=correlation_id, agent_id=agent_id)
             quarantined = AgentQuarantined(
                 agent_id=agent_id, cause=QuarantineCause.KILL_SWITCH, reason=reason
             )
@@ -169,6 +171,7 @@ class AgentControl:
                     409, "not_quarantined", f"{agent_id} is not quarantined"
                 )
             correlation_id = str(uuid.uuid4())
+            note(correlation_id=correlation_id, agent_id=agent_id)
             released = AgentReleased(agent_id=agent_id, reason=reason)
             self._write(
                 AuditEventType.AGENT_RELEASED,
@@ -217,14 +220,15 @@ class AgentControl:
         payload: dict[str, JsonValue],
     ) -> None:
         try:
-            self._audit.record(
+            record_event(
+                self._audit,
                 AuditRecord(
                     correlation_id=correlation_id,
                     event_type=event_type,
                     actor=by.staff_id,
                     payload=payload,
                     created_at=datetime.fromtimestamp(self._clock(), tz=UTC),
-                )
+                ),
             )
         except Exception as exc:
             raise AuditUnavailable(f"could not write {event_type.value}") from exc

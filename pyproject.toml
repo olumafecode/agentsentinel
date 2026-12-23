@@ -17,6 +17,7 @@ testpaths = [
 pythonpath = [
     ".",
     "libs/sentinel-contracts/src",
+    "libs/sentinel-telemetry/src",
     "apps/demo-bank-api/src",
     "apps/banking-agent/src",
     "services/audit-service/src",

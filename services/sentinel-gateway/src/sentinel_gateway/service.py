@@ -53,7 +53,7 @@ from sentinel_contracts import (
 from sentinel_contracts.identifiers import ApprovalId, CorrelationId
 from sentinel_contracts.incidents import MAX_INCIDENT_ACTIONS
 from sentinel_contracts.signing import canonical_json
-from sentinel_gateway.audit import AuditSink, AuditUnavailable
+from sentinel_gateway.audit import AuditSink, AuditUnavailable, record_event
 from sentinel_gateway.bank import BankClient
 from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
@@ -69,6 +69,7 @@ from sentinel_gateway.incidents import incident_for
 from sentinel_gateway.orchestrator import Orchestrator, Verdict, invalid_request_verdict
 from sentinel_gateway.provenance import sensitive_origins
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
+from sentinel_telemetry import note, span
 
 ACTOR = "sentinel-gateway"
 NO_APPROVALS_SUMMARY = (
@@ -155,14 +156,18 @@ class Gateway:
         correlation_id = _correlation_id(body.get("correlation_id"))
         if correlation_id is None:
             fresh_id = str(uuid.uuid4())
+            note(correlation_id=fresh_id, agent_id=agent_id)
             outcome = self._process(fresh_id, body, agent_id, session_token)
+            note(decision=outcome.decision.decision.value, replayed=False)
             return Evaluation(outcome, replayed=False)
 
+        note(correlation_id=correlation_id, agent_id=agent_id)
         outcome, replayed = self._decisions.run_once(
             correlation_id,
             _fingerprint(agent_id, session_token, body),
             lambda: self._process(correlation_id, body, agent_id, session_token),
         )
+        note(decision=outcome.decision.decision.value, replayed=replayed)
         if replayed:
             log.info("repeat of %s answered from the stored outcome", correlation_id)
         return Evaluation(outcome, replayed=replayed)
@@ -215,6 +220,10 @@ class Gateway:
                 )
             )
         decision = self._decision(correlation_id, request, verdict)
+        note(
+            tool_name=request.tool_name if request is not None else None,
+            reason_codes=[reason.value for reason in decision.reason_codes],
+        )
         self._write(
             AuditEventType.DECISION_MADE,
             correlation_id,
@@ -269,7 +278,8 @@ class Gateway:
 
         @cache
         def load() -> Activity:
-            return history.activity(request, agent_id=agent_id, now=received_at)
+            with span("read history"):
+                return history.activity(request, agent_id=agent_id, now=received_at)
 
         return load
 
@@ -446,7 +456,8 @@ class Gateway:
         model_version: str | None = None,
     ) -> None:
         try:
-            self._audit.record(
+            record_event(
+                self._audit,
                 AuditRecord(
                     correlation_id=correlation_id,
                     event_type=event_type,
@@ -456,7 +467,7 @@ class Gateway:
                     model_version=model_version,
                     payload=payload,
                     created_at=self._now(),
-                )
+                ),
             )
         except Exception as exc:
             raise AuditUnavailable(f"could not write {event_type.value}") from exc

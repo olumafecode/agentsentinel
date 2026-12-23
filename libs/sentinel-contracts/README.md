@@ -14,10 +14,10 @@ The messages that pass between Vera, the Sentinel Gateway, the risk engine, the 
 | Module | Contents |
 |---|---|
 | `sentinel_contracts.actions` | `ProtectedActionRequest` (what the agent proposes), `GovernanceDecision` (what the gateway decides), `ActionOutcome` and `ExecutionResult` (what the evaluate endpoint returns), and the `Decision`, `ReasonCode`, `Provenance`, `TaskType` and `ExecutionStatus` values |
-| `sentinel_contracts.audit` | `AuditRecord`, one step in the life of an action before the audit service adds it to the hash chain, and `AuditEventType` |
+| `sentinel_contracts.audit` | `AuditRecord`, one step in the life of an action before the audit service adds it to the hash chain, `AuditEventType`, and `split_trace_id`, which takes the trace ID out of a stored event's payload (ADR-029) |
 | `sentinel_contracts.explanations` | `ExplainRequest` (a decision the gateway has made and enforced, with its reason codes and the sentence of every check that objected), `Explanation` (the explanation service's answer: the `ExplanationEvidence` to store, its `ExplanationSource`, the `FallbackReason` when the fallback was used, the sections retrieved and the corpus checksum) and `SectionId` (ADR-019) |
 | `sentinel_contracts.incidents` | The containment and incident events in the audit trail (`AgentQuarantined`, `AgentReleased`, `IncidentOpened`, `IncidentClosed`), the `Incident` staff read, the kill switch's `ContainmentChange` and `ContainmentResult`, and `incident_id` (ADR-024) |
-| `sentinel_contracts.timeline` | `build_timeline`, which turns one action's audit events into a `Timeline` of `TimelineStep`s in trail order, each with its event's ID, time, actor and hashes (ADR-025) |
+| `sentinel_contracts.timeline` | `build_timeline`, which turns one action's audit events into a `Timeline` of `TimelineStep`s in trail order, each with its event's ID, time, actor and hashes (ADR-025), and its trace ID when there is one (ADR-029) |
 | `sentinel_contracts.execution_token` | `issue_token` (gateway), `verify_token` and `ReplayGuard` (protected tools), `TOKEN_HEADER` |
 | `sentinel_contracts.ownership` | `OwnershipQuery` and `OwnershipAnswer`, the gateway's lookup of who owns a bank record (ADR-013) |
 | `sentinel_contracts.risk` | `ScoreRequest` (what the gateway sends the risk engine: the action, the conversation's earlier actions and the customer's from the last 24 hours as `PastAction`s with their decisions, and optional `RiskThresholds`), `RiskAssessment` (the score, its `RiskBand` and the model version) (ADR-017, ADR-018) |

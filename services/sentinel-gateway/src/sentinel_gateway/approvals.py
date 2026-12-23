@@ -35,6 +35,7 @@ from sentinel_contracts import (
     StaffMember,
 )
 from sentinel_gateway.orchestrator import Verdict
+from sentinel_telemetry.outgoing import traced_client
 
 HELD_PATH = "/v1/held"
 SETTLED_PATH = "/v1/held/settled"
@@ -94,7 +95,7 @@ class ApprovalClient:
         self._base_url = base_url.rstrip("/")
         self._headers = {SERVICE_KEY_HEADER: service_key}
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or traced_client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
         )
         self._clock = clock
@@ -196,7 +197,7 @@ class StaffClient:
     ) -> None:
         self._url = base_url.rstrip("/") + STAFF_PATH
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or traced_client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
         )
 
