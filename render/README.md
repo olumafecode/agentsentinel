@@ -141,7 +141,7 @@ Before the Deploy workflow first runs, put its settings in GitHub from `.env.ren
 
 ## Recreating the database
 
-A free database expires 30 days after Render creates it. From then on no service can reach it unless it is upgraded to a paid plan, and 14 days later Render deletes it with its data. Render emails as the expiry approaches. Recreating it starts a new 30 days with an empty database: the audit trail, incidents and approvals start again, and the staff get their passwords from `.env.render` again. The final database is created on 23 January 2027 (US-11b).
+A free database expires 30 days after Render creates it. From then on no service can reach it unless it is upgraded to a paid plan, and 14 days later Render deletes it with its data. Render emails as the expiry approaches. Recreating it starts a new 30 days with an empty database: the audit trail, incidents and approvals start again, and the staff get their passwords from `.env.render` again. The first one was created on 20 December 2026 and expires at about 00:46 Central time on 19 January 2027, so it is recreated on 18 January, and the final database is created on 23 January 2027 (US-11b).
 
 Run every command from the repository root, in this order. The services keep running throughout, but cannot reach the database until step 6, so the dashboard shows no audit trail until then.
 
@@ -179,5 +179,5 @@ Run every command from the repository root, in this order. The services keep run
 
 - `py render/deploy.py database` is safe to run again: the setup changes only what is missing or out of date. The Deploy workflow runs it on every deployment, with `--tag` set to the commit.
 - A change to either Blueprint on main is applied by Render. A setting asked for once (`sync: false`) is not asked for again; change it on the service's Environment page.
-- A free database expires 30 days after it is created: [Recreating the database](#recreating-the-database) lists the steps. The final one is created on 23 January 2027 (US-11b).
+- A free database expires 30 days after it is created: [Recreating the database](#recreating-the-database) lists the steps and the two dates, 18 January and 23 January 2027.
 - A service sleeps after 15 minutes without a request and takes up to a minute to wake. A call to the gateway before OPA and the risk engine are awake is blocked, because the gateway fails closed; open the dashboard's service health panel first.
