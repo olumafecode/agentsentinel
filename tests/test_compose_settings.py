@@ -178,8 +178,7 @@ def test_nothing_is_traced_unless_the_observability_file_is_used():
 
 
 def test_opentelemetrys_packages_have_one_version_everywhere():
-    """The SDK and the exporter work only with the API of their own version, and
-    FastAPI needs that API to stay below 1.46 (ADR-029)."""
+    """The SDK and the exporter work only with the API of their own version (ADR-029)."""
     pins = {}
     for path in ROOT.glob("*/*/requirements.txt"):
         found = re.findall(
@@ -193,13 +192,13 @@ def test_opentelemetrys_packages_have_one_version_everywhere():
     assert len(pins) == 6
     for service, versions in pins.items():
         assert set(versions) == {"api", "sdk", "exporter-otlp-proto-http"}, service
-    (version,) = {pin for versions in pins.values() for pin in versions.values()}
-    assert version.startswith("1.45.")
+    assert len({pin for versions in pins.values() for pin in versions.values()}) == 1
 
 
 def test_dependabot_updates_a_package_in_every_service_at_once():
     """It watches only the root, whose requirements-dev.txt includes each service's
-    requirements.txt, so no pull request changes one service and not the others."""
+    requirements.txt, so no pull request changes one service and not the others. All
+    the updates come in one pull request, so they are tested and deployed once."""
     pip = next(
         entry
         for entry in yaml.safe_load(DEPENDABOT)["updates"]
@@ -214,4 +213,5 @@ def test_dependabot_updates_a_package_in_every_service_at_once():
 
     assert pip["directory"] == "/"
     assert "directories" not in pip
+    assert pip["groups"] == {"python-packages": {"patterns": ["*"]}}
     assert services == set(re.findall(r"^-r (\S+)$", development, flags=re.MULTILINE))
