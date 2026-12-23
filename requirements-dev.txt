@@ -17,5 +17,5 @@ nbformat==5.11.1
 pre-commit==4.7.0
 pytest==9.2.0
 # The Kubernetes manifest tests read the manifests and docker-compose.yml (US-23a).
-pyyaml==6.0.4
+pyyaml==6.0.5
 ruff==0.16.9

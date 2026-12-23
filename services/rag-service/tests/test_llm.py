@@ -2,7 +2,7 @@
 
 import json
 
-import httpx
+import httpx2
 import pytest
 
 from rag_service.llm import (
@@ -33,7 +33,7 @@ def completion(content, finish_reason="stop"):
 
 
 def groq(handler, **options):
-    client = httpx.Client(transport=httpx.MockTransport(handler))
+    client = httpx2.Client(transport=httpx2.MockTransport(handler))
     return OpenAICompatibleChat(api_key="test-key", http_client=client, **options)
 
 
@@ -42,7 +42,9 @@ def test_it_asks_groq_for_a_repeatable_answer_without_the_reasoning_text():
 
     def answer(request):
         sent.append(request)
-        return httpx.Response(200, json=completion("The refund was blocked [RAP-5.1]."))
+        return httpx2.Response(
+            200, json=completion("The refund was blocked [RAP-5.1].")
+        )
 
     text = groq(answer).complete("the rules", "the decision")
 
@@ -68,7 +70,7 @@ def test_another_provider_needs_only_settings():
 
     def answer(request):
         sent.append(json.loads(request.content))
-        return httpx.Response(200, json=completion("Blocked [AAP-3.4]."))
+        return httpx2.Response(200, json=completion("Blocked [AAP-3.4]."))
 
     model = groq(
         answer,
@@ -88,16 +90,21 @@ def test_another_provider_needs_only_settings():
     ("handler", "message"),
     [
         (
-            lambda request: httpx.Response(500, json={"error": {"message": "down"}}),
+            lambda request: httpx2.Response(500, json={"error": {"message": "down"}}),
             "request failed",
         ),
         (
-            lambda request: httpx.Response(401, json={"error": {"message": "bad key"}}),
+            lambda request: httpx2.Response(
+                401, json={"error": {"message": "bad key"}}
+            ),
             "request failed",
         ),
-        (lambda request: httpx.Response(200, json=completion("", "length")), "no text"),
         (
-            lambda request: httpx.Response(
+            lambda request: httpx2.Response(200, json=completion("", "length")),
+            "no text",
+        ),
+        (
+            lambda request: httpx2.Response(
                 200, json={**completion("x"), "choices": []}
             ),
             "no choices",
@@ -115,7 +122,7 @@ def test_a_rate_limited_request_is_not_retried():
 
     def busy(request):
         sent.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             429,
             headers={"retry-after": "30"},
             json={"error": {"message": "rate limit reached"}},
@@ -128,7 +135,7 @@ def test_a_rate_limited_request_is_not_retried():
 
 def test_a_request_that_cannot_reach_the_provider_is_unavailable():
     def unreachable(request):
-        raise httpx.ConnectError("refused")
+        raise httpx2.ConnectError("refused")
 
     with pytest.raises(LLMUnavailable, match="request failed"):
         groq(unreachable).complete("rules", "decision")

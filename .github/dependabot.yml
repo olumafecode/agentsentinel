@@ -11,17 +11,22 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # One pull request a week for all of them, so they are tested and deployed once.
+    # Security updates still get their own.
+    groups:
+      python-packages:
+        patterns: ["*"]
     ignore:
       # Ruff stays at 0.16.9, the version in .pre-commit-config.yaml and ci.yml
       - dependency-name: "ruff"
       # The risk engine loads its model only with the version that saved it, so a new
       # scikit-learn needs a retrained model in the same pull request (ADR-017).
       - dependency-name: "scikit-learn"
-      # FastAPI, up to 0.165.1, fails on every request with opentelemetry-api 1.46.0, and
-      # the SDK and the exporter must have the API's version (ADR-029). Once FastAPI
-      # works with a newer one, remove this and raise all three together.
-      - dependency-name: "opentelemetry-*"
-        versions: [">=1.46"]
+      # fastembed turns the policy sections and each question into numbers the search
+      # compares. The setup keeps the stored sections until a document or the model's
+      # name changes, so a new version would compare its questions with sections an
+      # older one stored. Raise it by hand, with the sections stored again (ADR-019).
+      - dependency-name: "fastembed"
       # Only the minimum setuptools version needed to build each package; raise it in
       # every pyproject.toml together if a package ever needs a newer one.
       - dependency-name: "setuptools"
