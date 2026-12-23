@@ -6,7 +6,7 @@
 # stays on 1.45 until FastAPI does not. The SDK and the exporter send traces (ADR-029)
 # and must have the same version as the API.
 fastapi==0.163.2
-fastembed==0.9.1
+fastembed==0.10.0
 numpy==2.5.5
 openai==3.74.1
 opentelemetry-api==1.45.3
