@@ -2,4 +2,4 @@
 # database checks, PyYAML to read the Blueprint. The Deploy workflow installs these;
 # requirements-dev.txt already has both, at the same versions.
 psycopg[binary]==3.3.10
-pyyaml==6.0.4
+pyyaml==6.0.5
