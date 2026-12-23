@@ -1,0 +1,33 @@
+docker compose down -v
+docker compose up --build --wait
+docker compose run --rm --build vera, then check that all seven scenarios pass UC-01 to UC-07.
+
+within 60 minutes of lapse time == start:
+
+Open http://localhost:8005, sign in as USRRAV001 and open Overview.
+Services shows every service ready.
+
+Decisions lists the run.
+"Needs attention" shows the held UC-03 refund.
+
+docker compose run --rm vera run UC-01
+
+Back on the Overview, press Refresh: the two new lookups appear at the top.
+Quarantine Vera with the kill switch, in PowerShell:
+
+$admin = (Get-Content .env | Where-Object { $_ -like "STAFF_PASSWORD_USRASA001=*" }) -replace "^STAFF_PASSWORD_USRASA001=", ""
+$token = (Invoke-RestMethod -Method Post -Uri "http://localhost:8004/v1/staff/sign-in" -ContentType "application/json" -Body (@{ staff_id = "USRASA001"; password = $admin } | ConvertTo-Json)).token
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/v1/agents/AGT-001/quarantine" -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ reason = "Demo: kill switch for US-22 acceptance" } | ConvertTo-Json)
+
+Press Refresh.
+"Needs attention" now shows the critical incident as well as the held refund, each with a link.
+The Agents panel shows Vera quarantined by USRASA001.
+
+Put the mouse aside and press Tab through the page. The first stop is "Skip to main content", and every link, filter and button gets a visible outline.
+
+After the demo, release Vera in the same PowerShell window:
+
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/v1/agents/AGT-001/release" -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" -Body (@{ reason = "Demo finished" } | ConvertTo-Json)
+
+
+https://drive.google.com/file/d/1GoH4IycvlaKWbbv0x2VIaHSaiNus18sN/view?usp=sharing

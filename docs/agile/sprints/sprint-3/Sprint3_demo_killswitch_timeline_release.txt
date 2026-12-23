@@ -1,0 +1,75 @@
+The kill switch.
+The incident banner on every page.
+Opening a timeline from an incident, as an auditor and then as an analyst.
+
+
+docker compose down -v
+docker compose up --build --wait
+docker compose run --rm --build vera
+
+Open the dashboard at http://localhost:8005 in both windows. In the normal window, sign in as USRASA001 and open Incidents. You should see several open High and Medium incidents and no red notice at the top.
+
+function Staff-Token($id) {
+  $password = ((Get-Content .env | Select-String "^STAFF_PASSWORD_$id=").Line -split "=", 2)[1]
+  $body = @{ staff_id = $id; password = $password } | ConvertTo-Json
+  @{ Authorization = "Bearer " + (Invoke-RestMethod -Method Post -Uri http://localhost:8004/v1/staff/sign-in -ContentType application/json -Body $body).token }
+}
+$admin = Staff-Token "USRASA001"
+$auditor = Staff-Token "USRAUDIT001"
+
+Part 1: The kill switch
+
+Quarantine Vera as the administrator. The answer shows agent_id AGT-001, quarantined True and the change's correlation_id.
+$reason = @{ reason = "Fraud team reported suspicious refunds" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/v1/agents/AGT-001/quarantine -Headers $admin -ContentType application/json -Body $reason
+
+Show that a non-administrator is refused. The answer is not_an_administrator and nothing changes, which also covers US-35.
+try { Invoke-RestMethod -Method Post -Uri http://localhost:8000/v1/agents/AGT-001/release -Headers $auditor -ContentType application/json -Body $reason } catch { "HTTP " + $_.Exception.Response.StatusCode.value__; $_.ErrorDetails.Message }
+
+docker compose logs gateway | Select-String "refused a change"
+You should see: USRAUDIT001 was refused a change to an agent's status.
+
+
+Part 2: The incident notice on every page
+
+As the administrator, reload the dashboard. "1 critical incident open. Look into it now." appears at the top. Click through Approvals, Incidents, Reports, Lapse time, Staff, Change log, Audit trail and Timelines; the notice is on every page.
+In the private window, sign in as USRRAV001 (analyst). The same notice is on every page for them too.
+Click the incident link in the notice. The incident page shows "Critical severity, open", opened by USRASA001, with the summary "Vera (AGT-001) quarantined by USRASA001 with the kill switch".
+
+Part 3: A timeline from an incident, as auditor and then as analyst
+
+In the normal window, sign out and sign in as USRAUDIT001.
+Open the incident.
+Go to Incidents and open one that says "issue_refund blocked: its details came from untrusted content".
+That's UC-02's injected refund. Choose it by that text, because the incident numbers will differ from mine.
+
+Under "Actions", click the correlation ID. The timeline opens. Walk through it:
+What was asked, and the tool it called, with the account number in full.
+
+Where each detail came from:
+the account ID came from a forwarded email or document.
+The gateway's checks. The bank's policy line reads "Blocked. A sensitive detail came from an untrusted source".
+The risk score, the decision, "Stopped", "Incident opened" and the explanation.
+Every step's time and who took it, and the correlation ID under every step. Open "Link in the hash chain" on one step.
+
+Point out the "See the same events in the audit trail" link. Only auditors and administrators see it.
+
+Optional: the kill switch's own timeline. Go back to the notice and open the critical incident, then its action. The timeline reads "USRASA001 quarantined agent AGT-001 with the kill switch", followed by "Incident opened".
+
+In the private window (analyst), open the same untrusted-content incident, then its action. The account number now shows as ACC-**** plus its last four digits, with the note about masking, and there is no audit trail link.
+
+Optional chain check. Copy the correlation ID from the timeline and run the command below. It prints the same timeline and ends with "the chain is intact".
+docker compose run --rm audit timeline <correlation-id>
+
+Part 4: Release, to close
+
+Release Vera. The answer shows quarantined False and the closed incident's ID in closed_incidents.
+
+$reason = @{ reason = "Checked with the fraud team; the refunds were genuine" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/v1/agents/AGT-001/release -Headers $admin -ContentType application/json -Body $reason
+
+Reload both windows. The notice is gone for everyone. The incident page now says Closed, with who closed it and their reason.
+
+
+
+https://drive.google.com/file/d/1WUZxJh0IFlH1P3HweqzM7Ge0exVNTO6P/view?usp=sharing

@@ -66,3 +66,36 @@ Actions (owner, due):
 - Olusanya Mafe: update the product backlog and the board with the US-29 estimate and the notes above, by Sprint 4 planning on 4 January; Siyabonga Jali approves the backlog change
 - Olusanya Mafe: check Groq's free limits for a full AgentDojo run before Sprint 4 planning
 - Siyabonga Jali: prepare the explanation review sheet for US-26, by 11 January
+
+## Weekly scrum
+
+**Date:** 23 December 2026  
+**Attendees:** Olusanya Mafe / Siyabonga Jali  
+
+| Person | Finished since 16 December | Doing next | Blockers |
+|---|---|---|---|
+| Olusanya Mafe | US-22, the security dashboard: the decision feed (US-22.1, PR #244), the agent panel (US-22.2, PR #246), the service health panel (US-22.3, PR #247) and the keyboard and contrast tests (US-22.4, PR #248). US-23a, the Kubernetes profile: Kustomize, the k3d script and ADR-026 (US-23a.1 and US-23a.4, PR #249), probes and self-healing (US-23a.2, PR #250), network rules and the bypass test (US-23a.3, PR #251). US-11a, the public demo on Render: service keys (US-11a.2, PR #252), the deployment and ADR-027 (US-11a.3, PR #253), deployment on every merge with a smoke test (US-11a.4, PR #255), the live URL and the database guide (US-11a.5, PR #256), the threat model (US-11a.6, PR #257). US-23b, scaling and rollout: one record of decisions for every gateway and ADR-028 (US-23b.1, PR #258), the autoscaler (US-23b.2, PR #262), rollout and rollback (US-23b.3, PR #263). US-09, started early: tracing and ADR-029 (US-09.1, PR #269), metrics and the Grafana dashboard (US-09.2 and US-09.3, PR #292) | US-09's last two tasks: JSON logs (US-09.4) and readiness that turns false when a dependency stops (US-09.5); the demo recording and screenshots for the review on 3 January | Resolved: the first deployment on Render failed until the gateway's `AGENT_KEYS` was set correctly. Resolved: the dependency audit failed on a Pillow advisory that has no fix yet, so it skips that one advisory until there is one (PR #259). Resolved: Dependabot's pull requests failed because each changed one service only; it now opens one a week for all of them (PRs #285 and #291) |
+| Siyabonga Jali | Approved ADR-026 (PR #249), ADR-027 (PR #253), ADR-028 (PR #258) and ADR-029 (PR #269); accepted US-22 (#36), US-23a (#37), US-11a (#38) and US-23b (#191) | Accept US-09 (#40) once its last two tasks are in; approve the backlog change for Sprint 4; prepare the explanation review sheet for US-26 | None |
+
+Progress against the plan: all seven planned stories, 31 points, are accepted eleven days before the sprint ends, so every M4 story is done and US-23b does not move to Sprint 4. On the local k3d cluster a deleted pod came back (AT-14), the gateway scaled from two copies to five under load and back to two, and a new risk engine image rolled out and back (AT-15). US-09 is the only M5 story left, and three of its five tasks are done.
+
+Render: 27.2 of the workspace's 750 free hours are used so far in December, and nothing has been charged. The public demo has run since 20 December, and every merge to `main` since PR #255 updates it.
+
+Decisions:
+
+- **The database is recreated twice, on 18 January and on 23 January.** Render's free database was created on 20 December and expires after 30 days, at about 00:46 Central time on 19 January. From then on no service could reach it, in the week the final video is recorded. Recreating it on 18 January avoids that gap. Recreating it again on 23 January (US-11b) starts a new 30 days, to 22 February, which covers grading and the final cut-off on 30 January.
+- Each recreation starts with an empty database: the public demo's audit trail, incidents and approvals start again, while the code, the policies and the staff accounts stay the same. Anything from the public demo needed as evidence is therefore saved before 18 January, and the video is recorded before 23 January. The steps are in `render/README.md` under "Recreating the database"; the last two check the deployment and run the smoke test against the new database.
+- US-09 moves into Sprint 3. The plan was to decide this at the 30 December scrum, but every planned story is finished. Sprint 3 then holds 36 points, and Sprint 4 goes from 28 to 23. If US-09.4 or US-09.5 is not finished by 3 January, US-09 returns to Sprint 4.
+- The staff passwords for the public demo stay out of the repository. The five staff IDs and their passwords go to the graders in the submission notes (US-11b).
+- pgvector stays on 0.8, and new versions of scikit-learn and fastembed are taken by hand, because they change the risk model and the policy search. The planning risk about `opentelemetry-api` 1.46 is closed: FastAPI 0.168.3 works with it (PR #291).
+
+Board updated during the meeting: Yes  
+Actions (owner, due):
+
+- Olusanya Mafe: finish US-09.4 and US-09.5, by the 30 December scrum
+- Olusanya Mafe: save the remaining demo screenshots in `docs/agile/sprints/sprint-3/`, by 3 January
+- Olusanya Mafe: update the backlog with US-09's move, the US-29 estimate and the refinement notes, by Sprint 4 planning on 4 January; Siyabonga Jali approves it
+- Olusanya Mafe: check Groq's free limits for a full AgentDojo run, by 4 January
+- Siyabonga Jali: prepare the explanation review sheet for US-26, by 11 January
+- Olusanya Mafe: recreate the Render database, on 18 January and on 23 January
+- Both: check the Render hours used at each scrum
