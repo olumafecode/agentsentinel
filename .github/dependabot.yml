@@ -4,24 +4,19 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-  # Add every folder that has its own requirements.txt to this list.
+  # Only the root. requirements-dev.txt there includes every service's requirements.txt,
+  # so one pull request changes a package's version in all of them. One for each folder
+  # always fails: CI installs them together, and two versions of a package cannot be.
   - package-ecosystem: "pip"
-    directories:
-      - "/"
-      - "/apps/banking-agent"
-      - "/apps/dashboard"
-      - "/apps/demo-bank-api"
-      - "/services/approval-service"
-      - "/services/audit-service"
-      - "/services/rag-service"
-      - "/services/risk-engine"
-      - "/services/sentinel-gateway"
-      - "/render"
+    directory: "/"
     schedule:
       interval: "weekly"
     ignore:
       # Ruff stays at 0.16.9, the version in .pre-commit-config.yaml and ci.yml
       - dependency-name: "ruff"
+      # The risk engine loads its model only with the version that saved it, so a new
+      # scikit-learn needs a retrained model in the same pull request (ADR-017).
+      - dependency-name: "scikit-learn"
       # FastAPI, up to 0.165.1, fails on every request with opentelemetry-api 1.46.0, and
       # the SDK and the exporter must have the API's version (ADR-029). Once FastAPI
       # works with a newer one, remove this and raise all three together.

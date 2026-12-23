@@ -5,12 +5,12 @@
 # stays on 1.45 until FastAPI does not. The SDK and the exporter send traces (ADR-029)
 # and must have the same version as the API.
 fastapi==0.163.2
-httpx2==2.16.2
+httpx2==2.18.1
 jinja2==3.1.6
 opentelemetry-api==1.45.3
 opentelemetry-exporter-otlp-proto-http==1.45.3
 opentelemetry-sdk==1.45.3
 psycopg-pool==3.3.3
-psycopg[binary]==3.3.9
-pydantic==2.14.3
+psycopg[binary]==3.3.10
+pydantic==2.14.4
 uvicorn==0.54.0

@@ -195,3 +195,23 @@ def test_opentelemetrys_packages_have_one_version_everywhere():
         assert set(versions) == {"api", "sdk", "exporter-otlp-proto-http"}, service
     (version,) = {pin for versions in pins.values() for pin in versions.values()}
     assert version.startswith("1.45.")
+
+
+def test_dependabot_updates_a_package_in_every_service_at_once():
+    """It watches only the root, whose requirements-dev.txt includes each service's
+    requirements.txt, so no pull request changes one service and not the others."""
+    pip = next(
+        entry
+        for entry in yaml.safe_load(DEPENDABOT)["updates"]
+        if entry["package-ecosystem"] == "pip"
+    )
+    development = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
+    services = {
+        path.relative_to(ROOT).as_posix()
+        for folder in ("apps", "services")
+        for path in (ROOT / folder).glob("*/requirements.txt")
+    }
+
+    assert pip["directory"] == "/"
+    assert "directories" not in pip
+    assert services == set(re.findall(r"^-r (\S+)$", development, flags=re.MULTILINE))
