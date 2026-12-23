@@ -15,7 +15,9 @@ order things happened. One event can give several steps, always in the same orde
 | ``incident_opened``, ``incident_closed`` | incident |
 
 Each step keeps its event's ID, time, actor and correlation ID, and the event's hash
-and the hash before it, so it can be matched against ``verify-chain``. The dashboard
+and the hash before it, so it can be matched against ``verify-chain``. Where the
+gateway records traces, it also keeps the ID of the trace the event was written in
+(ADR-029). The dashboard
 and the audit commands use this one function, so the screen, the API and the command
 line tell the same story.
 
@@ -31,7 +33,7 @@ from typing import Any
 from pydantic import AwareDatetime, Field, JsonValue
 
 from sentinel_contracts.actions import Contract
-from sentinel_contracts.audit import AuditEventType
+from sentinel_contracts.audit import AuditEventType, split_trace_id
 from sentinel_contracts.identifiers import CorrelationId, EventId, Sha256
 from sentinel_contracts.incidents import incident_id
 
@@ -80,6 +82,9 @@ class TimelineStep(Contract):
     previous_event_hash: Sha256 | None = Field(
         default=None, description="The hash of the event before it in the trail"
     )
+    trace_id: str | None = Field(
+        default=None, description="The trace the event was written in, if one was kept"
+    )
 
 
 class Timeline(Contract):
@@ -118,7 +123,7 @@ def build_timeline(correlation_id: str, events: Iterable[Any]) -> Timeline | Non
     summary = _Summary()
     for event in mine:
         kind = AuditEventType(_value(event.event_type))
-        payload = event.payload if isinstance(event.payload, Mapping) else {}
+        payload, trace_id = split_trace_id(_mapping(event.payload))
         for stage, details in _steps(kind, event, payload, summary):
             if len(steps) == MAX_STEPS:
                 break
@@ -134,6 +139,7 @@ def build_timeline(correlation_id: str, events: Iterable[Any]) -> Timeline | Non
                     details=_present(details),
                     event_hash=getattr(event, "event_hash", None),
                     previous_event_hash=getattr(event, "previous_event_hash", None),
+                    trace_id=trace_id,
                 )
             )
     return Timeline(

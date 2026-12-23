@@ -70,7 +70,7 @@ from sentinel_gateway.approvals import (
     ApprovalDesk,
     ApprovalsUnavailable,
 )
-from sentinel_gateway.audit import AuditSink, AuditUnavailable
+from sentinel_gateway.audit import AuditSink, AuditUnavailable, record_event
 from sentinel_gateway.bank import BankClient
 from sentinel_gateway.checks import ActionContext
 from sentinel_gateway.config import Settings
@@ -84,6 +84,7 @@ from sentinel_gateway.history import NO_ACTIVITY
 from sentinel_gateway.incidents import incident_for
 from sentinel_gateway.orchestrator import Orchestrator, Verdict
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
+from sentinel_telemetry import note, span
 
 ACTOR = "sentinel-gateway"
 APPROVAL_SERVICE_ACTOR = "approval-service"
@@ -240,23 +241,33 @@ class Settlement:
             return 0
         closed = 0
         for item in settled:
-            approval_id = item.approval.approval_id
-            try:
-                closure = self.settle(item)
-            except Exception:
-                log.exception("could not settle %s; trying again later", approval_id)
-                continue
-            if closure is None:
-                continue
-            try:
-                self._approvals.close_request(approval_id, closure)
-            except ApprovalsUnavailable as exc:
-                log.warning(
-                    "could not close %s; trying again later: %s", approval_id, exc
-                )
-                continue
-            closed += 1
+            # A trace of its own: staff may decide long after the request that was
+            # held. The correlation ID joins the two traces.
+            with span(
+                "settle held action",
+                correlation_id=item.approval.correlation_id,
+                approval_id=item.approval.approval_id,
+            ):
+                closed += self._settle_and_close(item)
         return closed
+
+    def _settle_and_close(self, item: SettledApproval) -> bool:
+        """Settle one action and tell the approval service; whether both were done."""
+        approval_id = item.approval.approval_id
+        try:
+            closure = self.settle(item)
+        except Exception:
+            log.exception("could not settle %s; trying again later", approval_id)
+            return False
+        if closure is None:
+            return False
+        note(outcome=closure.outcome.value)
+        try:
+            self._approvals.close_request(approval_id, closure)
+        except ApprovalsUnavailable as exc:
+            log.warning("could not close %s; trying again later: %s", approval_id, exc)
+            return False
+        return True
 
     def settle(self, item: SettledApproval) -> ApprovalClosure | None:
         """Pay or stop one settled action and say what was done, or None when
@@ -576,7 +587,8 @@ class Settlement:
         policy_version: str | None = None,
     ) -> None:
         try:
-            self._audit.record(
+            record_event(
+                self._audit,
                 AuditRecord(
                     correlation_id=correlation_id,
                     event_type=event_type,
@@ -585,7 +597,7 @@ class Settlement:
                     policy_version=policy_version,
                     payload=payload,
                     created_at=self._now(),
-                )
+                ),
             )
         except Exception as exc:
             raise AuditUnavailable(f"could not write {event_type.value}") from exc

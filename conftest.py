@@ -12,6 +12,9 @@ never left untested by accident.
 database's own, such as Render's default user (ADR-027): it can create roles but is
 not a superuser, so the setup commands are tested the way the public demo runs them.
 It needs AUDIT_TEST_DATABASE_URL, as the other PostgreSQL tests do.
+
+``spans`` records traces for one test (US-09.1, ADR-029). Without it nothing is traced,
+as in a service with no collector set.
 """
 
 import json
@@ -69,6 +72,26 @@ def opa_with_token():
     ]
     for url in _serve(arguments, port, env={"OPA_TOKEN": OPA_TEST_TOKEN}):
         yield url, OPA_TEST_TOKEN
+
+
+@pytest.fixture
+def spans(monkeypatch):
+    """Record every span while the test runs; ``spans()`` returns the finished ones."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(shutdown_on_exit=False)
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    # OpenTelemetry lets a process choose its provider only once; the tests need one
+    # that goes away again.
+    monkeypatch.setattr(trace, "_TRACER_PROVIDER", provider)
+    yield exporter.get_finished_spans
+    provider.shutdown()
 
 
 @pytest.fixture

@@ -26,6 +26,8 @@ from collections import deque
 from typing import Any, Protocol, TextIO
 
 from sentinel_contracts import AuditRecord
+from sentinel_contracts.audit import TRACE_ID
+from sentinel_telemetry import span, trace_id
 
 
 class AuditUnavailable(Exception):
@@ -36,6 +38,17 @@ class AuditSink(Protocol):
     def record(self, event: AuditRecord) -> None:
         """Store one record, or raise an exception if that is not possible."""
         ...
+
+
+def record_event(sink: AuditSink, event: AuditRecord) -> None:
+    """Write one event to the audit trail, with the ID of the trace it was written in
+    when the gateway records traces (ADR-029)."""
+    with span(f"audit {event.event_type.value}"):
+        found = trace_id()
+        if found is not None:
+            payload = {**event.payload, TRACE_ID: found}
+            event = event.model_copy(update={"payload": payload})
+        sink.record(event)
 
 
 class JsonLinesAuditSink:

@@ -60,10 +60,13 @@ from sentinel_contracts import (
     StaffChange,
     StaffMember,
 )
+from sentinel_telemetry import start
 
 SERVICE_KEY_HEADER = "X-Service-Key"
 MAX_BODY_BYTES = 64 * 1024
 MAX_ERRORS_SHOWN = 3
+SETTLED_PATH = "/v1/held/settled"
+"""Asked by every gateway every few seconds, so it is not traced."""
 _HTTP_CODES = {
     404: "not_found",
     405: "method_not_allowed",
@@ -155,6 +158,7 @@ def create_app(
             "A held refund is decided in two steps by two people."
         ),
         lifespan=lifespan,
+        telemetry=start("approval-service", __version__, quiet=[SETTLED_PATH]),
     )
     app.add_middleware(BodyLimit, limit=MAX_BODY_BYTES)
     _add_error_handlers(app)
@@ -193,7 +197,7 @@ def create_app(
             response.status_code = 200
         return ticket
 
-    @app.get("/v1/held/settled", tags=["gateway"], response_model=list[SettledApproval])
+    @app.get(SETTLED_PATH, tags=["gateway"], response_model=list[SettledApproval])
     def settled(
         _: Gateway, limit: Annotated[int, Query(ge=1, le=100)] = 50
     ) -> list[SettledApproval]:

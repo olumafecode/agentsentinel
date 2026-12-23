@@ -29,8 +29,9 @@ COPY services/rag-service/requirements.txt ./requirements.txt
 RUN pip install -r requirements.txt
 
 COPY libs/sentinel-contracts ./libs/sentinel-contracts
+COPY libs/sentinel-telemetry ./libs/sentinel-telemetry
 COPY services/rag-service ./services/rag-service
-RUN pip install --no-deps ./libs/sentinel-contracts ./services/rag-service \
+RUN pip install --no-deps ./libs/sentinel-contracts ./libs/sentinel-telemetry ./services/rag-service \
     && rm -rf ./libs ./services
 
 # The policy documents the service retrieves from and cites, with their README,

@@ -64,6 +64,7 @@ class ToldStep:
     correlation_id: str
     event_hash: str | None
     previous_event_hash: str | None
+    trace_id: str | None
     sentences: list[str] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)
     links: list[Link] = field(default_factory=list)
@@ -92,6 +93,7 @@ def tell(timeline: Timeline) -> Story:
                 correlation_id=step.correlation_id,
                 event_hash=step.event_hash,
                 previous_event_hash=step.previous_event_hash,
+                trace_id=step.trace_id,
                 sentences=[s for s in sentences if s],
                 facts=facts,
                 links=links,

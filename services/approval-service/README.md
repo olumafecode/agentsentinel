@@ -154,7 +154,7 @@ Vera's full set of scenarios also refunds part of the same order (UC-06). On a s
 From the repository root, after `py -m pip install -r requirements-dev.txt`:
 
 ```
-py -m pip install --no-deps -e libs/sentinel-contracts -e services/approval-service
+py -m pip install --no-deps -e libs/sentinel-contracts -e libs/sentinel-telemetry -e services/approval-service
 py -m uvicorn approval_service.main:create_app --factory --port 8004
 ```
 

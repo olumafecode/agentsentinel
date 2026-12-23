@@ -29,6 +29,7 @@ from sentinel_contracts import (
     ExplanationSource,
     FallbackReason,
 )
+from sentinel_telemetry import span
 
 FALLBACK_MODEL = "fallback-1.0"
 MAX_FALLBACK_SECTIONS = 4
@@ -69,7 +70,8 @@ class Explainer:
 
     def _explain(self, request: ExplainRequest) -> Explanation:
         try:
-            retrieved = self._retriever.search(query_for(request))
+            with span("search policy sections"):
+                retrieved = self._retriever.search(query_for(request))
         except Exception:
             # Whatever stops the search, the template still explains the decision.
             log.warning("could not search the policy sections", exc_info=True)
@@ -78,7 +80,10 @@ class Explainer:
         if self._chat is None:
             return self._fallback(request, ids, FallbackReason.LLM_NOT_CONFIGURED)
         try:
-            raw = self._chat.complete(SYSTEM_PROMPT, user_prompt(request, retrieved))
+            with span("ask language model", model=self._chat.name):
+                raw = self._chat.complete(
+                    SYSTEM_PROMPT, user_prompt(request, retrieved)
+                )
         except LLMUnavailable as error:
             log.warning("no explanation from %s: %s", self._chat.name, error)
             return self._fallback(request, ids, FallbackReason.LLM_UNAVAILABLE)

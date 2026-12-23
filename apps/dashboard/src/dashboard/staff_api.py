@@ -19,6 +19,7 @@ from sentinel_contracts import (
     SignedIn,
     StaffMember,
 )
+from sentinel_telemetry.outgoing import traced_client
 
 _DETAILS = TypeAdapter(list[ApprovalDetail])
 _STAFF = TypeAdapter(list[StaffMember])
@@ -51,7 +52,7 @@ class StaffApi:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or traced_client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
         )
 

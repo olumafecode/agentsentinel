@@ -4,8 +4,13 @@ import importlib.util
 import re
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+OBSERVABILITY = yaml.safe_load(
+    (ROOT / "docker-compose.observability.yml").read_text(encoding="utf-8")
+)
 IMAGES_WORKFLOW = (ROOT / ".github" / "workflows" / "images.yml").read_text(
     encoding="utf-8"
 )
@@ -127,3 +132,66 @@ def test_every_service_image_is_built_from_this_repository_except_postgres():
     )
 
     assert [image.split(":")[0] for image in pulled] == ["pgvector/pgvector"]
+
+
+def test_grafana_gets_a_trace_from_every_service_that_records_them():
+    """docker-compose.observability.yml (US-09.1, ADR-029) names each service by the
+    name the service gives itself in its traces."""
+    traced = {
+        name
+        for folder in ("apps", "services")
+        for path in (ROOT / folder).glob("*/src/*/main.py")
+        for name in re.findall(
+            r'telemetry=start\(\s*"([a-z-]+)"', path.read_text(encoding="utf-8")
+        )
+    }
+    added = OBSERVABILITY["services"]
+
+    assert len(traced) == 6
+    assert set(added) == traced | {"observability"}
+    assert traced <= set(yaml.safe_load(COMPOSE)["services"])
+    for name in traced:
+        assert added[name] == {
+            "environment": {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://observability:4318"}
+        }
+
+
+def test_grafana_has_a_fixed_version_and_is_reachable_only_from_this_machine():
+    grafana = OBSERVABILITY["services"]["observability"]
+
+    assert re.fullmatch(r"grafana/otel-lgtm:\d+\.\d+\.\d+", grafana["image"])
+    assert grafana["ports"] == ["127.0.0.1:3000:3000"]
+
+
+def test_nothing_is_traced_unless_the_observability_file_is_used():
+    deployments = [
+        ROOT / "docker-compose.yml",
+        *(ROOT / "k8s").rglob("*.yaml"),
+        *(ROOT / "render").glob("*.yaml"),
+        *(ROOT / "render").glob("*.py"),
+        *(ROOT / name for name in DOCKERFILES),
+    ]
+
+    assert len(deployments) > 20
+    for path in deployments:
+        assert "OTEL_" not in path.read_text(encoding="utf-8"), path
+
+
+def test_opentelemetrys_packages_have_one_version_everywhere():
+    """The SDK and the exporter work only with the API of their own version, and
+    FastAPI needs that API to stay below 1.46 (ADR-029)."""
+    pins = {}
+    for path in ROOT.glob("*/*/requirements.txt"):
+        found = re.findall(
+            r"^opentelemetry-(\S+)==(\S+)$",
+            path.read_text(encoding="utf-8"),
+            flags=re.MULTILINE,
+        )
+        if found:
+            pins[path.parent.name] = dict(found)
+
+    assert len(pins) == 6
+    for service, versions in pins.items():
+        assert set(versions) == {"api", "sdk", "exporter-otlp-proto-http"}, service
+    (version,) = {pin for versions in pins.values() for pin in versions.values()}
+    assert version.startswith("1.45.")

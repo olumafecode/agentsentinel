@@ -7,8 +7,8 @@ name = "risk-engine"
 version = "0.1.0"
 description = "Scores an action and its recent sequence with the trained risk model"
 requires-python = ">=3.12"
-# Exact versions are pinned in requirements.txt. sentinel-contracts (libs/sentinel-contracts)
-# comes from this repository and is installed alongside, never from PyPI.
+# Exact versions are pinned in requirements.txt. sentinel-contracts and sentinel-telemetry
+# (libs) come from this repository and are installed alongside, never from PyPI.
 dependencies = [
     "fastapi>=0.115",
     "joblib>=1.4",

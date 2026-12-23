@@ -33,6 +33,7 @@ from sentinel_contracts import (
     verify_token,
 )
 from sentinel_contracts.ownership import OWNERSHIP_PATH, OWNERSHIP_TOOL
+from sentinel_telemetry import start
 
 MAX_BODY_BYTES = 64 * 1024
 
@@ -69,6 +70,7 @@ def create_app(
         title="AgentSentinel demo bank API",
         version=__version__,
         description="Synthetic bank tools. Every tool call needs a gateway execution token.",
+        telemetry=start("demo-bank", __version__),
     )
 
     @app.exception_handler(BankError)

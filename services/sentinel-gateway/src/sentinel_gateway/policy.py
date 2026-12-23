@@ -32,6 +32,7 @@ from sentinel_gateway.checks import (
     Stage,
 )
 from sentinel_gateway.history import Activity
+from sentinel_telemetry.outgoing import traced_client
 
 DECISION_PATH = "/v1/data/agentsentinel/gateway/decision"
 """Where OPA serves the gateway's decision document (policies/opa/agentsentinel/gateway)."""
@@ -131,7 +132,7 @@ class OpaClient:
         self._base_url = base_url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {token}"} if token else {}
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or traced_client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
         )
 

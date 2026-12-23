@@ -31,6 +31,7 @@ from risk_engine.card import ModelCard
 from risk_engine.config import Settings
 from risk_engine.model import RiskModel
 from sentinel_contracts import RiskAssessment, ScoreRequest
+from sentinel_telemetry import start
 
 MAX_BODY_BYTES = 1024 * 1024
 """Enough for a full history of 500 actions."""
@@ -93,6 +94,7 @@ def create_app(
         title="AgentSentinel risk engine",
         version=__version__,
         description="Scores an action and its recent sequence. The score is advisory.",
+        telemetry=start("risk-engine", __version__),
     )
 
     @app.exception_handler(RequestError)

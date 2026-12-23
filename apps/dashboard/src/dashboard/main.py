@@ -78,6 +78,7 @@ from sentinel_contracts import (
     build_timeline,
 )
 from sentinel_contracts.timeline import MAX_STEPS
+from sentinel_telemetry import start
 
 SOURCE = "https://github.com/olumafecode/agentsentinel"
 """Where the footer's build links to."""
@@ -259,6 +260,7 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
         lifespan=lifespan,
+        telemetry=start("dashboard", __version__, quiet=["/static/style.css"]),
     )
     app.add_middleware(SecurityHeaders)
     app.mount(

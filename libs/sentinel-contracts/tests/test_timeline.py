@@ -1,6 +1,6 @@
 """An action's timeline, built from its audit events (US-06b.2, ADR-025)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from sentinel_contracts import AuditEventType
+from sentinel_contracts.audit import split_trace_id
 from sentinel_contracts.timeline import (
     MAX_STEPS,
     Timeline,
@@ -311,6 +312,35 @@ def test_every_step_carries_its_events_time_actor_id_and_hashes():
         assert step.event_hash == event.event_hash
         assert step.previous_event_hash == event.previous_event_hash
     assert timeline.steps[7].actor == "explanation-service"
+
+
+def test_a_step_names_its_events_trace_and_keeps_it_out_of_the_details():
+    traces = {1: "a" * 32, 2: "a" * 32, 4: "b" * 32}
+    events = [
+        replace(event, payload={**event.payload, "trace_id": traces[event.position]})
+        if event.position in traces
+        else event
+        for event in held_refund()
+    ]
+    timeline = build_timeline(ACTION, events)
+    untraced = build_timeline(ACTION, held_refund())
+
+    assert timeline is not None
+    assert untraced is not None
+    for step in timeline.steps:
+        assert step.trace_id == traces.get(int(step.event_id.removeprefix("EVT-")))
+    assert {step.trace_id for step in untraced.steps} == {None}
+    assert [step.details for step in timeline.steps] == [
+        step.details for step in untraced.steps
+    ]
+
+
+@pytest.mark.parametrize("found", [None, "", 7, ["a" * 32]])
+def test_a_trace_id_that_is_not_text_is_left_out(found):
+    rest, trace_id = split_trace_id({"trace_id": found, "status": "succeeded"})
+
+    assert rest == {"status": "succeeded"}
+    assert trace_id is None
 
 
 def test_the_request_steps_hold_who_asked_the_tool_call_and_each_details_origin():

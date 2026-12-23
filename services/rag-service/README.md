@@ -109,7 +109,7 @@ The free plan allows this model 30 requests and 8,000 tokens a minute and 1,000 
 From the repository root, after `py -m pip install -r requirements-dev.txt`:
 
 ```
-py -m pip install --no-deps -e libs/sentinel-contracts -e services/rag-service
+py -m pip install --no-deps -e libs/sentinel-contracts -e libs/sentinel-telemetry -e services/rag-service
 py -m rag_service download-model
 $env:RAG_SERVICE_KEY = "<a key of at least 32 characters>"
 py -m uvicorn rag_service.main:create_app --factory --port 8003

@@ -259,6 +259,53 @@ def test_the_timeline_replays_from_postgresql_and_its_chain_verifies(
         store.close()
 
 
+def test_a_traced_incident_names_its_traces_and_its_chain_verifies(
+    make_stack, audit_roles, spans, capsys
+):
+    """US-09, criterion 2. The request that was held is one trace, and paying it after
+    staff approved it is another. The hashes cover the trace IDs."""
+    store = AuditStore.connect(audit_roles.gateway, wait=True)
+    reader = PostgresAuditReader.connect(audit_roles.reader)
+    try:
+        stack = make_stack(audit=store)
+        stack.dashboard_audit = reader
+        prior_incident(stack)
+        auditor = stack.screens(AUDITOR)
+
+        _, correlation_id = open_by_correlation_id(auditor)
+        steps = json.loads(auditor.open(f"/timelines/{correlation_id}.json"))["steps"]
+        page = auditor.open(f"/timelines/{correlation_id}")
+        code = audit_command(
+            ["timeline", correlation_id, "--database-url", audit_roles.gateway]
+        )
+
+        assert [step["stage"] for step in steps] == EVERY_STEP
+        settled = EVERY_STEP.index("explanation") + 1
+        (asked,) = {step["trace_id"] for step in steps[:settled]}
+        (paid,) = {step["trace_id"] for step in steps[settled:]}
+        assert asked != paid
+        for trace_id, first in (
+            (asked, "POST /v1/actions/evaluate"),
+            (paid, "settle held action"),
+        ):
+            (root,) = [
+                span
+                for span in spans()
+                if span.parent is None and f"{span.context.trace_id:032x}" == trace_id
+            ]
+            assert root.name == first
+            assert root.attributes["agentsentinel.correlation_id"] == correlation_id
+        assert page.count(f"trace ID <code>{asked}</code>") == settled
+        assert page.count(f"trace ID <code>{paid}</code>") == len(steps) - settled
+        assert not any("trace_id" in step["details"] for step in steps)
+        assert code == 0
+        assert "the chain is intact" in capsys.readouterr().err
+        assert all("trace_id" in event.payload for event in store.events())
+    finally:
+        reader.close()
+        store.close()
+
+
 def test_a_changed_event_in_the_timeline_fails_the_chain_check(
     make_stack, audit_roles, capsys
 ):

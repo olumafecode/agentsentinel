@@ -53,7 +53,7 @@ Scrum, with Sprint 0 (one week), four delivery sprints and a release week betwee
 
 ```
 apps/              dashboard, banking agent (Vera), demo bank API
-libs/              shared code used by more than one service (sentinel-contracts)
+libs/              shared code used by more than one service (sentinel-contracts, sentinel-telemetry)
 services/          sentinel gateway, risk engine, RAG service, approval service, audit service
 policies/opa/      bank rules as code, with tests
 data/              synthetic data, the labelled dataset for the risk model, policy documents
@@ -97,6 +97,16 @@ Vera runs only on demand, so `docker compose up --build` does not build her imag
 Staff sign in to the dashboard with a staff ID and the matching `STAFF_PASSWORD_` value in `.env`: `USRRAPP001` (approval maker), `USRRAPP002` (approval checker), `USRRAV001` (analyst), `USRASA001` (administrator) and `USRAUDIT001` (auditor). A refund Vera asks for above 200.00 USD waits there for the maker and then the checker. See `apps/dashboard/README.md` and `services/approval-service/README.md`.
 
 The risk engine and the explanation service publish no port; only services inside the stack can reach them. See `services/risk-engine/README.md` and `services/rag-service/README.md`.
+
+To follow one action through every service, start the stack with Grafana as well (US-09, ADR-029). Name both Compose files once in your terminal, and every `docker compose` command after that uses both:
+
+```
+$env:COMPOSE_FILE = "docker-compose.yml;docker-compose.observability.yml"
+docker compose up --build --wait
+docker compose run --rm --build vera
+```
+
+That is for PowerShell; on macOS or Linux the first line is `export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml`. Grafana is then at http://localhost:3000, with no sign-in. See `libs/sentinel-telemetry/README.md` for how to find an action's trace. To go back to the stack without Grafana, run `docker compose down`, then open a new terminal.
 
 The same stack also runs on a local Kubernetes cluster with k3d, from the same images and `.env` (US-23a): `py k8s/cluster.py up`, then `py k8s/cluster.py scenarios`. See `k8s/README.md`.
 

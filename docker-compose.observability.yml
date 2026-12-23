@@ -1,0 +1,48 @@
+# Traces of the local stack in Grafana (US-09, ADR-029). Optional: it goes on top of
+# docker-compose.yml, which works the same without it. In the terminal you use, name
+# both files once, and every docker compose command after that uses both:
+#
+#   $env:COMPOSE_FILE = "docker-compose.yml;docker-compose.observability.yml"    PowerShell
+#   export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml      macOS, Linux
+#
+#   docker compose up --build --wait          start everything, with Grafana
+#   docker compose run --rm --build vera      run Vera's scenarios, to have traces to see
+#   docker compose down                       stop everything; the traces are not kept
+#
+# Grafana is on http://localhost:3000 and asks for no sign-in, so it is published only
+# on 127.0.0.1. For this machine only: it is not part of the public demo or of the
+# Kubernetes profile.
+
+x-traced: &traced
+  environment:
+    # Where the services send their traces. Without it they record none.
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://observability:4318
+
+services:
+  # An OpenTelemetry collector with Tempo, Prometheus, Loki and Grafana in one image,
+  # which Grafana Labs makes for development and demonstrations. No service waits for
+  # it: while it is down, traces are lost and nothing else changes.
+  observability:
+    image: grafana/otel-lgtm:0.43.0
+    environment:
+      # Grafana reports how it is used and looks for updates unless told not to.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      # The image writes this file once all its parts have started.
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+      start_period: 20s
+    restart: unless-stopped
+
+  approval-service: *traced
+  dashboard: *traced
+  demo-bank: *traced
+  gateway: *traced
+  rag-service: *traced
+  risk-engine: *traced

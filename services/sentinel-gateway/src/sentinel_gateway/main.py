@@ -75,6 +75,7 @@ from sentinel_gateway.registry import AgentRegistry, ToolRegistry
 from sentinel_gateway.risk import RiskClient, RiskEngine
 from sentinel_gateway.service import ApprovalRequester, Gateway
 from sentinel_gateway.settlement import Settlement, SettlementWorker, trail_for
+from sentinel_telemetry import start
 
 MAX_BODY_BYTES = 64 * 1024
 CORRELATION_HEADER = "X-Correlation-ID"
@@ -294,6 +295,7 @@ def create_app(
         version=__version__,
         description="Every protected action an agent proposes is decided here first.",
         lifespan=lifespan,
+        telemetry=start("gateway", __version__, own_traces=True),
     )
     app.state.explanations = explanations
     app.state.settlement = settlement

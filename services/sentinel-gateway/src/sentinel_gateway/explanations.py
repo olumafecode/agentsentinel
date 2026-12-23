@@ -24,6 +24,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -40,8 +41,10 @@ from sentinel_contracts import (
     ReasonCode,
 )
 from sentinel_contracts.explanations import MAX_FINDINGS
-from sentinel_gateway.audit import AuditSink
+from sentinel_gateway.audit import AuditSink, record_event
 from sentinel_gateway.checks import CheckRecord
+from sentinel_telemetry import span
+from sentinel_telemetry.outgoing import traced_client
 
 EXPLAIN_PATH = "/v1/explain"
 SERVICE_KEY_HEADER = "X-Service-Key"
@@ -94,7 +97,7 @@ class RagClient:
         self._base_url = base_url.rstrip("/")
         self._headers = {SERVICE_KEY_HEADER: service_key} if service_key else {}
         self._owns_client = client is None
-        self._client = client or httpx2.Client(
+        self._client = client or traced_client(
             timeout=httpx2.Timeout(timeout_seconds), follow_redirects=False
         )
 
@@ -237,7 +240,8 @@ class ExplanationRecorder:
                 return
             self._pending += 1
         try:
-            self._executor.submit(self._run, request)
+            # The context holds the trace, so the explanation joins its decision's.
+            self._executor.submit(copy_context().run, self._run, request)
         except RuntimeError:
             # Shut down between the check above and here.
             with self._idle:
@@ -274,6 +278,10 @@ class ExplanationRecorder:
                 self._idle.notify_all()
 
     def _record(self, request: ExplainRequest) -> None:
+        with span("explain decision", correlation_id=request.correlation_id):
+            self._explain_and_record(request)
+
+    def _explain_and_record(self, request: ExplainRequest) -> None:
         try:
             explanation = self._service.explain(request)
         except ExplanationUnavailable as exc:
@@ -283,14 +291,15 @@ class ExplanationRecorder:
             log.exception("no explanation for %s", request.correlation_id)
             return
         try:
-            self._audit.record(
+            record_event(
+                self._audit,
                 AuditRecord(
                     correlation_id=request.correlation_id,
                     event_type=AuditEventType.EXPLANATION_GENERATED,
                     actor=ACTOR,
                     payload=explanation.model_dump(mode="json"),
                     created_at=datetime.fromtimestamp(self._clock(), tz=UTC),
-                )
+                ),
             )
         except Exception:
             # The decision and its trail are already complete; the explanation is lost.

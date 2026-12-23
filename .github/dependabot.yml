@@ -22,6 +22,11 @@ updates:
     ignore:
       # Ruff stays at 0.16.9, the version in .pre-commit-config.yaml and ci.yml
       - dependency-name: "ruff"
+      # FastAPI, up to 0.165.1, fails on every request with opentelemetry-api 1.46.0, and
+      # the SDK and the exporter must have the API's version (ADR-029). Once FastAPI
+      # works with a newer one, remove this and raise all three together.
+      - dependency-name: "opentelemetry-*"
+        versions: [">=1.46"]
       # Only the minimum setuptools version needed to build each package; raise it in
       # every pyproject.toml together if a package ever needs a newer one.
       - dependency-name: "setuptools"
@@ -61,3 +66,6 @@ updates:
       # searches without an index.
       - dependency-name: "pgvector/pgvector"
         update-types: ["version-update:semver-major"]
+      # Grafana's image in docker-compose.observability.yml. It is for one developer's
+      # machine, is close to 1 GB and has a new release every week; raise it by hand.
+      - dependency-name: "grafana/otel-lgtm"
