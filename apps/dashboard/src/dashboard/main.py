@@ -40,6 +40,7 @@ from urllib.parse import urlencode
 import httpx2
 import jinja2
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -55,7 +56,7 @@ from dashboard.audit import (
     PostgresAuditReader,
 )
 from dashboard.config import Settings
-from dashboard.health import ServiceHealth, trail_tile
+from dashboard.health import ServiceHealth
 from dashboard.policy import load_policy
 from dashboard.security import (
     SESSION_COOKIE,
@@ -79,6 +80,7 @@ from sentinel_contracts import (
 )
 from sentinel_contracts.timeline import MAX_STEPS
 from sentinel_telemetry import start
+from sentinel_telemetry.readiness import Dependency, all_ready
 
 SOURCE = "https://github.com/olumafecode/agentsentinel"
 """Where the footer's build links to."""
@@ -244,6 +246,8 @@ def create_app(
         },
         client=health_client,
     )
+    signs_in = Dependency("the approval service", api.ready)
+    trail = Dependency("the audit trail", audit.ready) if audit is not None else None
     templates = Jinja2Templates(env=_environment(settings.build_sha))
 
     @asynccontextmanager
@@ -381,14 +385,8 @@ def create_app(
     @app.exception_handler(ApiUnavailable)
     async def unavailable(request: Request, exc: ApiUnavailable) -> Response:
         log.warning("the approval service is unavailable: %s", exc)
-        return page(
-            request,
-            "error.html",
-            None,
-            status_code=503,
-            title="The approval service is not available",
-            message="Nothing can be shown or decided until it is back. Try again in a moment.",
-        )
+        tiles = await run_in_threadpool(health.check_all, trail)
+        return page(request, "unavailable.html", None, status_code=503, tiles=tiles)
 
     @app.exception_handler(FormRefused)
     async def form_refused(request: Request, exc: FormRefused) -> Response:
@@ -431,11 +429,14 @@ def create_app(
     @app.get("/readyz", include_in_schema=False)
     def readyz() -> JSONResponse:
         """Ready when the approval service answers. The audit trail is reported but
-        not required: without it, only the audit pages and explanations are missing."""
-        approvals = api.ready()
+        not required: without it, only the audit pages and explanations are missing.
+        Both are asked at once, for at most a second and a half."""
+        approvals, *others = all_ready(
+            [signs_in] if trail is None else [signs_in, trail]
+        )
         audit_state = "not_configured"
-        if audit is not None:
-            audit_state = "ready" if audit.ready() else "unavailable"
+        if others:
+            audit_state = "ready" if others[0] else "unavailable"
         return JSONResponse(
             {
                 "status": "ready" if approvals else "not_ready",
@@ -861,9 +862,8 @@ def create_app(
             "risk": risk if risk in RISK_BANDS else "",
         }
         older_than = int(before) if before.isdigit() and len(before) < 16 else None
-        tiles = [*health.check(), trail_tile(audit)]
         context: dict[str, Any] = {
-            "tiles": tiles,
+            "tiles": health.check_all(trail),
             "waiting": waiting,
             "waiting_shown": WAITING_SHOWN,
             "agents": [],

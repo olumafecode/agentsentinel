@@ -40,7 +40,7 @@ Every service has three probes, so Kubernetes knows when to send it traffic and 
 | Liveness | `/healthz` (OPA: `/health`) every 10 seconds | Restarted after 30 seconds without an answer. It asks only the service itself, never another one, so a service is not restarted because something it depends on is down |
 | Readiness | The same check as its Compose health check: `/readyz` (OPA: `/health?bundles=true`), every 5 seconds with 3 to answer | Not ready after three misses: its Service stops sending it traffic until it answers again |
 
-What "ready" means is each service's own rule, as in Compose. The gateway is ready when the audit trail can be written and the bank policy answers; the risk engine, the explanation service and the approval service are reported but do not decide it (ADR-018, ADR-019, ADR-020). PostgreSQL is checked with `pg_isready` over TCP on 127.0.0.1, and has five minutes for its first start. The setup jobs and Vera's job finish, so they have no probes.
+What "ready" means is each service's own rule, as in Compose. The gateway is ready when the audit trail can be written and the bank policy answers; the risk engine, the explanation service, the approval service and the demo bank are reported but do not decide it (ADR-018, ADR-019, ADR-020, US-09.5). It answers within a second and a half even when one of them does not, so the probe hears what is missing. PostgreSQL is checked with `pg_isready` over TCP on 127.0.0.1, and has five minutes for its first start. The setup jobs and Vera's job finish, so they have no probes.
 
 ## Scaling
 

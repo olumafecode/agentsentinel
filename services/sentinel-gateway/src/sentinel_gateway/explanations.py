@@ -46,15 +46,13 @@ from sentinel_gateway.checks import CheckRecord
 from sentinel_gateway.measures import explained
 from sentinel_telemetry import span
 from sentinel_telemetry.outgoing import traced_client
+from sentinel_telemetry.readiness import ANSWER_SECONDS
 
 EXPLAIN_PATH = "/v1/explain"
 SERVICE_KEY_HEADER = "X-Service-Key"
 DEFAULT_TIMEOUT_SECONDS = 20.0
 """Longer than the explanation service's slowest answer: it waits up to 8 seconds
 for its language model and 5 for its database before it falls back."""
-READY_TIMEOUT_SECONDS = 0.5
-"""Kept short: the gateway's own readiness probe also waits for OPA and the risk
-engine, and must answer within the 3 seconds Docker Compose allows it."""
 DEFAULT_WORKERS = 2
 MAX_PENDING = 100
 ACTOR = "rag-service"
@@ -135,7 +133,7 @@ class RagClient:
 
     def ready(self) -> bool:
         # A client passed in, such as a test client, keeps its own timeouts.
-        timeout = {"timeout": READY_TIMEOUT_SECONDS} if self._owns_client else {}
+        timeout = {"timeout": ANSWER_SECONDS} if self._owns_client else {}
         try:
             response = self._client.get(f"{self._base_url}/readyz", **timeout)
         except httpx2.HTTPError:

@@ -1,0 +1,20 @@
+<section aria-labelledby="services-heading">
+  <h2 id="services-heading">Services</h2>
+  <p>Opening this page asks every service whether it is ready. On the free hosting a service sleeps after 15 minutes without use and wakes when asked, which takes up to a minute, so if one has no answer yet, press Refresh in a minute.</p>
+  <table>
+    <caption>{{ tiles | selectattr("health", "equalto", "ready") | list | length }} of {{ tiles | length }} services ready</caption>
+    <thead>
+      <tr><th scope="col">Service</th><th scope="col">What it does</th><th scope="col">Status</th><th scope="col">Answered in</th></tr>
+    </thead>
+    <tbody>
+      {% for tile in tiles %}
+      <tr>
+        <td>{{ tile.name }}</td>
+        <td>{{ tile.does }}</td>
+        <td>{% if tile.health == "ready" %}{{ word(HEALTH, tile.health) }}{% else %}<strong>{{ word(HEALTH, tile.health) }}</strong>{% endif %}{% if tile.detail %} <span class="hint">{{ tile.detail }}</span>{% endif %}</td>
+        <td>{% if tile.seconds is not none %}{{ "%.2f" | format(tile.seconds) }} s{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>

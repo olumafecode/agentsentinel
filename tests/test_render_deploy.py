@@ -471,6 +471,7 @@ class Internet:
                     "risk": "ready",
                     "explanations": "ready",
                     "approvals": "ready",
+                    "bank": "ready",
                 }
             ),
             "Dashboard": ok(

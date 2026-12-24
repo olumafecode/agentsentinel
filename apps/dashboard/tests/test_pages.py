@@ -930,6 +930,9 @@ class TestService:
         page = browser.get("/approvals")
         assert page.status_code == 503
         assert "The approval service is not available" in page.text
+        panel = page.text.split('id="services-heading"')[1].split("</section>")[0]
+        assert "<td>Approval service</td>" in panel
+        assert "It could not be reached." in panel
         refused = browser.sign_in(MAKER)
         assert refused.status_code == 503
 

@@ -32,7 +32,7 @@ On the public demo (US-11a, ADR-009, ADR-027) the zones are the same, but Render
 
 | Public address | Answers anyone | Everything else needs |
 |---|---|---|
-| `agentsentinel-dashboard` | The sign-in page, `/healthz` and `/readyz` | A staff sign-in |
+| `agentsentinel-dashboard` | The sign-in page, `/healthz` and `/readyz`; while the approval service is away, also which services answer, as their own open `/readyz` says | A staff sign-in |
 | `agentsentinel-gateway` | `/healthz`, `/readyz` and the API description | Vera's key for an action; an administrator's staff token for quarantine and release |
 | `agentsentinel-approval-service` | `/healthz`, `/readyz`, staff sign-in and the API description | The gateway's service key, or a staff token |
 | `agentsentinel-opa` | `/health` | OPA's bearer token |

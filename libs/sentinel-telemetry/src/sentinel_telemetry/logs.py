@@ -31,7 +31,7 @@ from sentinel_telemetry.tracing import note, trace_id
 
 OURS = (
     *("approval_service", "dashboard", "demo_bank_api"),
-    *("rag_service", "risk_engine", "sentinel_gateway"),
+    *("rag_service", "risk_engine", "sentinel_gateway", "sentinel_telemetry"),
 )
 """The loggers whose INFO lines are kept. Other packages' would tell of every call an
 HTTP client makes; their warnings and errors are kept."""

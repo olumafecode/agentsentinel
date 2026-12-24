@@ -6,6 +6,9 @@ from pathlib import Path
 
 import yaml
 
+from dashboard.health import TIMEOUT_SECONDS as PANEL_SECONDS
+from sentinel_telemetry.readiness import ANSWER_SECONDS
+
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 OBSERVABILITY = yaml.safe_load(
@@ -132,6 +135,19 @@ def test_every_service_image_is_built_from_this_repository_except_postgres():
     )
 
     assert [image.split(":")[0] for image in pulled] == ["pgvector/pgvector"]
+
+
+def test_a_service_says_what_is_missing_before_whoever_asks_gives_up():
+    """The gateway and the dashboard ask others whether they are ready. Their own
+    answer must come before the health check stops waiting for it (US-09.5). The
+    Kubernetes probes wait at least as long (test_kubernetes_manifests.py)."""
+    services = yaml.safe_load(COMPOSE)["services"]
+
+    for name in ("gateway", "dashboard"):
+        check = " ".join(services[name]["healthcheck"]["test"])
+        (waits,) = re.findall(r"/readyz', timeout=(\d+)", check)
+        assert float(waits) > ANSWER_SECONDS, name
+    assert PANEL_SECONDS > ANSWER_SECONDS
 
 
 def test_grafana_hears_from_every_service_that_measures_itself():

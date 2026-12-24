@@ -50,7 +50,7 @@ The dashboard shows the last 30 minutes. When no agent has asked for anything in
 
 A blocked action is not an error. It is answered with HTTP 200 and counted as a decision.
 
-Counts are exact: each query subtracts a counter's earlier value: at the start of the bar, or of the time range. Prometheus's own `rate` and `increase` would miss the first event of a new counter and round between measurements, which shows when a demonstration has only a few actions.
+Counts are exact: each query subtracts the value a counter had before, and a total adds those differences up. When the computer has slept in between, that is the last value measured before it did, so nothing is counted twice; what came before a service was restarted is still counted. Prometheus's own `rate` and `increase` would miss the first event of a new counter and round between measurements, which shows when a demonstration has only a few actions.
 
 ## Follow one action
 

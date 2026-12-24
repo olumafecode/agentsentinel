@@ -1,7 +1,9 @@
-"""The service health panel on the overview (US-22.3, ADR-009).
+"""The service health panel (US-22.3, US-09.5, ADR-009).
 
-Opening the overview asks every service whether it is ready, all at once, and the
-panel shows what each answered and how long it took. On Render's free tier a service
+It is on the overview, and on the page that says the approval service is not available:
+without that service nobody can be signed in, so the overview cannot be opened just when
+the panel is needed. Opening either asks every service whether it is ready, all at once,
+and the panel shows what each answered and how long it took. On Render's free tier a service
 sleeps after 15 minutes without traffic and wakes on the next request, which takes up
 to a minute; the panel's request is that next request, so opening the overview wakes
 every service. A service that has not answered within the timeout is shown as not
@@ -79,6 +81,7 @@ GATEWAY_NEEDS = {
     "risk": "the risk engine",
     "explanations": "the explanation service",
     "approvals": "the approval service",
+    "bank": "the demo bank",
 }
 """What the gateway's readiness reports on, in the order the panel names them."""
 
@@ -113,6 +116,12 @@ class ServiceHealth:
         """Every service's answer, in the order of SERVICES, asked all at once."""
         with ThreadPoolExecutor(max_workers=len(SERVICES)) as pool:
             return list(pool.map(self._ask, SERVICES))
+
+    def check_all(self, trail: Any) -> list[Tile]:
+        """Every service and the audit trail, asked all at once."""
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            trail_answer = pool.submit(trail_tile, trail)
+            return [*self.check(), trail_answer.result()]
 
     def close(self) -> None:
         if self._owns_client:
@@ -161,13 +170,14 @@ class ServiceHealth:
         )
 
 
-def trail_tile(audit: Any) -> Tile:
-    """The audit trail, which the dashboard reads itself as audit_reader."""
+def trail_tile(trail: Any) -> Tile:
+    """The audit trail, which the dashboard reads itself as audit_reader. ``trail`` says
+    whether it is ready; None when it is not set up."""
     name, does = (
         "Audit trail (PostgreSQL)",
         "Keeps every event; read here as audit_reader",
     )
-    if audit is None:
+    if trail is None:
         return Tile(
             name,
             does,
@@ -175,7 +185,7 @@ def trail_tile(audit: Any) -> Tile:
             "Set AUDIT_READER_DATABASE_URL for the dashboard to read it.",
         )
     started = time.monotonic()
-    ready = audit.ready()
+    ready = trail.ready()
     seconds = time.monotonic() - started
     if ready:
         return Tile(name, does, Health.READY, None, seconds)

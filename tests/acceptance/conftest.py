@@ -547,6 +547,13 @@ def audit_roles():
         yield database
 
 
+@pytest.fixture(scope="module")
+def module_audit_roles():
+    """``audit_roles``, one for every test of a module."""
+    with fresh_audit_database(reader=True) as database:
+        yield database
+
+
 @pytest.fixture(scope="session")
 def collector():
     """What the running ``services`` have sent: their spans and metrics."""

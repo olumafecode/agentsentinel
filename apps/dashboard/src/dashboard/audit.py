@@ -282,8 +282,9 @@ class PostgresAuditReader:
 
     def ready(self) -> bool:
         try:
-            self._query("SELECT 1 FROM audit.events LIMIT 1", ())
-        except AuditUnavailable:
+            with self._pool.connection(timeout=2.0) as conn:
+                conn.execute("SELECT 1 FROM audit.events LIMIT 1")
+        except (psycopg.Error, PoolTimeout):
             return False
         return True
 
