@@ -34,6 +34,7 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-028](ADR-028-shared-decision-record.md) | The gateway's record of decisions in PostgreSQL, shared by every replica | Accepted |
 | [ADR-029](ADR-029-observability.md) | Traces, metrics and logs with OpenTelemetry, shown in Grafana on Docker Compose | Accepted |
 | [ADR-030](ADR-030-vera-live-mode.md) | Vera's live mode: a language model plans, and everything after the plan stays the same | Accepted |
+| [ADR-031](ADR-031-text-in-bank-records.md) | Text that someone else wrote inside a bank record is untrusted | Accepted |
 
 ## When to write a new ADR
 
