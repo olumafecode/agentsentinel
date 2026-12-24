@@ -1586,7 +1586,7 @@
       "source": "New story added for delivery",
       "tasks": [
         {
-          "title": "LLM adapter interface with one provider and a mock",
+          "title": "LLM adapter interface with Groq and a mock, using the same GROQ_API_KEY as the explanation service",
           "role": "Developer"
         },
         {
@@ -1594,7 +1594,11 @@
           "role": "Developer"
         },
         {
-          "title": "Spend cap and timeout settings",
+          "title": "Cap on model calls per run and a timeout, set after checking Groq's free limits",
+          "role": "Developer"
+        },
+        {
+          "title": "One setting that switches between live and scripted mode, with scripted as the default",
           "role": "Developer"
         },
         {
@@ -1629,9 +1633,9 @@
       "tests": [],
       "priority": "Must",
       "points": 5,
-      "sprint": "Sprint 4",
+      "sprint": "Sprint 3",
       "milestone": "M5",
-      "source": "Proposal Appendix B, US-09",
+      "source": "Proposal Appendix B, US-09; moved from Sprint 4 to Sprint 3 at the scrum on 23 December 2026",
       "tasks": [
         {
           "title": "OpenTelemetry tracing with correlation IDs",
@@ -1683,7 +1687,15 @@
       "source": "Proposal Section 8.4",
       "tasks": [
         {
-          "title": "Install AgentDojo and route its banking tool calls through the gateway",
+          "title": "One-day spike: install AgentDojo, route one banking task through the gateway and check the model's free limits for a full run",
+          "role": "Developer"
+        },
+        {
+          "title": "Add AgentDojo's banking tools to the tool registry and the OPA policy, denied by default",
+          "role": "Developer"
+        },
+        {
+          "title": "Gateway setting for Setup B that skips the risk check without failing closed, with an ADR",
           "role": "Developer"
         },
         {
@@ -1691,7 +1703,7 @@
           "role": "Developer"
         },
         {
-          "title": "Run Setups B and C",
+          "title": "Run Setups B and C, on a stated subset of tasks if the spike shows a full run does not fit",
           "role": "Developer"
         },
         {
@@ -1738,7 +1750,7 @@
       "source": "Proposal Sections 11 and 12",
       "tasks": [
         {
-          "title": "Scenario suite covering UC-01 to UC-11 with expected outcomes",
+          "title": "Scenario suite that maps UC-01 to UC-11 to their acceptance tests or Vera scenarios, with expected outcomes",
           "role": "Developer"
         },
         {
@@ -1746,7 +1758,7 @@
           "role": "Developer"
         },
         {
-          "title": "Explanation grounding review sheet",
+          "title": "Explanation review sheet for at least 30 explanations",
           "role": "Product Owner"
         },
         {
@@ -1795,19 +1807,23 @@
       "source": "New story added for delivery",
       "tasks": [
         {
-          "title": "Locust load test and p95 report",
+          "title": "Locust load test and p95 report (AT-13)",
           "role": "Developer"
         },
         {
-          "title": "Dependency outage tests for fail-closed behavior",
+          "title": "Evidence that a stopped OPA or risk engine fails closed, from the AT-12 tests",
           "role": "Developer"
         },
         {
-          "title": "Recovery evidence: screenshots and logs",
+          "title": "Recovery evidence for AT-14 and AT-15, from US-23a and US-23b",
           "role": "Developer"
         },
         {
-          "title": "Backup, restore and a timed rebuild",
+          "title": "Measure and shorten the time the services take to reconnect after a database outage",
+          "role": "Developer"
+        },
+        {
+          "title": "Backup, and a timed restore from a database export",
           "role": "Developer"
         }
       ]
@@ -1834,25 +1850,21 @@
       ],
       "tests": [],
       "priority": "Must",
-      "points": 3,
+      "points": 2,
       "sprint": "Sprint 4",
       "milestone": "M6",
-      "source": "Proposal Section 14 (security bypass risk: explicit penetration tests)",
+      "source": "Proposal Section 14 (security bypass risk: explicit penetration tests); re-estimated from 3 to 2 points at the Sprint 4 backlog refinement (17 December 2026)",
       "tasks": [
         {
-          "title": "Bypass test script for Docker Compose and Kubernetes",
+          "title": "Bypass test script for Docker Compose, beside the Kubernetes one from US-23a",
           "role": "Developer"
         },
         {
-          "title": "Token replay and expiry tests",
+          "title": "Evidence for token replay and audit tampering, from the existing tests",
           "role": "Developer"
         },
         {
-          "title": "Audit tamper test",
-          "role": "Developer"
-        },
-        {
-          "title": "Log findings as bugs and fix them",
+          "title": "Log findings as bugs and fix or document them",
           "role": "Developer"
         }
       ]
