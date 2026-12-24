@@ -613,10 +613,10 @@ Traceability: use cases UC-02; FR None; NFR NFR-01, NFR-14; tests None.
 
 Suggested tasks (confirmed at sprint planning):
 1. One-day spike: install AgentDojo, route one banking task through the gateway and check the model's free limits for a full run (Developer)
-2. Add AgentDojo's banking tools to the tool registry and the OPA policy, denied by default (Developer)
-3. Gateway setting for Setup B that skips the risk check without failing closed, with an ADR (Developer)
+2. Give the gateway a registry and policy data for AgentDojo's banking tools, denied by default and kept out of the live gateway (Developer)
+3. Build Setups B and C from the gateway's own checks, with no setting that turns the risk check off, and record how they are measured in an ADR (Developer)
 4. Run Setup A baseline (Developer)
-5. Run Setups B and C, on a stated subset of tasks if the spike shows a full run does not fit (Developer)
+5. Run Setups B and C: a live model on a stated subset of tasks, and all 144 attacks with a scripted agent that always obeys (Developer)
 6. Results table and charts in docs/results (Developer)
 
 ### US-26 Measure the scenario suite against the success targets

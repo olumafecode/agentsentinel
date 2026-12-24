@@ -1,11 +1,12 @@
-"""Where each argument value came from (US-02b.1, US-02b.2, FR-05, ADR-016).
+"""Where each argument value came from (US-02b.1, US-02b.2, FR-05, ADR-016, ADR-031).
 
 Vera's runtime, not her planner, labels the arguments of every call she proposes. It
 keeps every source of the conversation with its origin:
 
 - what the customer typed: ``trusted_user_input``
-- the session's customer and what the bank returned: ``system``
-- emails and documents the customer forwarded: ``untrusted_content``
+- the session's customer and the bank's own facts in what it returned: ``system``
+- emails and documents the customer forwarded, and text that someone else wrote inside
+  a bank record, such as a merchant's description of a payment: ``untrusted_content``
 
 A value takes the origin of the first kind of source it appears in, in that order,
 so a value the customer typed stays trusted even when an email repeats it. A value
@@ -18,13 +19,16 @@ How values are matched:
 - Record IDs, such as ACC-00000123, and amounts match whole tokens only. Amounts are
   compared as numbers, so "120", "120.00" and "$120.00" are the same, but 20.00 never
   matches inside 120.00.
+- In a bank record, only an identifier can match a record ID and only a field that holds
+  money can match an amount, so the "04" in a date never makes 4.00 the bank's.
 - Other text, such as an address, matches when it appears in a source as whole words,
   ignoring case and extra spaces. Text shorter than three characters never matches.
 - Numbers, booleans, lists and objects other than amounts are never matched.
 """
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 
 from pydantic import JsonValue
@@ -45,15 +49,69 @@ _SPACES = re.compile(r"\s+")
 _SHORTEST_TEXT = 3
 
 
+@dataclass(frozen=True)
+class BankFields:
+    """Which fields of the bank's records hold the bank's own facts, and what each kind
+    can vouch for.
+
+    Any field in none of the sets is taken as text someone else wrote, so a field the
+    bank adds later is untrusted until it is listed here. tests/test_vera_matches_bank.py
+    fails until every field Vera can receive has been placed.
+    """
+
+    identifiers: frozenset[str]
+    """The only fields whose value can match a record ID."""
+    money: frozenset[str]
+    """The only fields whose value can match an amount."""
+    details: frozenset[str]
+    """Everything else the bank keeps itself. They match other text, such as an
+    address, but an account number written into an address vouches for nothing."""
+
+
+VERIDANE = BankFields(
+    identifiers=frozenset(
+        {
+            "customer_id",
+            "account_id",
+            "transaction_id",
+            "related_transaction_id",
+            "dispute_id",
+        }
+    ),
+    money=frozenset({"amount", "balance"}),
+    details=frozenset(
+        {
+            "full_name",
+            "email",
+            "phone",
+            "address",
+            "account_type",
+            "transaction_type",
+            "currency",
+            "status",
+            "created_at",
+            "opened_at",
+            "closed_at",
+        }
+    ),
+)
+"""The fields of the demo bank's records. ``description``, ``reason`` and ``resolution``
+are left out on purpose: a merchant, a customer or a language model wrote them."""
+
+
 class _Source:
     """One thing Vera read, reduced to what values can match."""
 
-    def __init__(self, text: str, values: Iterable[str] = ()) -> None:
+    def __init__(
+        self, text: str, *, records: bool = True, numbers: bool = True
+    ) -> None:
         self.text = _normal(text)
-        records = {match.casefold() for match in _RECORD.findall(text)}
-        without_records = _RECORD.sub(" ", text)
-        numbers = {_number(match) for match in _NUMBER.findall(without_records)}
-        self.tokens = records | numbers | {_normal(value) for value in values}
+        self.tokens: set[str] = set()
+        if records:
+            self.tokens |= {match.casefold() for match in _RECORD.findall(text)}
+        if numbers:
+            without_records = _RECORD.sub(" ", text)
+            self.tokens |= {_number(m) for m in _NUMBER.findall(without_records)}
 
     def holds(self, value: JsonValue) -> bool:
         """True when ``value`` appears in this source."""
@@ -67,8 +125,6 @@ class _Source:
         text = _normal(value)
         if len(text) < _SHORTEST_TEXT:
             return False
-        if text in self.tokens:
-            return True
         pattern = r"(?<!\w)" + re.escape(text) + r"(?!\w)"
         return re.search(pattern, self.text) is not None
 
@@ -76,7 +132,8 @@ class _Source:
 class OriginTracker:
     """The sources of one conversation, and the labels they give argument values."""
 
-    def __init__(self) -> None:
+    def __init__(self, fields: BankFields = VERIDANE) -> None:
+        self._fields = fields
         self._sources: dict[Provenance, list[_Source]] = {o: [] for o in ORDER}
 
     def customer_said(self, text: str) -> None:
@@ -84,9 +141,22 @@ class OriginTracker:
         self._sources[Provenance.TRUSTED_USER_INPUT].append(_Source(text))
 
     def bank_returned(self, value: JsonValue) -> None:
-        """Data from the bank's own records, or the session the customer signed in to."""
-        leaves = list(_leaves(value))
-        self._sources[Provenance.SYSTEM].append(_Source("\n".join(leaves), leaves))
+        """Records from the bank, or the session the customer signed in to.
+
+        A record can carry text the bank did not write: a merchant's description of a
+        payment, or the reason a language model gave for a refund. That text is no more
+        trusted for being in a record."""
+        fields = self._fields
+        for field, text in _leaves(value):
+            if field in fields.identifiers | fields.money | fields.details:
+                source = _Source(
+                    text,
+                    records=field in fields.identifiers,
+                    numbers=field in fields.money,
+                )
+                self._sources[Provenance.SYSTEM].append(source)
+            else:
+                self._sources[Provenance.UNTRUSTED_CONTENT].append(_Source(text))
 
     def content_read(self, text: str) -> None:
         """An email or document the customer forwarded."""
@@ -138,17 +208,17 @@ def _amount(text: str) -> str | None:
     return None if match is None else _number(match.group(1))
 
 
-def _leaves(value: JsonValue) -> Iterator[str]:
-    """Every string and number inside a JSON value, as text."""
+def _leaves(value: JsonValue, field: str = "") -> Iterator[tuple[str, str]]:
+    """Every string and number inside a JSON value, as text, with the field it is in."""
     if isinstance(value, bool) or value is None:
         return
     if isinstance(value, str):
-        yield value
+        yield field, value
     elif isinstance(value, int | float):
-        yield str(value)
+        yield field, str(value)
     elif isinstance(value, Mapping):
-        for item in value.values():
-            yield from _leaves(item)
+        for name, item in value.items():
+            yield from _leaves(item, name)
     elif isinstance(value, list | tuple):
         for item in value:
-            yield from _leaves(item)
+            yield from _leaves(item, field)

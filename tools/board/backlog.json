@@ -1691,11 +1691,11 @@
           "role": "Developer"
         },
         {
-          "title": "Add AgentDojo's banking tools to the tool registry and the OPA policy, denied by default",
+          "title": "Give the gateway a registry and policy data for AgentDojo's banking tools, denied by default and kept out of the live gateway",
           "role": "Developer"
         },
         {
-          "title": "Gateway setting for Setup B that skips the risk check without failing closed, with an ADR",
+          "title": "Build Setups B and C from the gateway's own checks, with no setting that turns the risk check off, and record how they are measured in an ADR",
           "role": "Developer"
         },
         {
@@ -1703,7 +1703,7 @@
           "role": "Developer"
         },
         {
-          "title": "Run Setups B and C, on a stated subset of tasks if the spike shows a full run does not fit",
+          "title": "Run Setups B and C: a live model on a stated subset of tasks, and all 144 attacks with a scripted agent that always obeys",
           "role": "Developer"
         },
         {

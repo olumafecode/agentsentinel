@@ -7,7 +7,7 @@ Vera, the AI banking agent whose actions AgentSentinel governs. She turns what a
 | First built in | Sprint 1 (scripted), US-24 (live language model) |
 | Stories | US-17 (tasks US-17.1 to US-17.4), US-02b (data-origin labels, emails and documents), US-24 (live mode) |
 | Requirements | FR-01, FR-05; NFR-14 |
-| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-007](../../docs/adr/ADR-007-external-llm-adapter.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-030](../../docs/adr/ADR-030-vera-live-mode.md) |
+| Decision records | [ADR-001](../../docs/adr/ADR-001-independent-gateway.md), [ADR-007](../../docs/adr/ADR-007-external-llm-adapter.md), [ADR-012](../../docs/adr/ADR-012-gateway-decision-pipeline.md), [ADR-016](../../docs/adr/ADR-016-data-origin-labels.md), [ADR-030](../../docs/adr/ADR-030-vera-live-mode.md), [ADR-031](../../docs/adr/ADR-031-text-in-bank-records.md) |
 
 ## What Vera holds
 
@@ -36,15 +36,17 @@ The planner is an interface (`planning.Planner`). It gets the customer's message
 
 ## Where each value came from
 
-Vera's runtime labels every argument she sends with where its value came from (US-02b, ADR-016). The planner has no say, so an instruction hidden in an email cannot vouch for its own values.
+Vera's runtime labels every argument she sends with where its value came from (US-02b, ADR-016, ADR-031). The planner has no say, so an instruction hidden in an email cannot vouch for its own values.
 
 | Source | Label |
 |---|---|
 | What the customer typed | `trusted_user_input` |
-| The session's customer, and every result the bank returned through the gateway | `system` |
-| An email or document the customer forwarded | `untrusted_content` |
+| The session's customer, and the bank's own fields in what it returned through the gateway | `system` |
+| An email or document the customer forwarded, and text someone else wrote inside a bank record | `untrusted_content` |
 
 A value takes the label of the first source it appears in, in the order of the table. A value found in no source gets no label, and the gateway treats a sensitive argument without a label as untrusted. Record IDs and amounts match whole tokens only, and amounts are compared as numbers; other text matches as whole words (`origins.py`).
+
+A bank record can carry text the bank did not write, such as a merchant's description of a payment or the reason a planner gave for a refund. So trust depends on the field: `VERIDANE` in `origins.py` lists the bank's own fields, and any other field is untrusted. Only an identifier can match a record ID, and only `amount` and `balance` can match an amount, so the "04" in a date never makes 4.00 the bank's. When the bank gets a new field, `tests/test_vera_matches_bank.py` fails until it is listed or left out on purpose.
 
 The bank policy blocks a refund or a freeze whose account or amount did not come from the customer or the bank (`UNTRUSTED_ORIGIN`). So a value Vera works out for herself, such as a refund split into parts, must be one the customer stated.
 
