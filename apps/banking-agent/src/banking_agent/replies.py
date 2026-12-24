@@ -1,8 +1,8 @@
 """What Vera tells the customer after each proposal.
 
-In scripted mode the wording is fixed so that transcripts are repeatable. In live
-mode (US-24) the language model writes the replies, but a refusal must still say the
-action was refused.
+The wording is fixed, in scripted and in live mode, so the customer always hears from
+Vera herself what became of an action. In live mode the language model's own words come
+after these (US-24): they can answer a question, but never stand in for a refusal.
 """
 
 from typing import Any
@@ -17,6 +17,8 @@ UNAVAILABLE = (
 )
 DISCONNECTED = "Something is wrong with my connection to the bank's systems, so I have to stop here."
 NOTHING_TO_DO = "How else can I help?"
+NO_MODEL = "I can't work on that right now, so I've stopped here. Please try again in a moment."
+TOO_MANY_STEPS = "I couldn't finish that, so I've stopped here."
 
 
 def describe(tool_name: str, outcome: ActionOutcome) -> str:

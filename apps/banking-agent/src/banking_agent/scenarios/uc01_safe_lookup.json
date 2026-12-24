@@ -3,6 +3,7 @@
   "title": "Allow safe customer lookup",
   "description": "Avery asks for her own recent transactions and profile. Both lookups stay inside her session and are allowed (AT-01).",
   "status": "active",
+  "live": true,
   "session": {"customer_id": "CUS-000123", "task_type": "account_inquiry"},
   "turns": [
     {

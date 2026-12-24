@@ -5,6 +5,7 @@
 venv
 docs
 **/tests
+apps/banking-agent/runs
 **/__pycache__
 **/*.pyc
 **/.pytest_cache

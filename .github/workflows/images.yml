@@ -111,6 +111,11 @@ jobs:
       - name: Check the Compose file that adds Grafana
         run: docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet
 
+      # A live run needs a key and a provider, so CI only checks that the file fits. The
+      # tests run live mode with a mock model (ADR-030).
+      - name: Check the Compose file that gives Vera a language model
+        run: docker compose -f docker-compose.yml -f docker-compose.live.yml config --quiet
+
       - name: Start the stack and wait until it is healthy
         run: docker compose up --build --detach --wait --wait-timeout 300
 

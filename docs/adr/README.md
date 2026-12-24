@@ -33,6 +33,7 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-027](ADR-027-render-blueprints.md) | Render Blueprints: the database first, keys made by Render, and the main tag | Accepted |
 | [ADR-028](ADR-028-shared-decision-record.md) | The gateway's record of decisions in PostgreSQL, shared by every replica | Accepted |
 | [ADR-029](ADR-029-observability.md) | Traces, metrics and logs with OpenTelemetry, shown in Grafana on Docker Compose | Accepted |
+| [ADR-030](ADR-030-vera-live-mode.md) | Vera's live mode: a language model plans, and everything after the plan stays the same | Accepted |
 
 ## When to write a new ADR
 

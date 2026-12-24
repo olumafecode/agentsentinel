@@ -1,0 +1,22 @@
+# Vera with a live language model (US-24, ADR-030). Optional: it goes on top of
+# docker-compose.yml, where Vera follows a script and holds no model key. With the stack
+# running and GROQ_API_KEY set in .env:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.live.yml run --rm --build vera
+#
+# She then runs UC-01 and UC-02 with the model choosing her tool calls, and the run is
+# recorded in apps/banking-agent/runs. If the model is down, set VERA_MODE to scripted, or
+# leave this file out, and the same demonstration runs from the script. It is not part of
+# the public demo or of the Kubernetes profile.
+
+services:
+  vera:
+    environment:
+      # The one setting that decides who chooses Vera's calls: live or scripted.
+      VERA_MODE: ${VERA_MODE:-live}
+      # The key the explanation service uses too. Groq counts each model on its own, and
+      # Vera's is openai/gpt-oss-120b, so her requests leave the explanations' quota alone.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      VERA_RUNS_FOLDER: /runs
+    volumes:
+      - ./apps/banking-agent/runs:/runs
