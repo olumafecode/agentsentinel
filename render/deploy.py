@@ -342,7 +342,7 @@ READY = (
     ),
     Probe(
         "The gateway writes the audit trail and reaches OPA, the risk engine, the "
-        "explanation service and the approval service",
+        "explanation service, the approval service and the demo bank",
         "Gateway",
         "GET",
         "/readyz",
@@ -353,6 +353,7 @@ READY = (
             "risk": "ready",
             "explanations": "ready",
             "approvals": "ready",
+            "bank": "ready",
         },
     ),
     Probe(

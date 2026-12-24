@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}The approval service is not available{% endblock %}
+{% block content %}
+<h1>The approval service is not available</h1>
+<p>It signs staff in and keeps their approvals, so nothing can be shown or decided until it is back. The list below shows which services answer now. Try again in a moment.</p>
+<form method="get" class="filters">
+  <button type="submit">Refresh</button>
+</form>
+<p><a href="/approvals">Go to the approvals</a></p>
+{% include "_services.html" %}
+{% endblock %}

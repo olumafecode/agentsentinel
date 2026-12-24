@@ -32,6 +32,8 @@ SERVICES = {
     "approval-service": "approval_service.main:create_app",
     "gateway": "sentinel_gateway.main:create_app",
 }
+DASHBOARD = {"dashboard": "dashboard.main:create_app"}
+"""Started only by a test that names it."""
 WAIT_SECONDS = 60
 CUSTOMER_DETAILS = re.compile(r"CUS-\d|ACC-\d|TXN-\d|ORD-\d")
 """What no span and no metric may hold."""
@@ -254,7 +256,7 @@ class Services:
     """The running services, each a process with its image's command."""
 
     def __init__(self, opa_url, opa_token, collector_url, output):
-        self.ports = {name: free_port() for name in SERVICES}
+        self.ports = {name: free_port() for name in SERVICES | DASHBOARD}
         self.keys = {
             name: secrets.token_urlsafe(48)
             for name in (
@@ -265,6 +267,7 @@ class Services:
                 "RAG_SERVICE_KEY",
                 "APPROVAL_SERVICE_KEY",
                 "STAFF_TOKEN_KEY",
+                "DASHBOARD_SESSION_KEY",
                 "STAFF_PASSWORD_" + MAKER,
                 "STAFF_PASSWORD_" + CHECKER,
                 "STAFF_PASSWORD_" + ADMIN,
@@ -286,6 +289,7 @@ class Services:
             "RAG_EMBEDDING_MODEL": "hash",
             "RAG_LLM_PROVIDER": "mock",
             "SETTLEMENT_INTERVAL_SECONDS": "0.5",
+            "DASHBOARD_SECURE_COOKIES": "false",
             "SCENARIO_ADMIN_ID": ADMIN,
             "SCENARIO_ADMIN_PASSWORD": self.keys["STAFF_PASSWORD_" + ADMIN],
             # OpenTelemetry's settings: where to send, and how soon.
@@ -294,9 +298,8 @@ class Services:
             "OTEL_BLRP_SCHEDULE_DELAY": "100",
             "OTEL_METRIC_EXPORT_INTERVAL": "200",
         }
-        for unset in ("AUDIT_DATABASE_URL", "RAG_DATABASE_URL"):
-            self.environment.pop(unset, None)
-        self.environment.pop("APPROVAL_DATABASE_URL", None)
+        for user in ("AUDIT", "RAG", "APPROVAL", "AUDIT_READER"):
+            self.environment.pop(f"{user}_DATABASE_URL", None)
         self.output = output
         self.processes = {}
 
@@ -307,7 +310,8 @@ class Services:
         for name in names:
             self.processes[name] = subprocess.Popen(
                 [
-                    *(sys.executable, "-m", "uvicorn", SERVICES[name], "--factory"),
+                    *(sys.executable, "-m", "uvicorn"),
+                    *((SERVICES | DASHBOARD)[name], "--factory"),
                     *("--host", "127.0.0.1", "--port", str(self.ports[name])),
                 ],
                 env=self.environment,
@@ -316,6 +320,11 @@ class Services:
             )
         for name in names:
             until(lambda name=name: self.ready(name), bool)
+
+    def restart(self, name):
+        self.processes[name].terminate()
+        self.processes[name].wait(timeout=20)
+        self.start(name)
 
     def ready(self, name):
         written = (self.output / f"{name}.txt").read_text(encoding="utf-8")
@@ -403,8 +412,10 @@ class Services:
 
 
 @contextmanager
-def running(opa, collector_url, output, *names):
+def running(opa, collector_url, output, *names, **settings):
+    """The named services, with these environment settings changed."""
     services = Services(*opa, collector_url, output)
+    services.environment.update(settings)
     try:
         services.start(*names)
         yield services

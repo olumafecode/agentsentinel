@@ -99,6 +99,10 @@ class ApprovalRequester(Protocol):
         """Create the request and return its ID, such as APR-000007."""
         ...
 
+    def ready(self) -> bool:
+        """True when the approval service answers."""
+        ...
+
 
 @dataclass(frozen=True)
 class Evaluation:

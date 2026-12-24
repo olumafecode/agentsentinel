@@ -77,10 +77,13 @@ from sentinel_gateway.risk import RiskClient, RiskEngine
 from sentinel_gateway.service import ApprovalRequester, Gateway, sent_correlation_id
 from sentinel_gateway.settlement import Settlement, SettlementWorker, trail_for
 from sentinel_telemetry import about, start
+from sentinel_telemetry.readiness import Dependency, all_ready
 
 MAX_BODY_BYTES = 64 * 1024
 CORRELATION_HEADER = "X-Correlation-ID"
 REPLAY_HEADER = "X-Idempotent-Replay"
+REQUIRED = ("audit", "decisions", "policy")
+"""What the gateway must reach to be ready. It reports everything else it uses."""
 
 log = logging.getLogger("sentinel_gateway")
 
@@ -301,6 +304,16 @@ def create_app(
         telemetry=telemetry,
     )
     start_counts()
+    needs = {
+        "audit": Dependency("the audit trail", lambda: sink_ready(audit)),
+        "decisions": Dependency("the record of decisions", record.ready),
+        "policy": Dependency("the bank policy", policy.ready),
+        "risk": Dependency("the risk engine", risk.ready),
+        "explanations": Dependency("the explanation service", explainer.ready),
+        "bank": Dependency("the demo bank", bank.ready),
+    }
+    if approvals is not None:
+        needs["approvals"] = Dependency("the approval service", approvals.ready)
     app.state.explanations = explanations
     app.state.settlement = settlement
 
@@ -365,29 +378,27 @@ def create_app(
         used and the bank policy answers.
 
         Answers HTTP 503 while any of them is unavailable, because every action would
-        be refused or blocked until it is back. The risk engine is reported but does
-        not decide readiness: without it, read-only lookups still go ahead (ADR-018).
-        Nor does the explanation service: decisions never wait for it (ADR-019).
-        Nor does the approval service: without it, an action that needs a person
-        is blocked instead of held (ADR-020).
+        be refused or blocked until it is back. The others are reported but do not
+        decide readiness. Without the risk engine, read-only lookups still go ahead
+        (ADR-018). Decisions never wait for the explanation service (ADR-019). Without
+        the approval service, an action that needs a person is blocked instead of held
+        (ADR-020). Without the bank, every action is still judged and recorded, and one
+        that would be allowed is blocked or comes back as failed.
+
+        Each is asked at the same time, and one that does not answer within a second
+        and a half is unavailable.
         """
-        audit_ready = sink_ready(audit)
-        decisions_ready = record.ready()
-        policy_ready = _policy_ready(policy)
-        risk_ready = _risk_ready(risk)
-        explanations_ready = _explanations_ready(explainer)
-        approvals_state = _approvals_state(approvals)
-        ready = audit_ready and decisions_ready and policy_ready
+        state = dict(zip(needs, all_ready(list(needs.values())), strict=True))
+        ready = all(state[name] for name in REQUIRED)
         return JSONResponse(
             status_code=200 if ready else 503,
             content={
                 "status": "ready" if ready else "not_ready",
-                "audit": "ready" if audit_ready else "unavailable",
-                "decisions": "ready" if decisions_ready else "unavailable",
-                "policy": "ready" if policy_ready else "unavailable",
-                "risk": "ready" if risk_ready else "unavailable",
-                "explanations": "ready" if explanations_ready else "unavailable",
-                "approvals": approvals_state,
+                **{
+                    name: "ready" if answered else "unavailable"
+                    for name, answered in state.items()
+                },
+                **({} if "approvals" in needs else {"approvals": "not_configured"}),
                 "agents": len(agents),
                 "tools": len(tools),
                 "checks": [check.name for check in orchestrator.checks],
@@ -587,43 +598,6 @@ def _document_request(app: FastAPI) -> None:
         return app.openapi_schema
 
     app.openapi = openapi  # type: ignore[method-assign]
-
-
-def _policy_ready(policy: PolicyEngine) -> bool:
-    try:
-        return bool(policy.ready())
-    except Exception:
-        log.exception("the bank policy readiness check failed")
-        return False
-
-
-def _risk_ready(risk: RiskEngine) -> bool:
-    try:
-        return bool(risk.ready())
-    except Exception:
-        log.exception("the risk engine readiness check failed")
-        return False
-
-
-def _approvals_state(approvals: ApprovalRequester | None) -> str:
-    if approvals is None:
-        return "not_configured"
-    ready = getattr(approvals, "ready", None)
-    if not callable(ready):
-        return "ready"
-    try:
-        return "ready" if ready() else "unavailable"
-    except Exception:
-        log.exception("the approval service readiness check failed")
-        return "unavailable"
-
-
-def _explanations_ready(explainer: ExplanationService) -> bool:
-    try:
-        return bool(explainer.ready())
-    except Exception:
-        log.exception("the explanation service readiness check failed")
-        return False
 
 
 def _authenticate(authorization: str | None, keyring: AgentKeyring) -> str:

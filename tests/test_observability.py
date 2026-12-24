@@ -135,6 +135,24 @@ def test_it_says_so_when_grafana_cannot_answer(capsys):
     assert "Is the stack running with Grafana?" in printed
 
 
+def test_a_count_does_not_start_again_after_a_gap_in_the_measurements():
+    """While a computer sleeps nothing is measured. A minute after it wakes, "the value
+    a minute ago" is missing, and a query that then assumes 0 counts everything again."""
+    panels = json.loads(check.DASHBOARD.read_text(encoding="utf-8"))["panels"]
+    queries = [
+        target["expr"]
+        for panel in panels
+        for target in panel.get("targets", [])
+        if " offset " in target.get("expr", "")
+    ]
+
+    assert len(queries) > 10
+    for query in queries:
+        looks_back = re.findall(r"\w+(?:\{[^}]*\})? offset (\S+) or (\w+)", query)
+        assert looks_back, query
+        assert {then for _, then in looks_back} == {"last_over_time"}, query
+
+
 def test_a_service_has_one_color_everywhere_and_no_other_service_has_it():
     """Grafana's own palette gave the gateway and the risk engine the same red."""
     panels = json.loads(check.DASHBOARD.read_text(encoding="utf-8"))["panels"]

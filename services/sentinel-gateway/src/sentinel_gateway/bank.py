@@ -32,6 +32,7 @@ from sentinel_contracts import (
 from sentinel_contracts.ownership import OWNERSHIP_PATH, OWNERSHIP_TOOL
 from sentinel_contracts.signing import canonical_json
 from sentinel_telemetry.outgoing import traced_client
+from sentinel_telemetry.readiness import ANSWER_SECONDS
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 
@@ -114,6 +115,15 @@ class BankClient:
         if set(answer.owners) != set(query.identifiers):
             raise BankLookupError("the bank did not answer for every record")
         return dict(answer.owners)
+
+    def ready(self) -> bool:
+        # A client passed in, such as a test client, keeps its own timeouts.
+        timeout = {"timeout": ANSWER_SECONDS} if self._owns_client else {}
+        try:
+            response = self._client.get(f"{self._base_url}/readyz", **timeout)
+        except httpx2.HTTPError:
+            return False
+        return response.status_code == 200
 
     def close(self) -> None:
         """Close the connection pool, unless the client was passed in."""

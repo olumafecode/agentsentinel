@@ -85,7 +85,7 @@ You need Docker Desktop running, Python with `requirements-dev.txt` installed, a
 | Explanation service | `/readyz`, with `index` `pgvector` | An explanation: 401 `missing_service_key` |
 | Approval service | `/readyz`, with `store` `postgres` | Holding an action and settled approvals: 401 `missing_service_key`; the approvals and staff lists: 401 |
 | Demo bank | `/readyz` | A customer lookup, a refund and an ownership lookup: 403 `missing_token` |
-| Gateway | `/readyz`, with the audit trail, OPA, the risk engine, the explanation service and the approval service ready | Open by design: it checks the agent's key on every action |
+| Gateway | `/readyz`, with the audit trail, OPA, the risk engine, the explanation service, the approval service and the demo bank ready | Open by design: it checks the agent's key on every action |
 | Dashboard | `/readyz`, with the audit trail and the approval service ready | Open by design: staff sign in |
 
 The explanation service, the approval service, the gateway and the dashboard connect at the database's internal address, so their readiness shows they reach it over Render's private network.

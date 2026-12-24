@@ -1,5 +1,6 @@
 """Health, documentation, start-up checks and held actions."""
 
+import time
 from dataclasses import replace
 
 import pytest
@@ -38,6 +39,9 @@ class Approvals:
             raise self.approval_id
         return self.approval_id
 
+    def ready(self):
+        return True
+
 
 def test_liveness_and_readiness(gateway):
     assert gateway.get("/healthz").json() == {"status": "ok"}
@@ -48,6 +52,7 @@ def test_liveness_and_readiness(gateway):
         "policy": "ready",
         "risk": "ready",
         "explanations": "ready",
+        "bank": "ready",
         "approvals": "not_configured",
         "agents": 2,
         "tools": 9,
@@ -80,6 +85,42 @@ def test_the_gateway_is_not_ready_while_the_audit_trail_is_down(make_gateway):
     assert response.json()["status"] == "not_ready"
     assert response.json()["audit"] == "unavailable"
     assert gateway.get("/healthz").status_code == 200
+
+
+class Slow:
+    """Answers the readiness question only after ``seconds``."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+
+    def ready(self):
+        time.sleep(self.seconds)
+        return True
+
+
+def test_readiness_answers_in_time_when_dependencies_do_not(make_gateway):
+    """Three that take a second each would take three; a probe waits two or three."""
+    gateway = make_gateway(risk=Slow(1.0), explainer=Slow(1.0), policy=Slow(60.0))
+    began = time.monotonic()
+
+    response = gateway.get("/readyz")
+
+    assert time.monotonic() - began < 2
+    assert response.status_code == 503
+    body = response.json()
+    assert (body["policy"], body["risk"], body["explanations"]) == (
+        "unavailable",
+        "ready",
+        "ready",
+    )
+
+
+def test_readiness_reports_the_bank_without_depending_on_it(unforwarded_gateway):
+    response = unforwarded_gateway.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
+    assert response.json()["bank"] == "unavailable"
 
 
 def test_an_action_that_cannot_be_audited_is_named_in_the_log(

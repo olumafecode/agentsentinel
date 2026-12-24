@@ -36,6 +36,7 @@ from sentinel_contracts import (
 )
 from sentinel_gateway.orchestrator import Verdict
 from sentinel_telemetry.outgoing import traced_client
+from sentinel_telemetry.readiness import ANSWER_SECONDS
 
 HELD_PATH = "/v1/held"
 SETTLED_PATH = "/v1/held/settled"
@@ -44,7 +45,6 @@ STAFF_PATH = "/v1/staff/me"
 SERVICE_KEY_HEADER = "X-Service-Key"
 DEFAULT_TIMEOUT_SECONDS = 3.0
 """Vera waits while an action is held, so the approval service gets little time."""
-READY_TIMEOUT_SECONDS = 0.5
 MAX_SETTLED_BATCH = 50
 
 _SETTLED = TypeAdapter(list[SettledApproval])
@@ -143,7 +143,7 @@ class ApprovalClient:
 
     def ready(self) -> bool:
         # A client passed in, such as a test client, keeps its own timeouts.
-        timeout = {"timeout": READY_TIMEOUT_SECONDS} if self._owns_client else {}
+        timeout = {"timeout": ANSWER_SECONDS} if self._owns_client else {}
         try:
             response = self._client.get(f"{self._base_url}/readyz", **timeout)
         except httpx2.HTTPError:

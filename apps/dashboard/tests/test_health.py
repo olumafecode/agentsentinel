@@ -196,6 +196,26 @@ class Trail:
         return self._ready
 
 
+def test_the_audit_trail_is_asked_with_the_services():
+    asked = threading.Barrier(len(SERVICES) + 1, timeout=2)
+
+    class Together:
+        def ready(self):
+            return asked.wait() >= 0
+
+    def answer(request):
+        asked.wait()
+        return ready(request)
+
+    tiles = checker(answer).check_all(Together())
+
+    assert [tile.name for tile in tiles] == [
+        *(service.name for service in SERVICES),
+        "Audit trail (PostgreSQL)",
+    ]
+    assert {tile.health for tile in tiles} == {Health.READY}
+
+
 def test_the_audit_trail_is_checked_through_the_dashboards_own_reader():
     assert trail_tile(Trail(True)).health is Health.READY
     down = trail_tile(Trail(False))
