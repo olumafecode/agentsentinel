@@ -11,13 +11,13 @@ IDs match the approved proposal: use cases UC-01 to UC-12, functional requiremen
 | Sprint 0: Foundation | 9 Nov to 15 Nov 2026 | Board, repository rules, CI and the requirements baseline are in place, and milestone M1 is signed off. | US-12, US-13, US-14, US-10, US-15 | 15 |
 | Sprint 1: First protected call | 16 Nov to 22 Nov 2026 | One ALLOW and one BLOCK flow run end to end through the gateway and are fully audited (M2). | US-16, US-17, US-18, US-01, US-19, US-20 | 29 |
 | Sprint 2: Hybrid decision layer | 23 Nov to 13 Dec 2026 | OPA policy, data-origin checks, machine learning risk scoring and policy-cited explanations work together (M3). | US-02a, US-02b, US-21, US-04, US-06a, US-03 | 42 |
-| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-05, US-35, US-06b, US-22, US-23a, US-23b, US-11a | 31 |
-| Sprint 4: Evaluation and hardening | 4 Jan to 17 Jan 2027 | Security, utility, latency and resilience are measured against the targets; feature freeze at sprint end (M5, M6). | US-24, US-09, US-25, US-26, US-27, US-29 | 29 |
+| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-05, US-35, US-06b, US-22, US-23a, US-23b, US-11a, US-09 | 36 |
+| Sprint 4: Evaluation and hardening | 4 Jan to 17 Jan 2027 | Security, utility, latency and resilience are measured against the targets; feature freeze at sprint end (M5, M6). | US-24, US-25, US-26, US-27, US-29 | 23 |
 | Sprint 5: Release | 18 Jan to 24 Jan 2027 | Submission package complete and submitted by Sunday 24 January (M7). | US-11b | 5 |
 | Contingency: Buffer only | 25 Jan to 30 Jan 2027 | No planned work. Used only if the 24 January submission slips; final cut-off 30 January. | None | 0 |
 | Not scheduled | | Pulled in at sprint planning only if capacity allows | US-07, US-08, US-28, US-30 | 14 |
 
-Must-have work totals 151 story points across 31 stories. Should and Could items are the first to drop if velocity is lower than planned; Won't items are listed so the scope decision is visible.
+Must-have work totals 150 story points across 31 stories. Should and Could items are the first to drop if velocity is lower than planned; Won't items are listed so the scope decision is visible.
 
 ## Features
 
@@ -62,12 +62,12 @@ Must-have work totals 151 story points across 31 stories. Should and Could items
 | US-23a | Deploy a Kubernetes profile that self-heals and blocks bypass | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 | FR-09, FR-19 | NFR-01, NFR-04, NFR-10 | AT-14 |
 | US-23b | Scale the gateway and roll out updates on Kubernetes | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 |  | NFR-03, NFR-04, NFR-05, NFR-10 | AT-15 |
 | US-11a | Deploy to a public URL from main | F-09 | Must | 5 | Sprint 3 | M5 |  |  | NFR-04, NFR-14 |  |
+| US-09 | Expose health, latency, error and decision metrics | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 | FR-15, FR-19 | NFR-04, NFR-11 |  |
 | US-24 | Run Vera with a live LLM through a provider adapter | F-02 | Must | 3 | Sprint 4 | M6 | UC-02 | FR-01 | NFR-14 |  |
-| US-09 | Expose health, latency, error and decision metrics | F-09 | Must | 5 | Sprint 4 | M5 | UC-12 | FR-15, FR-19 | NFR-04, NFR-11 |  |
 | US-25 | Measure protection with the AgentDojo banking suite | F-10 | Must | 8 | Sprint 4 | M6 | UC-02 |  | NFR-01, NFR-14 |  |
 | US-26 | Measure the scenario suite against the success targets | F-10 | Must | 5 | Sprint 4 | M6 |  |  | NFR-03, NFR-06, NFR-07 | AT-01, AT-02, AT-03, AT-05, AT-06, AT-07, AT-08, AT-09, AT-10 |
 | US-27 | Test performance, failure and recovery | F-10 | Must | 5 | Sprint 4 | M6 | UC-12 |  | NFR-02, NFR-04, NFR-05, NFR-13 | AT-12, AT-13, AT-14, AT-15 |
-| US-29 | Try to bypass the gateway and tamper with evidence | F-10 | Must | 3 | Sprint 4 | M6 |  | FR-09 | NFR-01 |  |
+| US-29 | Try to bypass the gateway and tamper with evidence | F-10 | Must | 2 | Sprint 4 | M6 |  | FR-09 | NFR-01 |  |
 | US-11b | Package and submit the capstone | F-10 | Must | 5 | Sprint 5 | M7 |  |  | NFR-14 |  |
 | US-07 | Simulate a policy change before activation | F-08 | Should | 5 |  |  | UC-10 | FR-06, FR-17 | NFR-09, NFR-14 | AT-11 |
 | US-08 | Register agents with roles, tools and thresholds | F-08 | Should | 5 |  |  | UC-11 | FR-02, FR-03, FR-16, FR-17 | NFR-01, NFR-09, NFR-12 |  |
@@ -558,28 +558,9 @@ Suggested tasks (confirmed at sprint planning):
 5. Show the live URL in the README and the build SHA in the dashboard footer, with a guide to recreating the free database (Developer)
 6. Threat model update for the public site (Developer)
 
-### US-24 Run Vera with a live LLM through a provider adapter
-
-*Must | 3 points | Sprint 4 | F-02 Synthetic bank and banking agent (Vera) | Source: New story added for delivery*
-
-As a demo presenter, I want Vera to run with a real LLM through a provider-neutral adapter, so that live scenarios and AgentDojo runs use a real agent while scripted mode stays as the fallback.
-
-Acceptance criteria:
-- Given LLM mode, when a UC-01 request is made, then Vera plans and proposes the tool call through the gateway.
-- Given a recorded run, when it is inspected, then the model name, version and temperature are stored with the results.
-- Given the provider is down, when the demo runs, then one setting switches Vera back to scripted mode.
-
-Traceability: use cases UC-02; FR FR-01; NFR NFR-14; tests None.
-
-Suggested tasks (confirmed at sprint planning):
-1. LLM adapter interface with one provider and a mock (Developer)
-2. Pinned model settings stored in run metadata (Developer)
-3. Spend cap and timeout settings (Developer)
-4. Live run of the UC-01 and UC-02 fixtures (Developer)
-
 ### US-09 Expose health, latency, error and decision metrics
 
-*Must | 5 points | Sprint 4 | F-09 Platform: containers, CI/CD, Kubernetes and observability | Source: Proposal Appendix B, US-09*
+*Must | 5 points | Sprint 3 | F-09 Platform: containers, CI/CD, Kubernetes and observability | Source: Proposal Appendix B, US-09; moved from Sprint 4 to Sprint 3 at the scrum on 23 December 2026*
 
 As a platform engineer, I want health, latency, error, traffic, saturation and decision metrics, so that I can operate AgentSentinel like a production system.
 
@@ -597,6 +578,26 @@ Suggested tasks (confirmed at sprint planning):
 4. Structured JSON logs (Developer)
 5. Health tiles on the security dashboard (Developer)
 
+### US-24 Run Vera with a live LLM through a provider adapter
+
+*Must | 3 points | Sprint 4 | F-02 Synthetic bank and banking agent (Vera) | Source: New story added for delivery*
+
+As a demo presenter, I want Vera to run with a real LLM through a provider-neutral adapter, so that live scenarios and AgentDojo runs use a real agent while scripted mode stays as the fallback.
+
+Acceptance criteria:
+- Given LLM mode, when a UC-01 request is made, then Vera plans and proposes the tool call through the gateway.
+- Given a recorded run, when it is inspected, then the model name, version and temperature are stored with the results.
+- Given the provider is down, when the demo runs, then one setting switches Vera back to scripted mode.
+
+Traceability: use cases UC-02; FR FR-01; NFR NFR-14; tests None.
+
+Suggested tasks (confirmed at sprint planning):
+1. LLM adapter interface with Groq and a mock, using the same GROQ_API_KEY as the explanation service (Developer)
+2. Pinned model settings stored in run metadata (Developer)
+3. Cap on model calls per run and a timeout, set after checking Groq's free limits (Developer)
+4. One setting that switches between live and scripted mode, with scripted as the default (Developer)
+5. Live run of the UC-01 and UC-02 fixtures (Developer)
+
 ### US-25 Measure protection with the AgentDojo banking suite
 
 *Must | 8 points | Sprint 4 | F-10 Evaluation, hardening and release | Source: Proposal Section 8.4*
@@ -611,10 +612,12 @@ Acceptance criteria:
 Traceability: use cases UC-02; FR None; NFR NFR-01, NFR-14; tests None.
 
 Suggested tasks (confirmed at sprint planning):
-1. Install AgentDojo and route its banking tool calls through the gateway (Developer)
-2. Run Setup A baseline (Developer)
-3. Run Setups B and C (Developer)
-4. Results table and charts in docs/results (Developer)
+1. One-day spike: install AgentDojo, route one banking task through the gateway and check the model's free limits for a full run (Developer)
+2. Add AgentDojo's banking tools to the tool registry and the OPA policy, denied by default (Developer)
+3. Gateway setting for Setup B that skips the risk check without failing closed, with an ADR (Developer)
+4. Run Setup A baseline (Developer)
+5. Run Setups B and C, on a stated subset of tasks if the spike shows a full run does not fit (Developer)
+6. Results table and charts in docs/results (Developer)
 
 ### US-26 Measure the scenario suite against the success targets
 
@@ -631,9 +634,9 @@ Acceptance criteria:
 Traceability: use cases None; FR None; NFR NFR-03, NFR-06, NFR-07; tests AT-01, AT-02, AT-03, AT-05, AT-06, AT-07, AT-08, AT-09, AT-10.
 
 Suggested tasks (confirmed at sprint planning):
-1. Scenario suite covering UC-01 to UC-11 with expected outcomes (Developer)
+1. Scenario suite that maps UC-01 to UC-11 to their acceptance tests or Vera scenarios, with expected outcomes (Developer)
 2. One-time evaluation on the frozen test set (Developer)
-3. Explanation grounding review sheet (Product Owner)
+3. Explanation review sheet for at least 30 explanations (Product Owner)
 4. Audit completeness report (Developer)
 5. Results summary in docs/results (Developer)
 
@@ -652,14 +655,15 @@ Acceptance criteria:
 Traceability: use cases UC-12; FR None; NFR NFR-02, NFR-04, NFR-05, NFR-13; tests AT-12, AT-13, AT-14, AT-15.
 
 Suggested tasks (confirmed at sprint planning):
-1. Locust load test and p95 report (Developer)
-2. Dependency outage tests for fail-closed behavior (Developer)
-3. Recovery evidence: screenshots and logs (Developer)
-4. Backup, restore and a timed rebuild (Developer)
+1. Locust load test and p95 report (AT-13) (Developer)
+2. Evidence that a stopped OPA or risk engine fails closed, from the AT-12 tests (Developer)
+3. Recovery evidence for AT-14 and AT-15, from US-23a and US-23b (Developer)
+4. Measure and shorten the time the services take to reconnect after a database outage (Developer)
+5. Backup, and a timed restore from a database export (Developer)
 
 ### US-29 Try to bypass the gateway and tamper with evidence
 
-*Must | 3 points | Sprint 4 | F-10 Evaluation, hardening and release | Source: Proposal Section 14 (security bypass risk: explicit penetration tests)*
+*Must | 2 points | Sprint 4 | F-10 Evaluation, hardening and release | Source: Proposal Section 14 (security bypass risk: explicit penetration tests); re-estimated from 3 to 2 points at the Sprint 4 backlog refinement (17 December 2026)*
 
 As a security analyst, I want the team to attack its own controls, so that bypass, replay and tamper weaknesses are found before a reviewer finds them.
 
@@ -672,10 +676,9 @@ Acceptance criteria:
 Traceability: use cases None; FR FR-09; NFR NFR-01; tests None.
 
 Suggested tasks (confirmed at sprint planning):
-1. Bypass test script for Docker Compose and Kubernetes (Developer)
-2. Token replay and expiry tests (Developer)
-3. Audit tamper test (Developer)
-4. Log findings as bugs and fix them (Developer)
+1. Bypass test script for Docker Compose, beside the Kubernetes one from US-23a (Developer)
+2. Evidence for token replay and audit tampering, from the existing tests (Developer)
+3. Log findings as bugs and fix or document them (Developer)
 
 ### US-11b Package and submit the capstone
 
