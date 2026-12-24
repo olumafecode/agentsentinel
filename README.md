@@ -109,6 +109,14 @@ docker compose run --rm --build vera
 
 That is for PowerShell; on macOS or Linux the first line is `export COMPOSE_FILE=docker-compose.yml:docker-compose.observability.yml`. Grafana is then at http://localhost:3000, with no sign-in, and opens on the AgentSentinel operations dashboard. See `observability/README.md` for what it shows and `libs/sentinel-telemetry/README.md` for the services' log lines and how to find an action's trace. To go back to the stack without Grafana, run `docker compose down`, then open a new terminal.
 
+Vera follows a script unless you ask for a live language model (US-24, ADR-030). With `GROQ_API_KEY` in `.env` and the stack running, this lets the model choose her tool calls in UC-01 and UC-02, and records the run in `apps/banking-agent/runs`:
+
+```
+docker compose -f docker-compose.yml -f docker-compose.live.yml run --rm --build vera
+```
+
+If the model is down, set `VERA_MODE` to `scripted`. See [live mode](apps/banking-agent/README.md#live-mode).
+
 The same stack also runs on a local Kubernetes cluster with k3d, from the same images and `.env` (US-23a): `py k8s/cluster.py up`, then `py k8s/cluster.py scenarios`. See `k8s/README.md`.
 
 The [public demo](#public-demo) runs the same images on Render's free tier, deployed from main on every merge (US-11a, ADR-009, ADR-027). `render/README.md` covers its first deployment, the Deploy workflow and recreating its database.

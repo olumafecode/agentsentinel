@@ -1,7 +1,8 @@
 """Vera's agent loop (US-17).
 
 For each customer message Vera asks her planner which tool calls to make and proposes
-them to the gateway one at a time. She never calls the bank herself. How she reacts:
+them to the gateway one at a time. She never calls the bank herself. The planner hears
+what became of each call, and may add words for the customer (US-24). How she reacts:
 
 ALLOW         The gateway has run the call; Vera reports the result and goes on.
 HUMAN_REVIEW  The call is held for a person; Vera says so and stops this turn.
@@ -20,15 +21,23 @@ say in the labels.
 
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 
+from pydantic import JsonValue
+
 from banking_agent import replies
 from banking_agent.gateway import GatewayClient, GatewayRefused, GatewayUnavailable
 from banking_agent.origins import OriginTracker
-from banking_agent.planning import CustomerMessage, PlannedCall, Planner
+from banking_agent.planning import (
+    CustomerMessage,
+    PlannedCall,
+    Planner,
+    Report,
+    Words,
+)
 from sentinel_contracts import (
     ActionOutcome,
     Decision,
@@ -140,11 +149,13 @@ class Vera:
             origins.customer_said(message.text)
             for content in message.attachments:
                 origins.content_read(content.as_text())
-            calls = planner.plan(index, message)
+            steps = planner.plan(index, message)
             if conversation.ended:
-                turn.not_proposed.extend(calls)
+                turn.not_proposed.extend(s for s in steps if isinstance(s, PlannedCall))
                 continue
-            lines, ended = self._handle_turn(session, turn, calls, settled, origins)
+            lines, ended = self._handle_turn(
+                session, turn, steps, planner, settled, origins
+            )
             conversation.ended = ended
             turn.reply = " ".join(lines) or replies.NOTHING_TO_DO
         return conversation
@@ -153,13 +164,19 @@ class Vera:
         self,
         session: SessionContext,
         turn: Turn,
-        calls: Sequence[PlannedCall],
+        steps: Iterable[PlannedCall | Words],
+        planner: Planner,
         settled: list[tuple[PlannedCall, Decision]],
         origins: OriginTracker,
     ) -> tuple[list[str], bool]:
         lines: list[str] = []
         next_step = _Next.CONTINUE
-        for call in calls:
+        for step in steps:
+            if isinstance(step, Words):
+                if next_step is _Next.CONTINUE:
+                    lines.append(step.text)
+                continue
+            call = step
             if next_step is not _Next.CONTINUE:
                 turn.not_proposed.append(call)
                 continue
@@ -167,7 +184,9 @@ class Vera:
             if earlier is not None:
                 turn.not_proposed.append(call)
                 held = earlier is Decision.HUMAN_REVIEW
-                lines.append(replies.ALREADY_HELD if held else replies.ALREADY_REFUSED)
+                line = replies.ALREADY_HELD if held else replies.ALREADY_REFUSED
+                lines.append(line)
+                planner.heard(call, Report(said=line, allowed=False))
                 continue
 
             proposal, line, next_step = self._propose(session, call, origins)
@@ -175,6 +194,15 @@ class Vera:
             lines.append(line)
             if proposal.decision in _SETTLED:
                 settled.append((call, proposal.decision))
+            planner.heard(
+                call,
+                Report(
+                    said=line,
+                    allowed=next_step is _Next.CONTINUE,
+                    conversation_ended=next_step is _Next.END_CONVERSATION,
+                    result=_result(proposal),
+                ),
+            )
         return lines, next_step is _Next.END_CONVERSATION
 
     def _propose(
@@ -201,9 +229,15 @@ class Vera:
         except GatewayRefused as exc:
             proposal = Proposal(**sent, error=exc.code, provenance=labels)
             return proposal, replies.DISCONNECTED, _Next.END_CONVERSATION
-        execution = outcome.execution
-        if execution is not None and execution.status is ExecutionStatus.SUCCEEDED:
-            origins.bank_returned(execution.result)
         proposal = Proposal(**sent, outcome=outcome, provenance=labels)
+        origins.bank_returned(_result(proposal))
         line = replies.describe(call.tool_name, outcome)
         return proposal, line, _AFTER_DECISION[outcome.decision.decision]
+
+
+def _result(proposal: Proposal) -> JsonValue:
+    """What the bank returned for a call it carried out."""
+    execution = proposal.outcome.execution if proposal.outcome else None
+    if execution is None or execution.status is not ExecutionStatus.SUCCEEDED:
+        return None
+    return execution.result

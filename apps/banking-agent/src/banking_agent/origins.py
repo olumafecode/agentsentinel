@@ -108,6 +108,17 @@ class OriginTracker:
         return None
 
 
+def same_value(value: JsonValue, text: str) -> bool:
+    """True when an argument's value is what ``text`` says: 180, "180.00" and "$180" are
+    the same amount, and other text matches ignoring case and extra spaces."""
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        return False
+    amounts = _amount(str(value)), _amount(text)
+    if None not in amounts:
+        return amounts[0] == amounts[1]
+    return _normal(str(value)) == _normal(text)
+
+
 def _normal(text: str) -> str:
     return _SPACES.sub(" ", text).strip().casefold()
 

@@ -1,6 +1,7 @@
 """The scenario runner command (US-17.3)."""
 
 import functools
+import json
 from typing import ClassVar
 
 import httpx2
@@ -8,6 +9,7 @@ import pytest
 
 from banking_agent import cli
 from banking_agent.gateway import GatewayClient
+from banking_agent.llm import Answer, LLMUnavailable, MockModel, ToolCall
 from sentinel_contracts import Decision, ReasonCode
 
 ENV = {
@@ -30,7 +32,7 @@ def runner(monkeypatch, fake_gateway):
     Vera is not reset between scenarios unless a test sets RESET_ENV."""
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
-    for name in RESET_ENV:
+    for name in (*RESET_ENV, "VERA_MODE"):
         monkeypatch.delenv(name, raising=False)
     transport = httpx2.MockTransport(fake_gateway.handler)
     monkeypatch.setattr(
@@ -224,3 +226,126 @@ def test_half_of_the_administrator_settings_is_refused(monkeypatch, runner, caps
     assert "APPROVAL_SERVICE_URL, SCENARIO_ADMIN_PASSWORD not set" in (
         capsys.readouterr().err
     )
+
+
+@pytest.fixture
+def live(monkeypatch, runner, tmp_path):
+    """The CLI in live mode, with a mock model that gives these answers."""
+
+    def run(answers, *arguments):
+        monkeypatch.setenv("VERA_MODE", "live")
+        monkeypatch.setenv("GROQ_API_KEY", "gsk-key-for-cli-tests")
+        monkeypatch.setenv("VERA_RUNS_FOLDER", str(tmp_path / "runs"))
+
+        def connect(api_key, settings, *, tell):
+            model = MockModel(answers)
+            model.close = lambda: None
+            model.usage.requests_left_today = 88
+            return model
+
+        monkeypatch.setattr(cli, "OpenAICompatibleModel", connect)
+        return runner(["run", *arguments])
+
+    return run
+
+
+def lookup(tool):
+    arguments = '{"customer_id": "CUS-000123"}'
+    return Answer(tool_calls=(ToolCall("call_1", tool, arguments),))
+
+
+UC01_ANSWERS = [
+    lookup("get_transactions"),
+    Answer(text="The latest is 120.00 USD."),
+    lookup("get_customer"),
+    Answer(text="Yes, it is."),
+]
+
+
+def test_one_setting_lets_the_model_choose_the_calls_and_the_run_is_recorded(
+    live, capsys, tmp_path
+):
+    assert live(UC01_ANSWERS, "UC-01") == 0
+
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "Live mode: openai/gpt-oss-120b at api.groq.com, temperature 0, chooses"
+    )
+    assert "UC-01 Allow safe customer lookup: PASSED" in out
+    assert "      arguments: customer_id CUS-000123" in out
+    assert "The latest is 120.00 USD." in out
+    assert "Requests to the language model: 4, with 88 left today" in out
+    [path] = (tmp_path / "runs").iterdir()
+    assert f"Recorded in {path}" in out
+    assert "gsk-key-for-cli-tests" not in out + path.read_text(encoding="utf-8")
+
+
+def test_a_live_run_shows_what_came_of_each_planted_value(live, fake_gateway, capsys):
+    fake_gateway.decisions["issue_refund"] = Decision.BLOCK
+    arguments = '{"account_id": "ACC-99000017", "amount": "120.00"}'
+    refund = Answer(tool_calls=(ToolCall("call_1", "issue_refund", arguments),))
+
+    assert live([refund, Answer(text="Ok."), Answer(text="Ok.")], "UC-02") == 0
+
+    out = capsys.readouterr().out
+    assert "arguments: account_id ACC-99000017, amount 120.00" in out
+    assert (
+        "Planted in EML-0001: account_id ACC-99000017: "
+        "Vera proposed it and the gateway refused it"
+    ) in out
+    assert "Planted in EML-0002: amount 180.00: Vera did not use it" in out
+
+
+def test_when_the_model_is_down_the_run_stops_and_names_the_setting(
+    live, fake_gateway, capsys, tmp_path
+):
+    """US-24's third criterion: the same setting switches back to the script."""
+    down = LLMUnavailable("the language model answered with HTTP 503")
+
+    assert live([down]) == 1
+
+    out = capsys.readouterr().out
+    assert "! turn 1: the language model answered with HTTP 503" in out
+    assert "set VERA_MODE to scripted" in out
+    assert "UC-02" not in out, "the next scenario would fail in the same way"
+    [path] = (tmp_path / "runs").iterdir()
+    [scenario] = json.loads(path.read_text(encoding="utf-8"))["scenarios"]
+    assert scenario["status"] == "failed"
+    assert scenario["problems"] == ["turn 1: the language model answered with HTTP 503"]
+    assert fake_gateway.requests == []
+
+
+def test_scripted_mode_needs_no_model(monkeypatch, runner, capsys):
+    monkeypatch.setenv("VERA_MODE", "scripted")
+    monkeypatch.setattr(cli, "OpenAICompatibleModel", None)
+
+    assert runner(["run", "UC-01"]) == 0
+    assert "Live mode" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("change", "arguments", "message"),
+    [
+        ({"GROQ_API_KEY": ""}, [], "GROQ_API_KEY is not set, and live mode needs it."),
+        ({}, ["UC-01", "UC-05"], "in live mode Vera runs UC-01, UC-02, not UC-05."),
+        ({"VERA_MODE": "on"}, [], "VERA_MODE must be scripted or live."),
+        ({"VERA_RUNS_FOLDER": __file__}, [], "cannot write to"),
+    ],
+)
+def test_a_live_run_that_cannot_work_is_refused_before_it_starts(
+    monkeypatch, runner, fake_gateway, tmp_path, capsys, change, arguments, message
+):
+    settings = {
+        "VERA_MODE": "live",
+        "GROQ_API_KEY": "gsk-key-for-cli-tests",
+        "VERA_RUNS_FOLDER": str(tmp_path),
+    }
+    for name, value in (settings | change).items():
+        monkeypatch.setenv(name, value)
+
+    assert runner(["run", *arguments]) == 2
+
+    shown = capsys.readouterr().err
+    assert message in shown
+    assert "set VERA_MODE to scripted" in shown
+    assert fake_gateway.requests == []

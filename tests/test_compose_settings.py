@@ -14,6 +14,7 @@ COMPOSE = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 OBSERVABILITY = yaml.safe_load(
     (ROOT / "docker-compose.observability.yml").read_text(encoding="utf-8")
 )
+LIVE = yaml.safe_load((ROOT / "docker-compose.live.yml").read_text(encoding="utf-8"))
 IMAGES_WORKFLOW = (ROOT / ".github" / "workflows" / "images.yml").read_text(
     encoding="utf-8"
 )
@@ -253,3 +254,23 @@ def test_dependabot_updates_a_package_in_every_service_at_once():
     assert "directories" not in pip
     assert pip["groups"] == {"python-packages": {"patterns": ["*"]}}
     assert services == set(re.findall(r"^-r (\S+)$", development, flags=re.MULTILINE))
+
+
+def test_only_the_live_file_gives_vera_a_language_model():
+    """Without docker-compose.live.yml (US-24, ADR-030) Vera follows the script and
+    holds no model key. With it, VERA_MODE is the one setting that switches her back."""
+    scripted = yaml.safe_load(COMPOSE)["services"]["vera"]
+    added = LIVE["services"]["vera"]
+
+    assert set(LIVE["services"]) == {"vera"}
+    assert not {"VERA_MODE", "GROQ_API_KEY"} & set(scripted["environment"])
+    assert added["environment"] == {
+        "VERA_MODE": "${VERA_MODE:-live}",
+        "GROQ_API_KEY": "${GROQ_API_KEY:-}",
+        "VERA_RUNS_FOLDER": "/runs",
+    }
+    [volume] = added["volumes"]
+    source, target = volume.split(":")
+    assert target == added["environment"]["VERA_RUNS_FOLDER"]
+    assert (ROOT / source / "README.md").is_file(), "so the folder is in every checkout"
+    assert "docker-compose.live.yml config --quiet" in IMAGES_WORKFLOW

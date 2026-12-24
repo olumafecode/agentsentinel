@@ -12,6 +12,9 @@ A scenario is ``active`` when the controls it needs exist, and ``pending`` with 
 story that delivers them otherwise. The runner skips pending scenarios unless asked,
 because their actions may still be allowed and would change the bank. When the
 story lands, set the scenario to active.
+
+A scenario marked ``live`` can also run with a language model choosing the calls
+(live.py, US-24.5). The model sees the customer's messages and never the scripted calls.
 """
 
 import json
@@ -108,6 +111,9 @@ class Scenario(_Fixture):
     description: str
     status: Literal["active", "pending"]
     pending_on: str | None = Field(default=None, pattern=r"^US-\d{2}[ab]?$")
+    live: bool = Field(
+        default=False, description="A language model can also run it, in live mode"
+    )
     session: ScriptedSession
     turns: tuple[ScriptedTurn, ...] = Field(min_length=1)
 
