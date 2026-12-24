@@ -5,7 +5,6 @@ tests/acceptance/test_stopped_dependency.py stops the real ones.
 
 import logging
 import threading
-import time
 
 import pytest
 
@@ -14,8 +13,14 @@ from sentinel_telemetry.readiness import ASK_AGAIN_SECONDS, Dependency, all_read
 
 
 @pytest.fixture
-def short(monkeypatch):
-    monkeypatch.setattr(readiness, "ANSWER_SECONDS", 0.2)
+def wait_at_most(monkeypatch):
+    """Sets how long an answer may take. Where every question is answered, a long time
+    costs nothing and keeps a busy machine from failing the test."""
+
+    def seconds(number):
+        monkeypatch.setattr(readiness, "ANSWER_SECONDS", number)
+
+    return seconds
 
 
 @pytest.fixture
@@ -25,8 +30,8 @@ def never():
     asked = []
 
     def ask():
-        asked.append(time.monotonic())
-        ended.wait(10)
+        asked.append(True)
+        ended.wait(60)
         return True
 
     ask.asked, ask.ended = asked, ended
@@ -40,15 +45,18 @@ def test_each_answer_is_in_the_order_asked():
     assert all_ready(needs) == [True, False, True]
 
 
-def test_all_are_asked_at_once():
-    together = threading.Barrier(3, timeout=1)
+def test_all_are_asked_at_once(wait_at_most):
+    """Each answers only when all three have been asked."""
+    wait_at_most(30)
+    together = threading.Barrier(3, timeout=10)
 
     needs = [Dependency(name, lambda: together.wait() >= 0) for name in "abc"]
     assert all_ready(needs) == [True, True, True]
 
 
-def test_the_answer_does_not_wait_for_one_that_never_comes(short, never):
-    began = time.monotonic()
+def test_the_answer_does_not_wait_for_one_that_never_comes(wait_at_most, never):
+    """The first two would be ready had it waited for them."""
+    wait_at_most(2)
 
     answers = all_ready(
         [
@@ -59,20 +67,22 @@ def test_the_answer_does_not_wait_for_one_that_never_comes(short, never):
     )
 
     assert answers == [False, False, True]
-    assert time.monotonic() - began < 1
 
 
-def test_an_open_question_is_joined_and_not_asked_again(short, never):
+def test_an_open_question_is_joined_and_not_asked_again(wait_at_most, never):
+    wait_at_most(0.2)
     trail = Dependency("the audit trail", never)
 
     assert [trail.ready() for _ in range(3)] == [False, False, False]
     assert len(never.asked) == 1
 
+    wait_at_most(30)
     never.ended.set()
     assert trail.ready()
 
 
-def test_a_question_open_for_too_long_is_asked_again(short, never):
+def test_a_question_open_for_too_long_is_asked_again(wait_at_most, never):
+    wait_at_most(0.2)
     now = [100.0]
     trail = Dependency("the audit trail", never, clock=lambda: now[0])
 

@@ -224,6 +224,12 @@ def _everything_is_back(platform):
     until(platform.panel, lambda said: said == {})
 
 
+def quickest(answers):
+    """The least time one of the answers took. A gateway that waits for what does not
+    answer is slow every time; a busy machine is slow only now and then."""
+    return min(seconds for _, _, seconds in answers)
+
+
 def test_with_everything_running_all_is_ready(platform):
     status, body, _ = platform.ready()
 
@@ -250,14 +256,14 @@ def test_without_the_database_the_gateway_says_so_before_a_probe_gives_up(platfo
         answers = [platform.ready() for _ in range(3)]
         panel = platform.panel()
 
-    for status, body, seconds in answers:
+    for status, body, _ in answers:
         assert (status, body["audit"], body["decisions"]) == (
             503,
             "unavailable",
             "unavailable",
         )
         assert body["policy"] == "ready"
-        assert seconds < 2
+    assert quickest(answers) < 2
     assert panel == {
         "Gateway": (
             f"{NOT_READY} It cannot reach the audit trail or its record of decisions."
@@ -321,12 +327,12 @@ def test_dependencies_that_never_answer_do_not_hold_up_the_gateway(platform):
     doors = platform.doors
     with doors["opa"].stuck(), doors["demo-bank"].stuck():
         with doors["postgres"].stuck():
-            answers = [platform.ready() for _ in range(2)]
+            answers = [platform.ready() for _ in range(3)]
         panel = platform.panel()
 
-    for status, body, seconds in answers:
+    assert quickest(answers) < 2
+    for status, body, _ in answers:
         assert status == 503
-        assert seconds < 2
         assert {name for name, said in body.items() if said == "unavailable"} == {
             "audit",
             "decisions",

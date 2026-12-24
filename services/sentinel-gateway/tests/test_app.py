@@ -1,6 +1,6 @@
 """Health, documentation, start-up checks and held actions."""
 
-import time
+import threading
 from dataclasses import replace
 
 import pytest
@@ -12,6 +12,7 @@ from sentinel_gateway.config import ConfigError
 from sentinel_gateway.main import create_app
 from sentinel_gateway.pipeline import default_checks
 from sentinel_gateway.registry import AgentRegistry
+from sentinel_telemetry import readiness
 
 
 class LargeRefundRule(Check):
@@ -87,32 +88,43 @@ def test_the_gateway_is_not_ready_while_the_audit_trail_is_down(make_gateway):
     assert gateway.get("/healthz").status_code == 200
 
 
-class Slow:
-    """Answers the readiness question only after ``seconds``."""
+class Answers:
+    """A dependency that is ready once ``wait`` returns."""
 
-    def __init__(self, seconds):
-        self.seconds = seconds
+    def __init__(self, wait):
+        self.wait = wait
 
     def ready(self):
-        time.sleep(self.seconds)
+        self.wait()
         return True
 
 
-def test_readiness_answers_in_time_when_dependencies_do_not(make_gateway):
-    """Three that take a second each would take three; a probe waits two or three."""
-    gateway = make_gateway(risk=Slow(1.0), explainer=Slow(1.0), policy=Slow(60.0))
-    began = time.monotonic()
+def test_readiness_asks_every_dependency_at_once(make_gateway, monkeypatch):
+    """Each of the three answers only when all three have been asked."""
+    monkeypatch.setattr(readiness, "ANSWER_SECONDS", 30)
+    together = Answers(threading.Barrier(3, timeout=10).wait)
+    gateway = make_gateway(risk=together, explainer=together, policy=together)
 
     response = gateway.get("/readyz")
 
-    assert time.monotonic() - began < 2
-    assert response.status_code == 503
+    assert response.status_code == 200
     body = response.json()
-    assert (body["policy"], body["risk"], body["explanations"]) == (
-        "unavailable",
-        "ready",
-        "ready",
-    )
+    assert (body["policy"], body["risk"], body["explanations"]) == ("ready",) * 3
+
+
+def test_readiness_does_not_wait_for_a_dependency_that_never_answers(make_gateway):
+    """Had it waited, the policy would be ready. That the wait is shorter than a health
+    check's is in tests/test_compose_settings.py."""
+    ended = threading.Event()
+    gateway = make_gateway(policy=Answers(lambda: ended.wait(60)))
+
+    try:
+        response = gateway.get("/readyz")
+    finally:
+        ended.set()
+
+    assert response.status_code == 503
+    assert response.json()["policy"] == "unavailable"
 
 
 def test_readiness_reports_the_bank_without_depending_on_it(unforwarded_gateway):

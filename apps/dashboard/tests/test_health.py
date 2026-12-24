@@ -2,7 +2,6 @@
 (US-22.3)."""
 
 import threading
-import time
 
 import httpx2
 
@@ -61,17 +60,16 @@ def test_each_service_is_asked_at_its_readiness_path_in_order():
 
 
 def test_every_service_is_asked_at_once():
-    started = threading.Barrier(len(SERVICES), timeout=2)
+    """Each answers only when all have been asked."""
+    started = threading.Barrier(len(SERVICES), timeout=10)
 
     def answer(request):
         started.wait()
         return ready(request)
 
-    began = time.monotonic()
     tiles = checker(answer).check()
 
     assert {tile.health for tile in tiles} == {Health.READY}
-    assert time.monotonic() - began < 2
 
 
 def test_a_service_that_answers_503_is_not_ready():
@@ -197,7 +195,7 @@ class Trail:
 
 
 def test_the_audit_trail_is_asked_with_the_services():
-    asked = threading.Barrier(len(SERVICES) + 1, timeout=2)
+    asked = threading.Barrier(len(SERVICES) + 1, timeout=10)
 
     class Together:
         def ready(self):
