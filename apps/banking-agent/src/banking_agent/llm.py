@@ -109,12 +109,16 @@ class OpenAICompatibleModel:
         api_key: str,
         settings: ModelSettings | None = None,
         *,
+        seconds_apart: float = 0.0,
         client: httpx2.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         tell: Callable[[str], None] = lambda line: None,
     ) -> None:
-        """``tell`` gets a line for the person running Vera before a long wait."""
+        """``tell`` gets a line for the person running Vera before a long wait.
+
+        ``seconds_apart`` keeps a long run to a limit of requests a minute, which no
+        response header gives. A short one can leave it at 0 and wait when it is told."""
         self.settings = settings or ModelSettings()
         self.usage = Usage()
         self._url = self.settings.base_url.rstrip("/") + "/chat/completions"
@@ -126,6 +130,8 @@ class OpenAICompatibleModel:
         self._sleep = sleep
         self._clock = clock
         self._tell = tell
+        self._seconds_apart = seconds_apart
+        self._next_turn = 0.0
         self._next_needs = 0
         self._tokens_left: int | None = None
         self._tokens_back_at = 0.0
@@ -145,6 +151,7 @@ class OpenAICompatibleModel:
         for attempt in range(1, ATTEMPTS + 1):
             self._count_request()
             self._wait_for_tokens()
+            self._wait_for_turn()
             try:
                 response = self._client.post(
                     self._url, json=body, headers=self._headers
@@ -186,6 +193,15 @@ class OpenAICompatibleModel:
             "for the language model's limit of tokens a minute",
         )
         self._tokens_left = None
+
+    def _wait_for_turn(self) -> None:
+        """Leave ``seconds_apart`` between two requests, without a line for each."""
+        if not self._seconds_apart:
+            return
+        early = self._next_turn - self._clock()
+        if early > 0:
+            self._sleep(early)
+        self._next_turn = self._clock() + self._seconds_apart
 
     def _wait(self, seconds: float, why: str) -> None:
         seconds = min(seconds, PATIENCE_SECONDS)

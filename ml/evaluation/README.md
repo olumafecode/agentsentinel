@@ -5,9 +5,9 @@ Measures the risk model and the whole system against the success targets, includ
 | | |
 |---|---|
 | First built in | Sprint 2 (model), Sprint 4 (system) |
-| Stories | US-04 (US-04.5 evaluation notebook), later US-25, US-26 |
+| Stories | US-04 (US-04.5 evaluation notebook), US-25 (AgentDojo), later US-26 |
 | Requirements | FR-07; NFR-01, NFR-03, NFR-06, NFR-07, NFR-14 |
-| Decision records | [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md) |
+| Decision records | [ADR-003](../../docs/adr/ADR-003-ml-risk-advisory.md), [ADR-017](../../docs/adr/ADR-017-risk-engine-model-and-scoring.md), [ADR-018](../../docs/adr/ADR-018-risk-check-history-and-velocity.md), [ADR-032](../../docs/adr/ADR-032-agentdojo-benchmark.md) |
 
 ## What is in it
 
@@ -18,7 +18,8 @@ Measures the risk model and the whole system against the success targets, includ
 | `risk/figures.py` | The notebook's figure: every validation action at its score, by the rules' outcome, with each model's thresholds |
 | `notebooks.py` | Runs a notebook in a fresh kernel and compares its text outputs with the committed ones |
 | `__main__.py` | The commands below |
-| `tests/` | Tests of the tables and of the committed notebook against a fresh run |
+| `agentdojo/` | AgentDojo's banking suite without and with AgentSentinel; it has [a README of its own](agentdojo/README.md) |
+| `tests/` | Tests of the tables, of the committed notebook against a fresh run, and of the AgentDojo benchmark and its committed results |
 
 The notebook is committed with its outputs, so it reads on GitHub without running anything. Open it there, or in Jupyter or VS Code with the development requirements installed; its first cell makes the repository's packages importable.
 

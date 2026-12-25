@@ -31,7 +31,9 @@ updates:
       # every pyproject.toml together if a package ever needs a newer one.
       - dependency-name: "setuptools"
   # Base images in the Dockerfiles. Python stays on 3.12, the version CI tests;
-  # moving to a newer Python is a decision for its own pull request.
+  # moving to a newer Python is a decision for its own pull request. A pull request for
+  # OPA fails a test until its version is also changed in ci.yml, policies/opa/README.md
+  # and ml/evaluation/agentdojo/Dockerfile, so the rules are tested with the OPA that runs.
   - package-ecosystem: "docker"
     directories:
       - "/apps/banking-agent"

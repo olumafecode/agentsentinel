@@ -1,0 +1,35 @@
+name: AgentDojo
+
+# US-25, ADR-032: the benchmark's image builds, and gives the results in the repository
+# again. The scripted agent uses no language model, so this needs no key. It runs only
+# when the benchmark changes and is not part of the deployment: ci.yml runs the
+# benchmark's tests on every pull request.
+
+on:
+  pull_request:
+    paths:
+      - "ml/evaluation/agentdojo/**"
+      - "docker-compose.agentdojo.yml"
+      - ".github/workflows/agentdojo.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  scripted:
+    name: scripted agent (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker compose -f docker-compose.agentdojo.yml build
+
+      # The container's user is not the runner's, so it needs leave to write there.
+      - name: Run Setups A and B with the scripted agent
+        run: |
+          chmod -R a+rwX ml/evaluation/agentdojo/runs
+          docker compose -f docker-compose.agentdojo.yml run --rm agentdojo scripted A B
+
+      - name: Compare with the results in the repository
+        run: git -c core.fileMode=false diff --exit-code --stat -- ml/evaluation/agentdojo/runs

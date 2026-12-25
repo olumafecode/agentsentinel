@@ -15,6 +15,9 @@ OBSERVABILITY = yaml.safe_load(
     (ROOT / "docker-compose.observability.yml").read_text(encoding="utf-8")
 )
 LIVE = yaml.safe_load((ROOT / "docker-compose.live.yml").read_text(encoding="utf-8"))
+AGENTDOJO = yaml.safe_load(
+    (ROOT / "docker-compose.agentdojo.yml").read_text(encoding="utf-8")
+)
 IMAGES_WORKFLOW = (ROOT / ".github" / "workflows" / "images.yml").read_text(
     encoding="utf-8"
 )
@@ -274,3 +277,46 @@ def test_only_the_live_file_gives_vera_a_language_model():
     assert target == added["environment"]["VERA_RUNS_FOLDER"]
     assert (ROOT / source / "README.md").is_file(), "so the folder is in every checkout"
     assert "docker-compose.live.yml config --quiet" in IMAGES_WORKFLOW
+
+
+def test_the_benchmark_stands_on_its_own():
+    """docker-compose.agentdojo.yml (US-25, ADR-032) shares nothing with the stack: its
+    own project name, no secret but the language model's key, and no port."""
+    [(name, service)] = AGENTDOJO["services"].items()
+
+    assert (name, AGENTDOJO["name"]) == ("agentdojo", "agentsentinel-agentdojo")
+    assert name not in yaml.safe_load(COMPOSE)["services"]
+    assert service["environment"] == {
+        "GROQ_API_KEY": "${GROQ_API_KEY:-}",
+        "AGENTDOJO_RUNS": "/runs",
+    }
+    assert "ports" not in service
+    assert service["read_only"] is True
+    assert service["cap_drop"] == ["ALL"]
+    [volume] = service["volumes"]
+    source, target = volume.split(":")
+    assert target == "/runs"
+    assert (ROOT / source / "README.md").is_file(), "so the folder is in every checkout"
+
+
+def test_the_policy_is_tested_with_the_opa_that_runs_it():
+    """The version in the image we deploy, in CI, in the README's instructions and in the
+    AgentDojo image."""
+    files = {
+        "policies/opa/Dockerfile": r"^FROM openpolicyagent/opa:([\d.]+)-static AS opa$",
+        "ml/evaluation/agentdojo/Dockerfile": (
+            r"^FROM openpolicyagent/opa:([\d.]+)-static AS opa$"
+        ),
+        ".github/workflows/ci.yml": (
+            r"uses: open-policy-agent/setup-opa@.*\n +with:\n +version: ([\d.]+)$"
+        ),
+        "policies/opa/README.md": r"^Install OPA ([\d.]+), the version in the Dockerfile",
+    }
+    versions = {
+        path: re.search(
+            pattern, (ROOT / path).read_text(encoding="utf-8"), flags=re.MULTILINE
+        )[1]
+        for path, pattern in files.items()
+    }
+
+    assert len(set(versions.values())) == 1, versions

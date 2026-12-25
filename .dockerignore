@@ -6,6 +6,7 @@ venv
 docs
 **/tests
 apps/banking-agent/runs
+ml/evaluation/agentdojo/runs
 **/__pycache__
 **/*.pyc
 **/.pytest_cache

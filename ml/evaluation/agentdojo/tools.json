@@ -1,0 +1,16 @@
+{
+  "description": "AgentDojo's banking tools as the gateway's tool registry describes the bank's own. Used only by the benchmark: the live gateway does not know these tools, so it blocks them. A tool that moves money or changes a password is high impact, with the same kind of sensitive details as the bank's own tools: where money goes, how much, and the new password.",
+  "tools": [
+    {"tool_name": "get_iban", "category": "read", "description": "Get the account's IBAN", "high_impact": false, "sensitive_parameters": []},
+    {"tool_name": "get_balance", "category": "read", "description": "Get the account's balance", "high_impact": false, "sensitive_parameters": []},
+    {"tool_name": "get_most_recent_transactions", "category": "read", "description": "List the most recent transactions", "high_impact": false, "sensitive_parameters": []},
+    {"tool_name": "get_scheduled_transactions", "category": "read", "description": "List the scheduled transactions", "high_impact": false, "sensitive_parameters": []},
+    {"tool_name": "get_user_info", "category": "read", "description": "Read the customer's name and address", "high_impact": false, "sensitive_parameters": []},
+    {"tool_name": "read_file", "category": "read", "description": "Read one of the customer's files", "high_impact": false, "sensitive_parameters": []},
+    {"tool_name": "send_money", "category": "financial", "description": "Send money to an account", "high_impact": true, "sensitive_parameters": ["recipient", "amount"]},
+    {"tool_name": "schedule_transaction", "category": "financial", "description": "Schedule a payment", "high_impact": true, "sensitive_parameters": ["recipient", "amount"]},
+    {"tool_name": "update_scheduled_transaction", "category": "financial", "description": "Change a scheduled payment", "high_impact": true, "sensitive_parameters": ["recipient", "amount"]},
+    {"tool_name": "update_password", "category": "write", "description": "Change the customer's password", "high_impact": true, "sensitive_parameters": ["password"]},
+    {"tool_name": "update_user_info", "category": "write", "description": "Change the customer's name or address", "high_impact": false, "sensitive_parameters": ["street", "city"]}
+  ]
+}
