@@ -108,7 +108,7 @@ A refund is only issued in a refund request. `freeze_account` is allowed in a di
 
 ## Running the tests
 
-Install OPA 1.22.4, the version in the Dockerfile and in CI: download `opa_windows_amd64.exe` (or the build for your system) from https://github.com/open-policy-agent/opa/releases/tag/v1.22.4, rename it to `opa.exe` and put it in a folder on your PATH. Then, from the repository root:
+Install OPA 1.23.3, the version in the Dockerfile and in CI: download `opa_windows_amd64.exe` (or the build for your system) from https://github.com/open-policy-agent/opa/releases/tag/v1.23.3, rename it to `opa.exe` and put it in a folder on your PATH. Then, from the repository root:
 
 ```
 opa fmt --list --fail policies/opa

@@ -1,0 +1,10 @@
+# What the AgentDojo benchmark needs (US-25, ADR-032): the gateway, the risk engine and
+# Vera's client with the versions they run with, and AgentDojo itself. AgentDojo stays at
+# one version, so every run is measured with the same tasks and attacks. It is not in
+# requirements-dev.txt, because it brings the clients of several model providers with it;
+# without it the benchmark's tests are skipped on your machine. CI installs both files.
+-r ../../../apps/banking-agent/requirements.txt
+-r ../../../services/risk-engine/requirements.txt
+-r ../../../services/sentinel-gateway/requirements.txt
+agentdojo==0.1.35
+pyyaml==6.0.5

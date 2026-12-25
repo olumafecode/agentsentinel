@@ -35,6 +35,7 @@ An architecture decision record (ADR) captures one significant design decision: 
 | [ADR-029](ADR-029-observability.md) | Traces, metrics and logs with OpenTelemetry, shown in Grafana on Docker Compose | Accepted |
 | [ADR-030](ADR-030-vera-live-mode.md) | Vera's live mode: a language model plans, and everything after the plan stays the same | Accepted |
 | [ADR-031](ADR-031-text-in-bank-records.md) | Text that someone else wrote inside a bank record is untrusted | Accepted |
+| [ADR-032](ADR-032-agentdojo-benchmark.md) | How AgentSentinel is measured with AgentDojo | Accepted |
 
 ## When to write a new ADR
 

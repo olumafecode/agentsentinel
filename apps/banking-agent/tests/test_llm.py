@@ -85,10 +85,11 @@ def told():
 def connect(provider, waits, told):
     """A client of the provider whose clock moves only when it waits."""
 
-    def client(**settings):
+    def client(seconds_apart=0.0, **settings):
         return OpenAICompatibleModel(
             KEY,
             ModelSettings(**settings),
+            seconds_apart=seconds_apart,
             client=httpx2.Client(transport=httpx2.MockTransport(provider.handler)),
             sleep=waits.append,
             clock=lambda: sum(waits),
@@ -226,6 +227,28 @@ def test_it_waits_for_the_minute_when_the_next_request_would_not_fit(
     assert told == [
         "Waiting 46 seconds for the language model's limit of tokens a minute."
     ]
+
+
+def test_a_long_run_leaves_a_gap_between_requests(provider, connect, waits, told):
+    """Groq answers ten requests a minute and says so in no header."""
+    model = connect(seconds_apart=6.5)
+
+    for _ in range(3):
+        model.ask(QUESTION, [])
+
+    assert waits == [6.5, 6.5]
+    assert told == []
+
+
+def test_a_wait_for_another_reason_counts_towards_the_gap(provider, connect, waits):
+    provider.responses = [
+        refused(429, "rate_limit_exceeded", **{"retry-after": "4"}),
+        httpx2.Response(200, json=completion("Hello.")),
+    ]
+
+    connect(seconds_apart=6.5).ask(QUESTION, [])
+
+    assert waits == [4.0, 2.5]
 
 
 def test_it_does_not_wait_while_the_next_request_fits(provider, connect, waits):

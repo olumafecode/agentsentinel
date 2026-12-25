@@ -41,6 +41,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install "ruff==0.16.9" pytest pip-audit
           if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+          pip install -r ml/evaluation/agentdojo/requirements.txt
 
       - name: Lint
         run: ruff check .
@@ -50,7 +51,7 @@ jobs:
       - name: Set up OPA
         uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
         with:
-          version: 1.22.4
+          version: 1.23.3
 
       - name: Policy checks
         run: |

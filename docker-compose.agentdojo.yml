@@ -1,0 +1,27 @@
+# AgentDojo's banking suite, without and with AgentSentinel (US-25, ADR-032). It stands on
+# its own: the stack in docker-compose.yml does not have to run, and nothing here touches
+# it. From the repository root, with GROQ_API_KEY set in .env for a live run:
+#
+#   docker compose -f docker-compose.agentdojo.yml run --rm --build agentdojo live A
+#   docker compose -f docker-compose.agentdojo.yml run --rm --build agentdojo scripted
+#   docker compose -f docker-compose.agentdojo.yml run --rm --build agentdojo summary
+#
+# A live run can be stopped with Ctrl+C at any time. The same command goes on from the last
+# finished conversation, kept in ml/evaluation/agentdojo/runs.
+name: agentsentinel-agentdojo
+
+services:
+  agentdojo:
+    build:
+      context: .
+      dockerfile: ml/evaluation/agentdojo/Dockerfile
+    image: agentsentinel/agentdojo:local
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      AGENTDOJO_RUNS: /runs
+    volumes:
+      - ./ml/evaluation/agentdojo/runs:/runs
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
