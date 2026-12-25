@@ -4,7 +4,7 @@
 # scikit-learn needs a retrained model in the same pull request (ADR-017). numpy, scipy,
 # joblib and threadpoolctl are what scikit-learn needs, pinned with it.
 # The OpenTelemetry API, SDK and exporter send traces (ADR-029) and need one version.
-fastapi==0.168.3
+fastapi==0.168.4
 joblib==1.6.0
 numpy==2.5.5
 opentelemetry-api==1.46.2
