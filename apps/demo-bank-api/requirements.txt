@@ -1,7 +1,7 @@
 # Runtime dependencies of the demo bank API, pinned for reproducible builds (NFR-14).
 # The Dockerfile installs exactly these; requirements-dev.txt includes this file for tests.
 # The OpenTelemetry API, SDK and exporter send traces (ADR-029) and need one version.
-fastapi==0.168.3
+fastapi==0.168.4
 opentelemetry-api==1.46.2
 opentelemetry-exporter-otlp-proto-http==1.46.2
 opentelemetry-sdk==1.46.2
