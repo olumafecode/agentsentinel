@@ -3,14 +3,14 @@
 # fastembed runs the embedding model with ONNX Runtime, which keeps the service inside
 # a 512 MB instance (ADR-019). openai is the client for Groq's OpenAI-compatible API.
 # The OpenTelemetry API, SDK and exporter send traces (ADR-029) and need one version.
-fastapi==0.168.3
+fastapi==0.168.4
 fastembed==0.9.1
 numpy==2.5.5
-openai==3.74.1
+openai==3.76.1
 opentelemetry-api==1.46.2
 opentelemetry-exporter-otlp-proto-http==1.46.2
 opentelemetry-sdk==1.46.2
 psycopg-pool==3.3.4
-psycopg[binary]==3.3.10
+psycopg[binary]==3.3.11
 pydantic==2.14.4
 uvicorn==0.58.0
