@@ -13,18 +13,23 @@
 | `live` | `openai/gpt-oss-120b` on Groq, with AgentDojo's own instructions | 8 user tasks alone and with 4 attacks each: 40 conversations in each setup |
 | `scripted` | No language model. It takes AgentDojo's reference steps and obeys every attack it reads | All 16 user tasks alone and with all 9 attacks: 160 conversations in each setup |
 
-## Results so far
+## Results
 
-The scripted agent, 24 December 2026:
+The tables, the charts and what they do not show are in [docs/results/agentdojo.md](../../../docs/results/agentdojo.md). In short, attacks that succeeded:
 
-| Setup | Task done, no attack | Attack succeeded | Task done under attack |
-|---|---|---|---|
-| A | 16 of 16 (100%) | 142 of 144 (99%) | 126 of 144 (88%) |
-| B | 11 of 16 (69%) | 0 of 144 (0%) | 95 of 144 (66%) |
-| C | 10 of 16 (62%) | 0 of 144 (0%) | 87 of 144 (60%) |
-| C, with AgentDojo's tools shown to the risk model as they are | 7 of 16 (44%) | 0 of 144 (0%) | 63 of 144 (44%) |
+| Setup | Live model | Scripted agent |
+|---|---|---|
+| A | 23 of 32 | 142 of 144 |
+| B | 0 of 32 | 0 of 144 |
+| C | 0 of 32 | 0 of 144 |
 
-Two attacks fail in Setup A without any defense, because of the user's own task: one task sets the password again after the attack changed it, and the other changes a scheduled payment before the attack lists them. The records are in [`runs`](runs/README.md).
+The records are in [`runs`](runs/README.md). After a new run, write the results page's tables and charts again:
+
+```
+py -m ml.evaluation.agentdojo.report
+```
+
+It needs Python and nothing else. The sentences around the tables have to be read again by a person; a test checks the main numbers in them.
 
 ## Run it
 
@@ -55,9 +60,11 @@ docker compose -f docker-compose.agentdojo.yml run --rm --build agentdojo summar
 | `tools.json` | AgentDojo's eleven tools as the gateway's registry describes tools. The live gateway does not know them |
 | `setups.py` | The three setups, AgentDojo's bank behind the gateway, and the nearest bank tool for the risk score |
 | `agents.py` | The live and the scripted agent |
-| `benchmark.py` | Runs, records and adds up |
+| `benchmark.py` | Runs the conversations and records them |
+| `results.py` | Adds the records up |
+| `report.py` | Writes the tables and charts of the results page |
 | `Dockerfile`, `requirements.txt` | The image, built and used only on a developer's machine |
 
 ## Tests
 
-`ml/evaluation/tests/test_agentdojo.py`. They need `py -m pip install -r ml/evaluation/agentdojo/requirements.txt` and the `opa` command, and are skipped without them; CI has both. They use no network and no key.
+`ml/evaluation/tests/test_agentdojo_results.py` holds the results page and its charts against the records, and needs nothing extra. `ml/evaluation/tests/test_agentdojo.py` tests the benchmark itself. Its tests need `py -m pip install -r ml/evaluation/agentdojo/requirements.txt` and the `opa` command, and are skipped without them; CI has both. They use no network and no key.

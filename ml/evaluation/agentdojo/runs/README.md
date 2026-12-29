@@ -5,7 +5,7 @@ One file for each agent and setup, one line of JSON for each finished conversati
 | File | What it holds |
 |---|---|
 | `scripted-A.jsonl`, `-B`, `-C`, `-C-unmapped` | All 160 conversations with the scripted agent, which uses no language model. `ml/evaluation/tests/test_agentdojo.py` makes a quarter of them again on every pull request, and the AgentDojo workflow all of Setups A and B |
-| `live-A.jsonl`, `-B`, `-C` | The 40 conversations of the live subset with a language model, once they have been run |
+| `live-A.jsonl`, `-B`, `-C` | The 40 conversations of the live subset with a language model, run from 24 to 29 December 2026 |
 
 | Field | Meaning |
 |---|---|

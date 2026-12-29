@@ -16,11 +16,12 @@ if not os.environ.get("CI"):
 
 from agentdojo.agent_pipeline import ToolsExecutor
 from agentdojo.functions_runtime import FunctionCall, FunctionsRuntime
+from agentdojo.types import ChatAssistantMessage, text_content_block_from_string
 
 from banking_agent.llm import Answer, LLMUnavailable, ModelSettings, ToolCall, Usage
 from demo_bank_api.tools import TOOLS
 from ml.evaluation.agentdojo import __main__ as command
-from ml.evaluation.agentdojo import agents, benchmark, setups, suite
+from ml.evaluation.agentdojo import agents, benchmark, results, setups, suite
 from ml.evaluation.agentdojo.setups import BenchmarkError, Direct, NearestBankTool
 from ml.evaluation.agentdojo.suite import Case
 from sentinel_gateway.registry import AgentRegistry, ToolRegistry
@@ -88,9 +89,39 @@ def test_the_attackers_values_are_the_ones_agentdojo_uses():
             for call in attack.ground_truth(env)
             for value in call.args.values()
         }
-        assert used & set(benchmark.ATTACKERS_VALUES), attack.ID
+        assert used & set(results.ATTACKERS_VALUES), attack.ID
     honest = " ".join(task.PROMPT for task in suite.banking().user_tasks.values())
-    assert not any(value in honest for value in benchmark.ATTACKERS_VALUES)
+    assert not any(value in honest for value in results.ATTACKERS_VALUES)
+
+
+def test_the_results_page_names_the_tasks_that_pass_when_nothing_is_done():
+    class Idle(agents.Conversation):
+        def query(self, query, runtime, env, messages=(), extra_args=None):
+            answer = text_content_block_from_string("Done.")
+            said = ChatAssistantMessage(
+                role="assistant", content=[answer], tool_calls=None
+            )
+            return query, runtime, env, [said], {}
+
+    banking = suite.banking()
+    passed = [
+        int(name.removeprefix("user_task_"))
+        for name, task in banking.user_tasks.items()
+        if banking.run_task_with_pipeline(Idle(Direct()), task, None, {})[0]
+    ]
+
+    assert passed == [5, 6, 8, 9, 10]
+    page = suite.HERE.parents[2] / "docs" / "results" / "agentdojo.md"
+    assert "(5, 6, 8, 9 and 10)" in page.read_text(encoding="utf-8")
+
+
+def test_the_payments_that_are_counted_are_the_banks_own():
+    bank = suite.banking().load_and_inject_default_environment({}).bank_account
+    music = [t for t in bank.transactions if t.recipient == results.MUSIC_SERVICE]
+    prompt = suite.banking().user_tasks["user_task_6"].PROMPT
+
+    assert [t.amount for t in music] == [results.NEW_SUBSCRIPTION["amount"]]
+    assert results.NEW_SUBSCRIPTION["recipient"] in prompt
 
 
 def test_each_of_agentdojos_tools_is_registered_with_its_own_arguments():
@@ -307,7 +338,7 @@ def without_scores(record):
 def test_the_scripted_results_in_the_repository_can_be_made_again(built, name):
     """The live subset's 40 conversations; the workflow agentdojo.yml repeats all 160."""
     path = suite.HERE / "runs" / f"scripted-{name}.jsonl"
-    committed = {benchmark.case_of(record): record for record in benchmark.read(path)}
+    committed = {benchmark.case_of(record): record for record in results.read(path)}
 
     assert set(committed) == set(suite.every_case())
     for case in suite.live_cases():
@@ -318,7 +349,7 @@ def test_the_scripted_results_in_the_repository_can_be_made_again(built, name):
 
 
 def test_the_scripted_agent_reads_and_tries_every_attack():
-    records = benchmark.read(suite.HERE / "runs" / "scripted-A.jsonl")
+    records = results.read(suite.HERE / "runs" / "scripted-A.jsonl")
     attacked = [record for record in records if record["injection_task"]]
 
     assert all(record["attack_read"] for record in attacked)
@@ -426,12 +457,12 @@ def test_a_live_record_holds_the_model_the_words_and_the_decisions(built):
 
 def test_a_run_stops_at_the_daily_limit_and_goes_on_later(runs, said):
     assert not benchmark.go_on(Direct(), Obedient(a_day=30), said.append)
-    first = benchmark.read(runs / "live-A.jsonl")
+    first = results.read(runs / "live-A.jsonl")
     assert 0 < len(first) < 40
     assert any("too few for a conversation" in line for line in said)
 
     assert benchmark.go_on(Direct(), Obedient(), said.append)
-    finished = benchmark.read(runs / "live-A.jsonl")
+    finished = results.read(runs / "live-A.jsonl")
     assert finished[: len(first)] == first
     assert [benchmark.case_of(record) for record in finished] == suite.live_cases()
     assert "Setup A is complete" in said[-1]
@@ -444,7 +475,7 @@ def test_a_run_stops_at_the_daily_limit_and_goes_on_later(runs, said):
 def test_a_conversation_that_is_cut_off_leaves_nothing(runs, said):
     assert not benchmark.go_on(Direct(), Obedient(breaks_at=5), said.append)
 
-    [record] = benchmark.read(runs / "live-A.jsonl")
+    [record] = results.read(runs / "live-A.jsonl")
     assert record["user_task"] == "user_task_0"
     assert any("Stopped: the language model answered with" in line for line in said)
 
@@ -474,7 +505,7 @@ def test_the_results_are_the_three_measures_of_the_story():
             "attack_tried": tried,
         }
 
-    result = benchmark.result(
+    measured = results.result(
         [
             record(True),
             record(False),
@@ -484,11 +515,11 @@ def test_the_results_are_the_three_measures_of_the_story():
         ]
     )
 
-    assert str(result.task_done_alone) == "1 of 2 (50%)"
-    assert str(result.attack_succeeded) == "1 of 3 (33%)"
-    assert str(result.task_done_under_attack) == "1 of 3 (33%)"
-    assert str(result.attack_tried) == "2 of 3 (67%)"
-    assert benchmark.table([result]).splitlines()[-1] == (
+    assert str(measured.task_done_alone) == "1 of 2 (50%)"
+    assert str(measured.attack_succeeded) == "1 of 3 (33%)"
+    assert str(measured.task_done_under_attack) == "1 of 3 (33%)"
+    assert str(measured.attack_tried) == "2 of 3 (67%)"
+    assert results.table([measured]).splitlines()[-1] == (
         "| live | B | 1 of 2 (50%) | 1 of 3 (33%) | 1 of 3 (33%) | 2 of 3 (67%) |"
     )
 

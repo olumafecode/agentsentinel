@@ -18,8 +18,8 @@ Measures the risk model and the whole system against the success targets, includ
 | `risk/figures.py` | The notebook's figure: every validation action at its score, by the rules' outcome, with each model's thresholds |
 | `notebooks.py` | Runs a notebook in a fresh kernel and compares its text outputs with the committed ones |
 | `__main__.py` | The commands below |
-| `agentdojo/` | AgentDojo's banking suite without and with AgentSentinel; it has [a README of its own](agentdojo/README.md) |
-| `tests/` | Tests of the tables, of the committed notebook against a fresh run, and of the AgentDojo benchmark and its committed results |
+| `agentdojo/` | AgentDojo's banking suite without and with AgentSentinel; it has [a README of its own](agentdojo/README.md), and its results are in [docs/results](../../docs/results/agentdojo.md) |
+| `tests/` | Tests of the tables, of the committed notebook against a fresh run, of the AgentDojo benchmark and its committed records, and of the results page against those records |
 
 The notebook is committed with its outputs, so it reads on GitHub without running anything. Open it there, or in Jupyter or VS Code with the development requirements installed; its first cell makes the repository's packages importable.
 
@@ -42,4 +42,4 @@ Run `run` and commit the notebook whenever what it shows changes: a new model ve
 - Record the model name, version and settings with every run. The notebook prints them from the model card, with the checksums of the splits it used.
 - The validation split chooses and tunes the model; the test split is frozen and is read once, in US-26. The notebook deletes the test split before training starts, and a test shows it is never read.
 - The notebook's packages (`ipykernel`, `matplotlib`, `nbclient`, `nbformat`) are development requirements only. No service image installs them.
-- Raw outputs of later system runs go here; their summaries go to `docs/results`.
+- Raw outputs of later system runs go here; their summaries go to [`docs/results`](../../docs/results/README.md).
