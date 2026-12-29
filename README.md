@@ -8,6 +8,7 @@ AgentSentinel sits between an AI banking agent and the bank's tools. Every actio
 | Product backlog and traceability | [docs/agile/product-backlog.md](docs/agile/product-backlog.md) |
 | Sprint calendar | [docs/agile/sprint-calendar.md](docs/agile/sprint-calendar.md) |
 | **Live demo** | [agentsentinel-dashboard.onrender.com](https://agentsentinel-dashboard.onrender.com): see [Public demo](#public-demo) |
+| Measured results | [docs/results](docs/results/README.md) |
 | Design and testing document | Added in Sprint 5 (US-11b) |
 | Final demonstration video | Added in Sprint 5 (US-11b) |
 

@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Sequence
 
 from banking_agent.llm import OpenAICompatibleModel
-from ml.evaluation.agentdojo import benchmark, suite
+from ml.evaluation.agentdojo import benchmark, results, suite
 from ml.evaluation.agentdojo.setups import SETUPS, UNMAPPED, BenchmarkError, setups
 
 
@@ -84,7 +84,7 @@ def _scripted(names: list[str]) -> int:
     if unknown:
         raise BenchmarkError(f"there is no setup {', '.join(unknown)}")
     _check_folder()
-    results = []
+    made = []
     with setups(names) as built:
         for name in names:
             _say(f"Setup {name}: 16 user tasks and 144 attacks")
@@ -92,21 +92,21 @@ def _scripted(names: list[str]) -> int:
                 benchmark.run_scripted(built[name], case) for case in suite.every_case()
             ]
             benchmark.write(benchmark.path_for(benchmark.SCRIPTED, name), records)
-            results.append(benchmark.result(records))
-    print("\n" + benchmark.table(results))
+            made.append(results.result(records))
+    print("\n" + results.table(made))
     return 0
 
 
 def _summary() -> int:
-    results = [
-        benchmark.result(records)
+    found = [
+        results.result(records)
         for kind in (benchmark.LIVE, benchmark.SCRIPTED)
         for name in (*SETUPS, UNMAPPED)
-        if (records := benchmark.read(benchmark.path_for(kind, name)))
+        if (records := results.read(benchmark.path_for(kind, name)))
     ]
-    if not results:
+    if not found:
         raise BenchmarkError(f"there are no runs in {benchmark.folder()}")
-    print(benchmark.table(results))
+    print(results.table(found))
     return 0
 
 

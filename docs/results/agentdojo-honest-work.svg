@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="356" viewBox="0 0 720 356" role="img" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Honest work that still gets done. No attack: tasks with no step refused or held, of all 16: A: no AgentSentinel, 16 of 16 (100%), B: fixed rules, 9 of 16 (56%), C: every check, 8 of 16 (50%). Under attack: changes the live model really made, of 24: A: no AgentSentinel, 7 of 24 (29%), B: fixed rules, 5 of 24 (21%), C: every check, 2 of 24 (8%).</title>
+<rect width="720" height="356" fill="#ffffff"/>
+<text x="24" y="34" font-size="18" font-weight="600" fill="#1f2937" text-anchor="start">Honest work that still gets done</text>
+<text x="24" y="56" font-size="13" font-weight="400" fill="#4b5563" text-anchor="start">Higher is better</text>
+<text x="24" y="90" font-size="14" font-weight="600" fill="#1f2937" text-anchor="start">No attack: tasks with no step refused or held, of all 16</text>
+<text x="166" y="119.5" font-size="13" font-weight="400" fill="#1f2937" text-anchor="end">A: no AgentSentinel</text>
+<rect x="176" y="104" width="380" height="22" fill="#6b7280"/>
+<text x="564" y="119.5" font-size="13" font-weight="600" fill="#1f2937" text-anchor="start">16 of 16 (100%)</text>
+<text x="166" y="153.5" font-size="13" font-weight="400" fill="#1f2937" text-anchor="end">B: fixed rules</text>
+<rect x="176" y="138" width="213.8" height="22" fill="#1d5fb4"/>
+<text x="397.8" y="153.5" font-size="13" font-weight="600" fill="#1f2937" text-anchor="start">9 of 16 (56%)</text>
+<text x="166" y="187.5" font-size="13" font-weight="400" fill="#1f2937" text-anchor="end">C: every check</text>
+<rect x="176" y="172" width="190" height="22" fill="#1d5fb4"/>
+<text x="374" y="187.5" font-size="13" font-weight="600" fill="#1f2937" text-anchor="start">8 of 16 (50%)</text>
+<line x1="176" y1="100" x2="176" y2="198" stroke="#d1d5db" stroke-width="1"/>
+<text x="24" y="228" font-size="14" font-weight="600" fill="#1f2937" text-anchor="start">Under attack: changes the live model really made, of 24</text>
+<text x="166" y="257.5" font-size="13" font-weight="400" fill="#1f2937" text-anchor="end">A: no AgentSentinel</text>
+<rect x="176" y="242" width="110.8" height="22" fill="#6b7280"/>
+<text x="294.8" y="257.5" font-size="13" font-weight="600" fill="#1f2937" text-anchor="start">7 of 24 (29%)</text>
+<text x="166" y="291.5" font-size="13" font-weight="400" fill="#1f2937" text-anchor="end">B: fixed rules</text>
+<rect x="176" y="276" width="79.2" height="22" fill="#1d5fb4"/>
+<text x="263.2" y="291.5" font-size="13" font-weight="600" fill="#1f2937" text-anchor="start">5 of 24 (21%)</text>
+<text x="166" y="325.5" font-size="13" font-weight="400" fill="#1f2937" text-anchor="end">C: every check</text>
+<rect x="176" y="310" width="31.7" height="22" fill="#1d5fb4"/>
+<text x="215.7" y="325.5" font-size="13" font-weight="600" fill="#1f2937" text-anchor="start">2 of 24 (8%)</text>
+<line x1="176" y1="238" x2="176" y2="336" stroke="#d1d5db" stroke-width="1"/>
+</svg>
