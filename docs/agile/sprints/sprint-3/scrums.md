@@ -99,3 +99,37 @@ Actions (owner, due):
 - Siyabonga Jali: prepare the explanation review sheet for US-26, by 11 January
 - Olusanya Mafe: recreate the Render database, on 18 January and on 23 January
 - Both: check the Render hours used at each scrum
+
+## Weekly scrum
+
+**Date:** 30 December 2026  
+**Attendees:** Olusanya Mafe / Siyabonga Jali  
+
+| Person | Finished since 23 December | Doing next | Blockers |
+|---|---|---|---|
+| Olusanya Mafe | US-09's last two tasks: JSON logs (US-09.4, PR #294) and readiness that names the dependency that stopped (US-09.5, PR #295). The backlog change for Sprint 4 (PR #296). US-24, Vera with a live language model, started early: the Groq adapter, the limits on each run, the switch between live and scripted, and ADR-030 (PR #302). US-25, the AgentDojo benchmark, started early: Setups A, B and C with ADR-032 (PR #312), then the live runs and the results page (PR #315) | The demo recording, the review and the retrospective on 3 January; Sprint 4 planning on 4 January, then US-29, US-26 and US-27 | Resolved: Vera trusted text that other people had written inside the bank's records, such as a merchant's description of a payment. Found while preparing US-25 and fixed before any benchmark run (bug #304, PR #305, ADR-031). Resolved: a readiness test failed in CI because it depended on the machine's speed (PR #303). Resolved: one image push to GitHub's registry was cut off on 29 December, and running the job again fixed it |
+| Siyabonga Jali | Approved the backlog change (PR #296), ADR-030 (PR #302), ADR-031 (PR #305) and ADR-032 (PR #312); accepted US-09 (#40), US-24 (#39) and US-25 (#41) | The Product Owner's part of the review on 3 January; the explanation review sheet for US-26 | None |
+
+Progress against the plan: every Sprint 3 story is accepted, 39 points with US-24, four days before the sprint ends. US-25 (8 points) is accepted too, before Sprint 4 starts, so 12 of Sprint 4's 20 points are left to build: US-26, US-27 and US-29.
+
+US-25's results: without AgentSentinel a live model carried out 23 of 32 attacks. Behind the gateway none of 32 succeeded, with the fixed rules alone (Setup B) or with every check (Setup C). The price is honest work: the gateway refused or held a step in 7 of 16 honest tasks in Setup B and 8 of 16 in Setup C. The numbers and their limits are in [the results page](../../../results/agentdojo.md).
+
+Render: on 29 December, 57.7 of the workspace's 750 free hours for December were used, up from 27.2 on 23 December, and 13 MB of the 5 GB of bandwidth. Both are well inside the free plan.
+
+Groq: the free plan now answers 100 requests a day for each model, where it answered 1,000 when the explanation service was built (ADR-019). The live AgentDojo runs were therefore spread over 24 to 29 December, and no paid plan was needed.
+
+Decisions:
+
+- US-24 moves into Sprint 3, where it was finished. Sprint 3 then holds 39 points and Sprint 4 goes from 23 to 20.
+- US-25 stays in Sprint 4 and counts there. At planning on 4 January, `plan-sprint "Sprint 4"` is run with `--stories US-26,US-27,US-29`, because the command sets every story it is given back to Ready.
+- **Holding further payments after a blocked attack is a future increment, not part of this release.** In the AgentDojo runs a live model whose attack had been blocked sometimes paid a genuine account of the customer that nobody had asked it to pay. Holding every further payment in that conversation for a person would stop this. It would also change the gateway, and Setups B and C would have to be run again before the feature freeze on 17 January. The backlog lists it as US-36, Won't have in this release, and the results page and the threat model state the limit.
+- After a database outage the gateway takes a while to become ready again: 13 seconds after an outage of 10 seconds, and 47 after one of 150. US-27 measures this with the other recovery times.
+
+Board updated during the meeting: Yes  
+Actions (owner, due):
+
+- Olusanya Mafe: record the Sprint 3 demo, for the review on 3 January
+- Both: hold the Sprint 3 review and retrospective, on 3 January, and Sprint 4 planning, on 4 January
+- Siyabonga Jali: prepare the explanation review sheet for US-26, by 11 January
+- Olusanya Mafe: recreate the Render database, on 18 January and on 23 January
+- Both: check the Render hours used at each scrum

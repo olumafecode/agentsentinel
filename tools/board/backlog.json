@@ -1581,9 +1581,9 @@
       "tests": [],
       "priority": "Must",
       "points": 3,
-      "sprint": "Sprint 4",
+      "sprint": "Sprint 3",
       "milestone": "M6",
-      "source": "New story added for delivery",
+      "source": "New story added for delivery; moved from Sprint 4 to Sprint 3 at the scrum on 30 December 2026",
       "tasks": [
         {
           "title": "LLM adapter interface with Groq and a mock, using the same GROQ_API_KEY as the explanation service",
@@ -2167,6 +2167,25 @@
       "sprint": null,
       "milestone": null,
       "source": "Real-time regulatory reporting is outside the capstone release (proposal Section 5.3).",
+      "tasks": []
+    },
+    {
+      "id": "US-36",
+      "feature": null,
+      "title": "Hold further payments after a blocked attack",
+      "as_a": null,
+      "i_want": null,
+      "so_that": null,
+      "acceptance": [],
+      "uc": [],
+      "fr": [],
+      "nfr": [],
+      "tests": [],
+      "priority": "Won't",
+      "points": 0,
+      "sprint": null,
+      "milestone": null,
+      "source": "Planned as a future increment: once the gateway has blocked an attack in a conversation, every further payment there would wait for a person. In the AgentDojo runs (US-25) a live model paid a genuine account that nobody had asked it to pay. It is outside the capstone release because it changes the gateway, and Setups B and C would have to be run again (scrum on 30 December 2026).",
       "tasks": []
     }
   ]
