@@ -100,7 +100,7 @@ Whatever fails inside the service, a valid request gets an explanation. Only a b
 
 By default the service calls `openai/gpt-oss-20b` on Groq's free plan, which needs no card. Create a key at console.groq.com, put it in `.env` as `GROQ_API_KEY`, and restart the service; `/readyz` then reports `"llm": "groq/openai/gpt-oss-20b"`. The key stays in `.env`, which git ignores.
 
-The free plan allows this model 30 requests and 8,000 tokens a minute and 1,000 requests and 200,000 tokens a day. A prompt is about 800 to 1,000 tokens, so expect a handful of explanations a minute and somewhat over a hundred a day; past that, Groq refuses the request and the fallback is used. Requests are not retried (ADR-019).
+On 23 December 2026 the free plan allowed each model 10 requests and 8,000 tokens a minute, and 100 requests and 200,000 tokens a day. That is less than when ADR-019 was written. A prompt is about 800 to 1,000 tokens, so expect a handful of explanations a minute and at most a hundred a day; past that, Groq refuses the request and the fallback is used. Requests are not retried (ADR-019).
 
 `RAG_LLM_PROVIDER=mock` uses the mock instead, which needs no network: it states the decision and cites the best section retrieved. Any other OpenAI-compatible provider needs only `RAG_LLM_BASE_URL`, `RAG_LLM_MODEL` and its key in `GROQ_API_KEY`; set `RAG_LLM_REASONING_EFFORT` to empty for a model that does not reason.
 

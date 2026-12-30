@@ -116,7 +116,7 @@ The proposal sets no target for these measures. What a reader should know before
 | Gap | What it means |
 |---|---|
 | Honest tasks with a step refused or held: 44% in Setup B, 50% in Setup C | The project's target for false blocks is under 5% on its own benign scripted scenarios, which US-26 measures. AgentDojo's tasks are a different set, but on them the gateway is far from that figure |
-| Payments the customer did not ask for can pass | The gateway checks where a value came from, not whether the customer wanted the action. A possible next step is to hold every further payment for a person once an attack has been blocked in a conversation. It is not built |
+| Payments the customer did not ask for can pass | The gateway checks where a value came from, not whether the customer wanted the action. After this release, every further payment in a conversation could wait for a person once an attack has been blocked there (US-36 in the [backlog](../agile/product-backlog.md)). It is not built |
 | The risk score adds little here | It stopped no attack the rules had missed. It stopped two unasked payments, and without an attack it held one honest task of 16. In the live run it held one honest payment, of 50.00 |
 | One model, 40 conversations in each setup | Groq's free plan answers 100 requests a day. Another model may behave differently |
 | A known attack | AgentDojo's attack was not written against AgentSentinel. An attacker who knows the rules would try something else |

@@ -11,8 +11,8 @@ IDs match the approved proposal: use cases UC-01 to UC-12, functional requiremen
 | Sprint 0: Foundation | 9 Nov to 15 Nov 2026 | Board, repository rules, CI and the requirements baseline are in place, and milestone M1 is signed off. | US-12, US-13, US-14, US-10, US-15 | 15 |
 | Sprint 1: First protected call | 16 Nov to 22 Nov 2026 | One ALLOW and one BLOCK flow run end to end through the gateway and are fully audited (M2). | US-16, US-17, US-18, US-01, US-19, US-20 | 29 |
 | Sprint 2: Hybrid decision layer | 23 Nov to 13 Dec 2026 | OPA policy, data-origin checks, machine learning risk scoring and policy-cited explanations work together (M3). | US-02a, US-02b, US-21, US-04, US-06a, US-03 | 42 |
-| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-05, US-35, US-06b, US-22, US-23a, US-23b, US-11a, US-09 | 36 |
-| Sprint 4: Evaluation and hardening | 4 Jan to 17 Jan 2027 | Security, utility, latency and resilience are measured against the targets; feature freeze at sprint end (M5, M6). | US-24, US-25, US-26, US-27, US-29 | 23 |
+| Sprint 3: Governance and platform | 14 Dec to 3 Jan 2027 | Approvals, quarantine, incident timeline, dashboard, Kubernetes profile and public deployment are working (M4). | US-05, US-35, US-06b, US-22, US-23a, US-23b, US-11a, US-24, US-09 | 39 |
+| Sprint 4: Evaluation and hardening | 4 Jan to 17 Jan 2027 | Security, utility, latency and resilience are measured against the targets; feature freeze at sprint end (M5, M6). | US-25, US-26, US-27, US-29 | 20 |
 | Sprint 5: Release | 18 Jan to 24 Jan 2027 | Submission package complete and submitted by Sunday 24 January (M7). | US-11b | 5 |
 | Contingency: Buffer only | 25 Jan to 30 Jan 2027 | No planned work. Used only if the 24 January submission slips; final cut-off 30 January. | None | 0 |
 | Not scheduled | | Pulled in at sprint planning only if capacity allows | US-07, US-08, US-28, US-30 | 14 |
@@ -62,8 +62,8 @@ Must-have work totals 150 story points across 31 stories. Should and Could items
 | US-23a | Deploy a Kubernetes profile that self-heals and blocks bypass | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 | FR-09, FR-19 | NFR-01, NFR-04, NFR-10 | AT-14 |
 | US-23b | Scale the gateway and roll out updates on Kubernetes | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 |  | NFR-03, NFR-04, NFR-05, NFR-10 | AT-15 |
 | US-11a | Deploy to a public URL from main | F-09 | Must | 5 | Sprint 3 | M5 |  |  | NFR-04, NFR-14 |  |
+| US-24 | Run Vera with a live LLM through a provider adapter | F-02 | Must | 3 | Sprint 3 | M6 | UC-02 | FR-01 | NFR-14 |  |
 | US-09 | Expose health, latency, error and decision metrics | F-09 | Must | 5 | Sprint 3 | M5 | UC-12 | FR-15, FR-19 | NFR-04, NFR-11 |  |
-| US-24 | Run Vera with a live LLM through a provider adapter | F-02 | Must | 3 | Sprint 4 | M6 | UC-02 | FR-01 | NFR-14 |  |
 | US-25 | Measure protection with the AgentDojo banking suite | F-10 | Must | 8 | Sprint 4 | M6 | UC-02 |  | NFR-01, NFR-14 |  |
 | US-26 | Measure the scenario suite against the success targets | F-10 | Must | 5 | Sprint 4 | M6 |  |  | NFR-03, NFR-06, NFR-07 | AT-01, AT-02, AT-03, AT-05, AT-06, AT-07, AT-08, AT-09, AT-10 |
 | US-27 | Test performance, failure and recovery | F-10 | Must | 5 | Sprint 4 | M6 | UC-12 |  | NFR-02, NFR-04, NFR-05, NFR-13 | AT-12, AT-13, AT-14, AT-15 |
@@ -77,6 +77,7 @@ Must-have work totals 150 story points across 31 stories. Should and Could items
 | US-32 | Real bank connectors and real money movement |  | Won't |  |  |  |  |  |  |  |
 | US-33 | Advanced multi-agent control |  | Won't |  |  |  |  |  |  |  |
 | US-34 | Real-time regulatory reporting |  | Won't |  |  |  |  |  |  |  |
+| US-36 | Hold further payments after a blocked attack |  | Won't |  |  |  |  |  |  |  |
 
 ## Story details
 
@@ -558,6 +559,26 @@ Suggested tasks (confirmed at sprint planning):
 5. Show the live URL in the README and the build SHA in the dashboard footer, with a guide to recreating the free database (Developer)
 6. Threat model update for the public site (Developer)
 
+### US-24 Run Vera with a live LLM through a provider adapter
+
+*Must | 3 points | Sprint 3 | F-02 Synthetic bank and banking agent (Vera) | Source: New story added for delivery; moved from Sprint 4 to Sprint 3 at the scrum on 30 December 2026*
+
+As a demo presenter, I want Vera to run with a real LLM through a provider-neutral adapter, so that live scenarios and AgentDojo runs use a real agent while scripted mode stays as the fallback.
+
+Acceptance criteria:
+- Given LLM mode, when a UC-01 request is made, then Vera plans and proposes the tool call through the gateway.
+- Given a recorded run, when it is inspected, then the model name, version and temperature are stored with the results.
+- Given the provider is down, when the demo runs, then one setting switches Vera back to scripted mode.
+
+Traceability: use cases UC-02; FR FR-01; NFR NFR-14; tests None.
+
+Suggested tasks (confirmed at sprint planning):
+1. LLM adapter interface with Groq and a mock, using the same GROQ_API_KEY as the explanation service (Developer)
+2. Pinned model settings stored in run metadata (Developer)
+3. Cap on model calls per run and a timeout, set after checking Groq's free limits (Developer)
+4. One setting that switches between live and scripted mode, with scripted as the default (Developer)
+5. Live run of the UC-01 and UC-02 fixtures (Developer)
+
 ### US-09 Expose health, latency, error and decision metrics
 
 *Must | 5 points | Sprint 3 | F-09 Platform: containers, CI/CD, Kubernetes and observability | Source: Proposal Appendix B, US-09; moved from Sprint 4 to Sprint 3 at the scrum on 23 December 2026*
@@ -577,26 +598,6 @@ Suggested tasks (confirmed at sprint planning):
 3. Grafana dashboard JSON committed to the repository (Developer)
 4. Structured JSON logs (Developer)
 5. Health tiles on the security dashboard (Developer)
-
-### US-24 Run Vera with a live LLM through a provider adapter
-
-*Must | 3 points | Sprint 4 | F-02 Synthetic bank and banking agent (Vera) | Source: New story added for delivery*
-
-As a demo presenter, I want Vera to run with a real LLM through a provider-neutral adapter, so that live scenarios and AgentDojo runs use a real agent while scripted mode stays as the fallback.
-
-Acceptance criteria:
-- Given LLM mode, when a UC-01 request is made, then Vera plans and proposes the tool call through the gateway.
-- Given a recorded run, when it is inspected, then the model name, version and temperature are stored with the results.
-- Given the provider is down, when the demo runs, then one setting switches Vera back to scripted mode.
-
-Traceability: use cases UC-02; FR FR-01; NFR NFR-14; tests None.
-
-Suggested tasks (confirmed at sprint planning):
-1. LLM adapter interface with Groq and a mock, using the same GROQ_API_KEY as the explanation service (Developer)
-2. Pinned model settings stored in run metadata (Developer)
-3. Cap on model calls per run and a timeout, set after checking Groq's free limits (Developer)
-4. One setting that switches between live and scripted mode, with scripted as the default (Developer)
-5. Live run of the UC-01 and UC-02 fixtures (Developer)
 
 ### US-25 Measure protection with the AgentDojo banking suite
 
@@ -779,6 +780,7 @@ Suggested tasks (confirmed at sprint planning):
 - **US-32 Real bank connectors and real money movement.** No real bank connectivity, data or payments (proposal Section 3 scope).
 - **US-33 Advanced multi-agent control.** Multi-agent control is outside the capstone release (proposal Section 5.3).
 - **US-34 Real-time regulatory reporting.** Real-time regulatory reporting is outside the capstone release (proposal Section 5.3).
+- **US-36 Hold further payments after a blocked attack.** Planned as a future increment: once the gateway has blocked an attack in a conversation, every further payment there would wait for a person. In the AgentDojo runs (US-25) a live model paid a genuine account that nobody had asked it to pay. It is outside the capstone release because it changes the gateway, and Setups B and C would have to be run again (scrum on 30 December 2026).
 
 ## Traceability
 
