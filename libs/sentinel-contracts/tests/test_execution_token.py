@@ -178,6 +178,22 @@ def test_replay_guard_forgets_tokens_after_they_expire():
     assert len(guard) == 1
 
 
+def test_replay_guard_refuses_tokens_from_before_its_service_started():
+    """A restart empties its memory, so it cannot know whether they were used."""
+    guard = ReplayGuard(clock=lambda: NOW + 10, issued_from=NOW + 5)
+
+    with pytest.raises(TokenError) as caught:
+        guard.consume(verify(issue(now=NOW + 4)))
+    assert caught.value.code == "token_issued_before_start"
+    assert len(guard) == 0
+    guard.consume(verify(issue(now=NOW + 5)))
+
+
+def test_a_token_from_the_second_the_service_started_is_accepted():
+    guard = ReplayGuard(clock=lambda: NOW + 1, issued_from=NOW + 0.9)
+    guard.consume(verify(issue(now=NOW + 0.95)))
+
+
 def test_short_keys_are_refused():
     with pytest.raises(TokenError) as caught:
         load_key("too-short")

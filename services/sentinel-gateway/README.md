@@ -62,7 +62,7 @@ Every JSON object gets a decision with HTTP 200, even a malformed one, which is 
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `invalid_json` | The body is not a JSON object |
+| 400 | `invalid_json` | The body is not a JSON object, or holds a value JSON cannot carry on, such as `1e400` |
 | 401 | `missing_agent_key`, `invalid_agent_key` | No agent key, or one the gateway does not know |
 | 409 | `correlation_id_conflict` | The correlation ID was already used for a different request |
 | 413 | `body_too_large` | The body is larger than 64 KB |

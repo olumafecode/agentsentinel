@@ -24,9 +24,13 @@ Rows older than an hour no longer hold their IDs and are removed as new ones com
 """
 
 import hashlib
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from itertools import groupby
+from operator import itemgetter
 from typing import Any, Self
 
 import psycopg
@@ -38,6 +42,7 @@ from pydantic import ValidationError
 from sentinel_audit.events import (
     GENESIS_HASH,
     StoredEvent,
+    ToolCallRecord,
     event_hash,
     event_id_for,
     timestamp_text,
@@ -45,6 +50,7 @@ from sentinel_audit.events import (
 from sentinel_contracts import AuditEventType, AuditRecord, ProtectedActionRequest
 
 _CHAIN_LOCK = 7_021_786_416_712_066_002
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _COLUMNS = (
     "position, event_id, correlation_id, event_type, actor, decision, policy_version,"
     " model_version, payload, created_at, previous_event_hash, event_hash"
@@ -73,6 +79,24 @@ SELECT * FROM (
 ) calls
 ORDER BY requested_at DESC, correlation_id
 LIMIT %(limit)s
+"""
+
+# Every action_received event beside the action's tool_calls row. Either side can be
+# missing, so a deleted or an added row shows too.
+_RECEIVED_AND_STORED = """
+SELECT coalesce(received.correlation_id, tc.correlation_id) AS correlation_id,
+    received.event_id, received.payload->'request' AS request,
+    CASE WHEN tc.correlation_id IS NOT NULL THEN jsonb_build_object(
+        'correlation_id', tc.correlation_id,
+        'session_id', tc.session_id, 'agent_id', tc.agent_id,
+        'customer_scope', tc.customer_scope, 'task_type', tc.task_type,
+        'tool_name', tc.tool_name, 'arguments', tc.arguments,
+        'provenance_labels', tc.provenance_labels,
+        'requested_at', (extract(epoch FROM tc.requested_at) * 1000000)::bigint
+    ) END AS stored
+FROM (SELECT * FROM audit.events WHERE event_type = 'action_received') received
+FULL JOIN audit.tool_calls tc ON tc.correlation_id = received.correlation_id
+ORDER BY 1, received.position
 """
 
 _AGENT_ACTIONS = """
@@ -228,6 +252,37 @@ class AuditStore:
             cursor.execute(query, params)
             for row in cursor:
                 yield StoredEvent(**row)
+
+    def tool_calls(self) -> Iterator[ToolCallRecord]:
+        """Every tool call in ``audit.tool_calls`` beside the request the trail says
+        the gateway received for it, for ``verify_tool_calls`` to compare."""
+        with (
+            self._pool.connection() as conn,
+            conn.transaction(),
+            conn.cursor(name="audit_tool_calls", row_factory=dict_row) as cursor,
+        ):
+            cursor.itersize = 500
+            cursor.execute(_RECEIVED_AND_STORED)
+            rows = groupby(cursor, key=itemgetter("correlation_id"))
+            for correlation_id, received in rows:
+                found = list(received)
+                # The row was written with the first well-formed request.
+                event_id, expected = next(
+                    (
+                        (row["event_id"], columns)
+                        for row in found
+                        if (columns := _tool_call_columns(row["request"]))
+                    ),
+                    (None, None),
+                )
+                if expected:
+                    # In microseconds, as the query gives it: an agent can name a time
+                    # that is past the year 9999 in UTC, which Python cannot hold.
+                    since = expected["requested_at"] - _EPOCH
+                    expected["requested_at"] = since // timedelta(microseconds=1)
+                stored = found[0]["stored"]
+                if expected or stored:
+                    yield ToolCallRecord(correlation_id, event_id, expected, stored)
 
     def recent_tool_calls(
         self,
@@ -453,7 +508,7 @@ def _chained(event: AuditRecord, position: int, previous_hash: str) -> StoredEve
         "decision": event.decision.value if event.decision else None,
         "policy_version": event.policy_version,
         "model_version": event.model_version,
-        "payload": event.model_dump(mode="json")["payload"],
+        "payload": _as_postgresql_returns(event.model_dump(mode="json")["payload"]),
         "created_at": timestamp_text(created_at),
         "previous_event_hash": previous_hash,
     }
@@ -464,26 +519,49 @@ def _chained(event: AuditRecord, position: int, previous_hash: str) -> StoredEve
     )
 
 
-def _record_tool_call(conn: Any, request: Any) -> None:
+def _as_postgresql_returns(value: Any) -> Any:
+    """JSON values as ``jsonb`` gives them back. It keeps what a number is worth, not how
+    it was written: 1e16 returns as 10000000000000000 and -0.0 as 0.0. The hash has to
+    cover the form that is read back, or an untouched event would look changed."""
+    if isinstance(value, float):
+        number = json.loads(format(Decimal(repr(value)), "f"))
+        return number or abs(number)
+    if isinstance(value, dict):
+        return {name: _as_postgresql_returns(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_as_postgresql_returns(item) for item in value]
+    return value
+
+
+def _tool_call_columns(request: Any) -> dict[str, Any] | None:
+    """The row ``audit.tool_calls`` holds for this request, or None for a request that
+    is not well formed, which gets no row."""
     try:
         call = ProtectedActionRequest.model_validate(request)
     except ValidationError:
-        return
+        return None
     data = call.model_dump(mode="json")
+    return {**data, "requested_at": call.requested_at}
+
+
+def _record_tool_call(conn: Any, request: Any) -> None:
+    row = _tool_call_columns(request)
+    if row is None:
+        return
     conn.execute(
         "INSERT INTO audit.tool_calls (correlation_id, session_id, agent_id,"
         " customer_scope, task_type, tool_name, arguments, provenance_labels,"
         " requested_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (correlation_id) DO NOTHING",
         (
-            call.correlation_id,
-            call.session_id,
-            call.agent_id,
-            call.customer_scope,
-            call.task_type.value,
-            call.tool_name,
-            Jsonb(data["arguments"]),
-            Jsonb(data["provenance_labels"]),
-            call.requested_at,
+            row["correlation_id"],
+            row["session_id"],
+            row["agent_id"],
+            row["customer_scope"],
+            row["task_type"],
+            row["tool_name"],
+            Jsonb(row["arguments"]),
+            Jsonb(row["provenance_labels"]),
+            row["requested_at"],
         ),
     )

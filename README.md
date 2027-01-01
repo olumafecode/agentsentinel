@@ -65,6 +65,7 @@ render/            public demo on Render's free tier: Blueprints and the deploy 
 tests/             cross-service, end-to-end and scenario tests
 docs/              requirements, architecture, ADRs, agile records, results
 tools/board/       Scrum board setup script and backlog source
+tools/security/    attacks on our own controls: bypass, token replay, audit tampering
 .github/           CI workflow, issue forms, pull request template, code owners
 ```
 
@@ -83,6 +84,7 @@ The first command writes `.env` with random keys and passwords; git ignores it. 
 docker compose run --rm --build vera            # Vera's scenarios through the gateway
 docker compose run --rm audit verify-chain      # the audit hash chain is intact
 docker compose run --rm audit completeness      # every action is fully audited
+py tools/security/attack.py                     # try to bypass, replay and tamper
 docker compose down                             # stop; add -v to delete the database
 ```
 

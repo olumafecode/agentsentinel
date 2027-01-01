@@ -305,6 +305,9 @@ def test_the_agent_key_scheme_is_case_insensitive(
         (b"{not json", 400, "invalid_json"),
         (b"[1, 2, 3]", 400, "invalid_json"),
         (b'{"amount": NaN}', 400, "invalid_json"),
+        # Python reads these two, but they can be written down nowhere (US-29).
+        (b'{"amount": 1e400}', 400, "invalid_json"),
+        (b'{"amount": "\\ud800"}', 400, "invalid_json"),
         (b"[" * 100_000, 413, "body_too_large"),
         (b"[" * 60_000, 400, "invalid_json"),
     ],

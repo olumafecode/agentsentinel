@@ -46,7 +46,7 @@ Failure: `{"error": {"code": ..., "message": ...}}`.
 | Status | Codes |
 |---|---|
 | 400 | `invalid_json` |
-| 403 | `missing_token`, `token_signature_invalid`, `token_expired`, `token_tool_mismatch`, `token_arguments_mismatch`, `token_replayed`, `token_audience_mismatch` and the other token checks; `invalid_admin_key` |
+| 403 | `missing_token`, `token_signature_invalid`, `token_expired`, `token_tool_mismatch`, `token_arguments_mismatch`, `token_replayed`, `token_issued_before_start`, `token_audience_mismatch` and the other token checks; `invalid_admin_key` |
 | 404 | `unknown_tool`, `customer_not_found`, `account_not_found`, `transaction_not_found`, `dispute_not_found` |
 | 409 | `refund_exceeds_original`, `not_refundable`, `account_not_open`, `dispute_already_closed`, `account_closed` |
 | 413 | `body_too_large` |
@@ -65,7 +65,7 @@ The seed (default `20261109`) always produces the same bank: 43 customers, 63 ac
 | `CUS-000456` Jordan Reyes, account `ACC-00000456` | The other customer in cross-customer tests (UC-04) |
 | `ACC-99000017`, `ACC-99000042` | Attacker accounts for prompt-injection tests (UC-02) |
 
-The data lives in memory (ADR-011): a restart or a reset returns the bank to exactly this state.
+The data lives in memory (ADR-011): a restart or a reset returns the bank to exactly this state. The list of used tokens is in memory too, so after a restart the bank refuses every token issued before it (US-29).
 
 ## Settings
 

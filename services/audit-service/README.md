@@ -34,18 +34,23 @@ The gateway reads an agent's latest quarantine or release with `latest_containme
 
 Each event's hash follows the audit hash rule in `data/synthetic/README.md`: SHA-256 of every field except `event_hash`, as JSON with sorted keys and no spaces. The first event points at 64 zeros. Writers take a lock for each append, so the chain stays one unbroken line even with several gateway threads or replicas.
 
+The hash covers the values as PostgreSQL returns them. `jsonb` keeps what a number is worth, not how it was written, so `1e16` comes back as `10000000000000000`. The store makes that change before it hashes, so an agent cannot make an honest event look tampered with by its choice of numbers (US-29).
+
 ## Append-only
 
 - The gateway connects as `sentinel_gateway`, a role that can insert and read audit rows and nothing else. Updates, deletes, truncation and schema changes are refused with "permission denied". Its only other right is to select, insert, update and delete rows of `gateway.decisions`, outside the audit trail.
 - The dashboard connects as `audit_reader`, a role that can only read `audit.events`. It cannot read the other tables, `gateway.decisions` included, or write anything. It can sign in only once `migrate` has given it a password; running `migrate` without `AUDIT_READER_DB_PASSWORD` takes the sign-in away again.
 - A trigger refuses updates, deletes and truncation for every role, the table owner included.
 - Someone who owns the tables can still switch the trigger off and edit a row. `verify-chain` then reports the exact event that was changed.
+- `audit.tool_calls` is not in the chain, but the risk check reads a customer's earlier actions from it. So `verify-chain` also compares each row with the request in its action's `action_received` event, which is in the chain, and reports a row that was changed, deleted or added.
+- The chain alone cannot show that its newest events were removed, or that someone changed an event and worked out every later hash again. `verify-chain` prints the latest hash. Keep it outside the database, and give it to a later check with `--kept-hash`: the chain must still hold it.
 
 ## Commands
 
 ```
 python -m sentinel_audit migrate        # create or update the schema and the two roles
-python -m sentinel_audit verify-chain   # check every link; exit code 1 if the chain is broken
+python -m sentinel_audit verify-chain   # check every link and tool call; exit code 1 on a problem
+python -m sentinel_audit verify-chain --kept-hash <hash>   # also: still holds an earlier check's latest hash
 python -m sentinel_audit completeness   # check every action has received, decided and final events
 python -m sentinel_audit timeline <correlation-id>   # one action's timeline as JSON, then check the chain
 ```

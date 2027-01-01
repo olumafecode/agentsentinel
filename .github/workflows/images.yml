@@ -122,6 +122,11 @@ jobs:
       - name: Run Vera's scenarios through the gateway
         run: docker compose run --rm vera
 
+      # A compromised agent's and a dishonest database owner's attacks (US-29). The two
+      # checks after it show that what it did is in the trail, and the trail intact.
+      - name: Attack the stack
+        run: python3 tools/security/attack.py
+
       - name: Check the audit chain
         run: docker compose run --rm audit verify-chain
 

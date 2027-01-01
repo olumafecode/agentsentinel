@@ -34,6 +34,7 @@ from sentinel_contracts import (
     ContainmentResult,
     ProtectedActionRequest,
 )
+from sentinel_contracts.signing import canonical_json
 from sentinel_gateway import __version__
 from sentinel_gateway.approvals import (
     ApprovalClient,
@@ -630,6 +631,9 @@ def _read_body(raw: bytes) -> dict[str, Any]:
         _too_large()
     try:
         body = json.loads(raw, parse_constant=_reject_constant)
+        # Python reads some values that cannot be written again, such as 1e400 and half
+        # a surrogate pair. They could be neither audited nor sent to the bank.
+        canonical_json(body)
     except (ValueError, RecursionError) as exc:
         raise GatewayError(
             400, "invalid_json", "the request body must be JSON"
