@@ -46,7 +46,7 @@ The field names and formats are the same as the ToolCall, AuditEvent, UserSessio
 1. The gateway allows an action and calls `issue_token` with the correlation ID, tool name, exact arguments and customer. The token lives for 60 seconds.
 2. The gateway forwards the call to the tool with the token in the `X-Execution-Token` header.
 3. The tool calls `verify_token` with the tool name and the arguments it actually received. The token fails if the signature, audience, tool or arguments differ, or if it has expired.
-4. The tool passes the claims to `ReplayGuard.consume`, which refuses any token already used.
+4. The tool passes the claims to `ReplayGuard.consume`, which refuses any token already used, and any issued before the tool's service started, because a restart forgets which were used.
 
 The signing key is shared by the gateway and the tools through the `EXECUTION_TOKEN_KEY` setting. It must be at least 32 characters, and Vera must never have it. To create one:
 

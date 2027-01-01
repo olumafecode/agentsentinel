@@ -66,7 +66,8 @@ def create_app(
     telemetry = start("demo-bank", __version__)
     settings = settings or Settings.from_env()
     store = store or BankStore(seed=settings.seed)
-    replay_guard = ReplayGuard(clock=clock)
+    # A restart forgets which tokens were used, so those issued before it are refused.
+    replay_guard = ReplayGuard(clock=clock, issued_from=clock())
 
     app = FastAPI(
         title="AgentSentinel demo bank API",

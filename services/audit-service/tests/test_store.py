@@ -4,6 +4,9 @@ These tests need AUDIT_TEST_DATABASE_URL and are skipped without it.
 """
 
 import json
+import math
+import random
+import struct
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -215,6 +218,32 @@ class TestAppending:
 
         assert read == written
         assert read.computed_hash() == read.event_hash
+
+    def test_numbers_are_hashed_as_postgresql_gives_them_back(self, store, record):
+        """jsonb keeps what a number is worth, not how it was written. An agent chooses
+        the numbers in its request, so one must not make the chain look broken (US-29)."""
+        chosen = [
+            1e16,
+            -0.0,
+            1.0,
+            1e-7,
+            1.5e300,
+            5e-324,
+            1.7976931348623157e308,
+            10**30,
+        ]
+        source = random.Random(29)
+        bits = (source.getrandbits(64).to_bytes(8, "big") for _ in range(2_000))
+        doubles = [number for (number,) in map(struct.Struct("d").unpack, bits)]
+        numbers = [*chosen, *filter(math.isfinite, doubles)]
+
+        written = store.record(record(payload={"numbers": numbers, "n": {"a": [1e16]}}))
+
+        [read] = list(store.events())
+        assert read == written
+        # As doubles: a large one comes back as the whole number its digits spell.
+        assert [*map(float, read.payload["numbers"])] == [*map(float, numbers)]
+        assert verify_chain([read]).intact
 
     def test_a_well_formed_request_is_stored_as_a_tool_call(
         self, migrated, store, record
@@ -808,6 +837,119 @@ class TestTampering:
 
         assert main(["verify-chain", "--database-url", migrated.gateway_url]) == 1
         assert "EVT-000003: expected EVT-000002" in capsys.readouterr().out
+
+    @pytest.fixture
+    def refund(self, store, record):
+        """One well-formed refund in the trail, so it has a row in tool_calls."""
+        cid = str(uuid.uuid4())
+        payload = request_payload(
+            cid,
+            tool_name="issue_refund",
+            # Values that PostgreSQL's JSON could give back in another form.
+            arguments={"amount": "120.00", "note": "café", "rate": 1.0, "n": 1e16},
+            provenance_labels={"amount": "trusted_user_input"},
+            requested_at="2027-01-15T02:00:00.123456-06:00",
+        )
+        store.record(
+            record(
+                correlation_id=cid,
+                event_type=AuditEventType.ACTION_RECEIVED,
+                decision=None,
+                payload=payload,
+            )
+        )
+        return cid
+
+    @pytest.mark.parametrize(
+        ("statement", "problem"),
+        [
+            (
+                'UPDATE audit.tool_calls SET arguments = \'{"amount": "1.00"}\'',
+                "arguments changed after it was written; EVT-000001 has the original",
+            ),
+            (
+                "UPDATE audit.tool_calls SET agent_id = 'AGT-002', requested_at = now()",
+                "agent_id, requested_at changed after it was written",
+            ),
+            ("DELETE FROM audit.tool_calls", "the row is missing; EVT-000001 has its"),
+        ],
+    )
+    def test_verify_chain_reports_a_changed_tool_call(
+        self, migrated, refund, statement, problem, capsys
+    ):
+        """The risk check reads the customer's earlier actions from tool_calls, which
+        is not in the chain (US-29)."""
+        command = ["verify-chain", "--database-url", migrated.gateway_url]
+        assert main(command) == 0
+        assert "Checked 1 tool calls: they match" in capsys.readouterr().out
+        with migrated.admin() as conn, conn.transaction():
+            conn.execute("ALTER TABLE audit.tool_calls DISABLE TRIGGER USER")
+            conn.execute(statement)
+            conn.execute("ALTER TABLE audit.tool_calls ENABLE TRIGGER USER")
+
+        assert main(command) == 1
+        out = capsys.readouterr().out
+        assert "Checked 1 events: the chain is intact." in out
+        assert f"tool_calls {refund}: {problem}" in out
+        assert "Latest hash" not in out
+
+    def test_verify_chain_reports_an_added_tool_call(self, migrated, refund, capsys):
+        added = str(uuid.uuid4())
+        with migrated.admin() as conn:
+            conn.execute(
+                "INSERT INTO audit.tool_calls SELECT %s, session_id, agent_id,"
+                " customer_scope, task_type, tool_name, arguments, provenance_labels,"
+                " requested_at, recorded_at FROM audit.tool_calls",
+                (added,),
+            )
+
+        assert main(["verify-chain", "--database-url", migrated.gateway_url]) == 1
+        problem = f"tool_calls {added}: no event holds the request of this row"
+        assert problem in capsys.readouterr().out
+
+    def test_a_malformed_first_request_does_not_look_like_tampering(
+        self, migrated, store, record, capsys
+    ):
+        cid = str(uuid.uuid4())
+        for payload in (
+            {"request": {"tool_name": "Export-All"}},
+            {"request": None},
+            request_payload(cid),
+            request_payload(cid, tool_name="get_customer"),
+        ):
+            store.record(
+                record(
+                    correlation_id=cid,
+                    event_type=AuditEventType.ACTION_RECEIVED,
+                    decision=None,
+                    payload=payload,
+                )
+            )
+
+        assert main(["verify-chain", "--database-url", migrated.gateway_url]) == 0
+        assert "Checked 1 tool calls: they match" in capsys.readouterr().out
+
+    def test_a_kept_hash_shows_that_the_last_event_was_removed(
+        self, migrated, store, trail, capsys
+    ):
+        for event in trail():
+            store.record(event)
+        command = ["verify-chain", "--database-url", migrated.gateway_url]
+        assert main(command) == 0
+        kept = capsys.readouterr().out.splitlines()[-1].removeprefix("Latest hash: ")
+        for event in trail():
+            store.record(event)
+        assert main([*command, "--kept-hash", kept.upper()]) == 0
+        self.tamper(migrated, "DELETE FROM audit.events WHERE position >= 3")
+
+        assert main(command) == 0
+        assert main([*command, "--kept-hash", kept]) == 1
+        assert "no longer holds the hash kept" in capsys.readouterr().out
+
+    def test_a_kept_hash_must_look_like_one(self, capsys):
+        with pytest.raises(SystemExit):
+            main(["verify-chain", "--database-url", "x", "--kept-hash", "abc"])
+        assert "a hash has 64 characters" in capsys.readouterr().err
 
 
 class TestCompletenessCommand:

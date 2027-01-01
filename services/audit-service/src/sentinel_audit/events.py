@@ -44,6 +44,19 @@ def event_hash(fields: Mapping[str, Any]) -> str:
 
 
 @dataclass(frozen=True)
+class ToolCallRecord:
+    """One action in ``audit.tool_calls``, beside the request its event holds."""
+
+    correlation_id: str
+    event_id: str | None
+    """The action_received event of the request, or None when no event has it."""
+    expected: Mapping[str, Any] | None
+    """The row that request should have, or None when it should have none."""
+    stored: Mapping[str, Any] | None
+    """The row in the table, or None when it is missing."""
+
+
+@dataclass(frozen=True)
 class StoredEvent:
     """One row of audit.events, in the shape of the AuditEvent entity in the schema."""
 

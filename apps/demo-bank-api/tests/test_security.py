@@ -1,9 +1,11 @@
 """Only gateway-signed, single-use, exactly matching calls reach a tool (US-16, ADR-010)."""
 
 import pytest
+from fastapi.testclient import TestClient
 
+from demo_bank_api.main import create_app
 from demo_bank_api.tools import TOOLS
-from sentinel_contracts import load_key
+from sentinel_contracts import TOKEN_HEADER, load_key
 
 ARGS = {"customer_id": "CUS-000123", "limit": 5}
 
@@ -76,6 +78,35 @@ def test_a_token_works_only_once(call, token_for):
     replay = call("get_transactions", ARGS, token=token)
     assert replay.status_code == 403
     assert code(replay) == "token_replayed"
+
+
+def test_a_token_does_not_work_again_after_a_restart(
+    call, token_for, clock, settings, store
+):
+    """The bank keeps used tokens in memory, so after a restart it refuses every token
+    issued before it, used or not (US-29)."""
+    refund = {
+        "account_id": "ACC-00000123",
+        "amount": "10.00",
+        "original_transaction_id": "TXN-0000004568",
+        "reason": "Partial refund",
+    }
+    used, unused = (token_for("issue_refund", refund) for _ in range(2))
+    assert call("issue_refund", refund, token=used).status_code == 200
+    before = store.checksum()
+    clock.now += 5
+
+    with TestClient(create_app(settings, store=store, clock=clock)) as restarted:
+        for token in (used, unused):
+            response = restarted.post(
+                "/v1/tools/issue_refund", json=refund, headers={TOKEN_HEADER: token}
+            )
+            assert response.status_code == 403
+            assert code(response) == "token_issued_before_start"
+        assert store.checksum() == before
+        fresh = {TOKEN_HEADER: token_for("issue_refund", refund)}
+        response = restarted.post("/v1/tools/issue_refund", json=refund, headers=fresh)
+        assert response.status_code == 200
 
 
 def test_an_expired_token_is_refused(call, token_for, clock):

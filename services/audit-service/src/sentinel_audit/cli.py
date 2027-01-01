@@ -1,7 +1,7 @@
 """Command line for the audit trail.
 
 python -m sentinel_audit migrate        Create or update the audit schema and the gateway's role
-python -m sentinel_audit verify-chain   Check every link in the hash chain
+python -m sentinel_audit verify-chain   Check every link in the hash chain, and the tool calls
 python -m sentinel_audit completeness   Check that every action has a complete trail
 python -m sentinel_audit timeline ID    Print one action's timeline and check the chain
 
@@ -10,6 +10,10 @@ AUDIT_READER_DB_PASSWORD if it is set, for the read-only role the dashboard uses
 other three read AUDIT_DATABASE_URL and need only read access. Each exits with 1 when
 it finds a problem, so CI and scripts can rely on the exit code.
 
+verify-chain prints the latest hash. Keep it outside the database and give it to a later
+check as --kept-hash: if the chain no longer holds it, events were removed from the end
+or the whole chain was written again, which the links alone cannot show.
+
 timeline prints the action's timeline as JSON on standard output, the same timeline
 the dashboard serves (ADR-025), and reports the chain check on standard error, so the
 JSON can be saved on its own.
@@ -17,6 +21,7 @@ JSON can be saved on its own.
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Sequence
 
@@ -25,7 +30,7 @@ import psycopg
 from sentinel_audit.completeness import check_completeness
 from sentinel_audit.migrate import migrate
 from sentinel_audit.store import AuditStore
-from sentinel_audit.verify import verify_chain
+from sentinel_audit.verify import verify_chain, verify_tool_calls
 from sentinel_contracts import build_timeline
 
 
@@ -36,6 +41,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate", help="create or update the audit schema and role")
     verify = commands.add_parser("verify-chain", help="check every link in the chain")
+    verify.add_argument(
+        "--kept-hash",
+        type=_hash,
+        metavar="HASH",
+        help="the latest hash of an earlier check, which the chain must still hold",
+    )
     complete = commands.add_parser(
         "completeness", help="check that every action has a complete trail"
     )
@@ -67,7 +78,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         store = AuditStore.connect(args.database_url, max_connections=1, wait=True)
         try:
             if args.command == "verify-chain":
-                return _verify(store)
+                return _verify(store, args.kept_hash)
             if args.command == "timeline":
                 return _timeline(store, args.correlation_id)
             return _completeness(store, args.correlation_id)
@@ -101,16 +112,28 @@ def _migrate() -> int:
     return 0
 
 
-def _verify(store: AuditStore) -> int:
-    report = verify_chain(store.events())
-    if report.intact:
-        print(f"Checked {report.checked} events: the chain is intact.")
-        print(f"Latest hash: {report.last_hash}")
-        return 0
-    print(f"Checked {report.checked} events: the chain is broken.")
-    for problem in report.problems:
+def _hash(text: str) -> str:
+    text = text.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", text):
+        raise argparse.ArgumentTypeError("a hash has 64 characters, 0 to 9 and a to f")
+    return text
+
+
+def _verify(store: AuditStore, kept_hash: str | None) -> int:
+    chain = verify_chain(store.events(), kept_hash=kept_hash)
+    state = "intact" if chain.intact else "broken"
+    print(f"Checked {chain.checked} events: the chain is {state}.")
+    for problem in chain.problems:
         print(f"  {problem}")
-    return 1
+    calls = verify_tool_calls(store.tool_calls())
+    state = "do not all match" if calls.problems else "match"
+    print(f"Checked {calls.checked} tool calls: they {state} the chain's requests.")
+    for problem in calls.problems:
+        print(f"  {problem}")
+    if chain.problems or calls.problems:
+        return 1
+    print(f"Latest hash: {chain.last_hash}")
+    return 0
 
 
 def _completeness(store: AuditStore, expected: list[str]) -> int:

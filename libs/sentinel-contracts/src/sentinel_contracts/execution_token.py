@@ -155,17 +155,31 @@ def verify_token(
 class ReplayGuard:
     """Remembers used token IDs until they expire, so each token works only once.
 
-    The memory is per process. A service that runs more than one replica must share
-    this record (for example in PostgreSQL) before it scales out.
+    The memory is per process, so it is empty after a restart. Give ``issued_from``,
+    the time the service started, and a token issued before it is refused: whether it
+    was used is no longer known. Tokens carry whole seconds, so this cannot tell apart
+    a token issued in the very second the service starts; a container takes longer than
+    that to restart. A service that runs more than one replica must share this record
+    (for example in PostgreSQL) before it scales out.
     """
 
-    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, clock: Callable[[], float] = time.time, *, issued_from: float = 0
+    ) -> None:
         self._clock = clock
+        self._issued_from = int(issued_from)
         self._used: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def consume(self, claims: TokenClaims) -> None:
-        """Mark the token as used, or raise TokenError if it was used before."""
+        """Mark the token as used, or raise TokenError if it was, or may have been,
+        used before."""
+        if claims.issued_at < self._issued_from:
+            raise TokenError(
+                "token_issued_before_start",
+                "the token is older than this service's last start, so it may have "
+                "been used already",
+            )
         now = self._clock()
         with self._lock:
             expired = [
