@@ -27,6 +27,8 @@ Met? Yes. What planning said the goal means, and what we have:
 
 The seven planned stories were accepted by 23 December. US-09 and US-24 were then pulled in from Sprint 4, and both are accepted.
 
+Eleven of the sprint's pull requests changed a Product Owner path and were merged without the Product Owner's approval on GitHub. The [retrospective](retro.md) names them and says what we change.
+
 ## Stories
 
 | Story | Points | Accepted by Product Owner? | Evidence (pull request, tests, recording) |
@@ -48,7 +50,7 @@ The seven planned stories were accepted by 23 December. US-09 and US-24 were the
 - [x] AT-05, AT-08 and AT-10 pass in CI, and all seven of Vera's scenarios pass in the Compose stack
 - [x] AT-14 and AT-15 pass on the local k3d cluster
 - [x] `verify-chain` and `completeness` pass after Vera's scenarios run in the Compose stack
-- [x] Milestone M4 closed on GitHub on 3 January
+- [x] Milestone M4 closed on GitHub
 
 Signed off by: Siyabonga Jali, Product Owner  
 Date: 3 January 2027
@@ -57,6 +59,7 @@ Date: 3 January 2027
 
 - US-09 and US-24 were pulled in from Sprint 4, because every planned story was accepted eleven days before the sprint ended.
 - US-25, the AgentDojo benchmark, was built early too and accepted on 29 December. It stays in Sprint 4 and counts there. Its results are in [docs/results](../../../results/agentdojo.md).
+- US-29, the attacks on our own controls, was merged on 1 January (PR #324). It counts in Sprint 4 too.
 - US-23a uses Kustomize, as planned. US-11a.3 found that Render's default database user is not a superuser, so the setup was changed to work without one (ADR-027).
 - Render's free database expires on 19 January, in the week of the final video. We recreate it on 18 January and again on 23 January.
 - Not planned, done during the sprint:
@@ -82,7 +85,7 @@ Changes agreed: None
 
 ## Board evidence
 
-- Burn-up chart screenshot:
+- Burn-up chart screenshot, taken before US-24's five tasks were moved into the sprint:
 ![Sprint 3 burn-up](Sprint-3-burn-up.jpeg)
 - Points-by-status chart screenshot:
 ![Sprint 3 points by status](Sprint-3-points-by-status.jpeg)
