@@ -2,6 +2,8 @@
 
 Sprint 2 runs 23 November to 13 December 2026. Record what was actually said and the real date of each meeting.
 
+**Corrected on 3 January 2027:** the entry of 9 December said that Siyabonga had approved pull requests #192 to #197. GitHub holds no approval for them. It shows that he merged #195, #196 and #197 himself on 6 December, so the entry now says that.
+
 ## Weekly scrum
 
 **Date:** 25 November 2026  
@@ -98,7 +100,7 @@ Actions (owner, due):
 | Person | Finished since 2 December | Doing next | Blockers |
 |---|---|---|---|
 | Olusanya Mafe | Sprint 3 refinement recorded in the backlog and on the board, with a new `sync-stories` command that updates stories without resetting their status (PR #192); staff sign-in added to the threat model as T-11 to T-15 (PR #193); `opentelemetry-api` pinned to 1.45.3 so the FastAPI services start again (PR #194); ADR-009, Render's free tier for the public demo (PR #195, US-11a task 1); review now needed only on Product Owner paths (PR #196); US-35, the auditor role, started early and merged (PR #197); the first Sprint 2 demo recordings | Record the held refund for the Sprint 2 demo; draft the review and retrospective notes for 13 December | Resolved: every FastAPI service failed with `opentelemetry-api` 1.46.0 (PR #194). Resolved: merges waited on reviews across our time zones (PR #196). Resolved: the auditor could not sign in on a stack still running images built before US-35, fixed by rebuilding with `docker compose up --build` |
-| Siyabonga Jali | Accepted US-03 on #33 and agreed ADR-020, ADR-021 and ADR-022; approved PRs #192 to #197 | Accept or return the Sprint 2 stories at the review on 13 December | None |
+| Siyabonga Jali | Accepted US-03 on #33 and agreed ADR-020, ADR-021 and ADR-022; merged PRs #195, #196 and #197 | Accept or return the Sprint 2 stories at the review on 13 December | None |
 
 Sprint progress: all six Sprint 2 stories (42 points) are merged, and US-03 is accepted. The fallback planned for this scrum (US-06a on the mock language model only) is not needed.
 

@@ -36,6 +36,7 @@ Times are US Central unless the team agrees otherwise. Meetings run to time; any
 
 - Main is protected: every change goes through a pull request with green CI. No direct pushes.
 - A pull request that changes a path listed in `.github/CODEOWNERS` (bank policy documents, requirements, ADRs, the backlog and these team rules) also needs approval from the other Code Owner. Every other pull request merges once CI is green, after the author has read through its diff. We changed this in Sprint 2 because waiting for reviews across our time zones was holding up merges.
+- GitHub enforces that approval: "Require review from Code Owners" is on in the ruleset for `main`. An approval given in chat or at a meeting does not count until it is on the pull request.
 - Either of us can still comment on any merged pull request. Anything found becomes a bug or task on the board.
 - One task per pull request where possible; small pull requests are reviewed faster.
 - At most two items in progress per person.

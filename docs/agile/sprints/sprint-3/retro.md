@@ -12,6 +12,7 @@
 
 ## What did not go well
 
+- We did not keep our own review rule. Eleven pull requests changed a Product Owner path, nine with an ADR and two with the backlog, and all were merged without an approval from Siyabonga on GitHub (#233, #240, #249, #253, #258, #269, #296, #302, #305, #312 and #317). `.github/CODEOWNERS` said that the ruleset on `main` required one, but when we checked on 1 January that setting was off, so GitHub never asked. Our scrum entries also said he had approved them, without anyone checking. We have corrected those.
 - Outside limits caught us late. Groq's free plan went from 1,000 requests a day to 100 without our noticing, and the live AgentDojo runs took six days where the old limit would have allowed them in one. We also saw only on 23 December that Render's free database would expire on 19 January, in the week of the final video.
 - Some tests depended on the machine or on each other. A readiness test failed in CI because the runner was slow, and that stopped a deployment (PR #303). The first quarantine commit failed the Compose check because the scenarios shared one stack (PR #237).
 - From 21 to 25 December CI tested the bank policy with OPA 1.22.4 while the stack ran 1.23.3 (PR #254, fixed in PR #312). Nothing broke, but it could have.
@@ -21,9 +22,14 @@
 
 | Improvement | Owner | How we will know it worked |
 |---|---|---|
+| No pull request on a Product Owner path is merged without the other Code Owner's approval on GitHub. "Require review from Code Owners" is now on in the ruleset, and an approval in chat or at a meeting does not count | Olusanya Mafe (the ruleset), Siyabonga Jali (the reviews, within one working day) | Every Sprint 4 pull request that changes such a path shows an approval on GitHub from before it was merged |
 | Check the limits and expiry dates of every outside service a story uses before the story starts, and write them in the planning notes | Olusanya Mafe | No Sprint 4 task waits on a limit that is missing from the planning notes |
-| No test measures real time unless time is what it tests, and CI runs the versions the stack runs | Olusanya Mafe | No CI run in Sprint 4 fails because of timing or a version difference |
 
 Follow-up on last sprint's improvements:
 
-- Keep review to the Product Owner's paths, as in PR #196: Done. Of the 43 pull requests merged from planning to 30 December, 11 changed a Product Owner path, and each was approved and merged within one working day. The other 32 needed no approval, and each was merged within two hours of its last commit.
+- Keep review to the Product Owner's paths, as in PR #196: partly done. Of the 43 pull requests merged from planning to 30 December, 32 needed no approval, and each was merged within two hours of its last commit. None of the 11 that changed a Product Owner path has an approval on GitHub.
+
+Actions (owner, due):
+
+- Siyabonga Jali: read the eleven pull requests and comment on each, as a review after the merge, by the 6 January scrum. If he disagrees with a decision, we record the change in a new ADR
+- Olusanya Mafe: before a scrum entry says that something was approved, check it on GitHub, from now on
